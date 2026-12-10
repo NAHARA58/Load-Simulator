@@ -248,7 +248,7 @@ struct CargoListView: View {
     @EnvironmentObject var store: PlanStore
     @State private var showPresets = false
     @State private var editingID: UUID?
-    @State private var smallest: ContainerSpec?
+    @State private var smallest: [TransportGroup: ContainerSpec] = [:]
     @State private var searching = false
     @State private var searched = false
 
@@ -308,48 +308,64 @@ extension CargoListView {
             Section {
                 if searching {
                     HStack { ProgressView(); Text(tr("探しています…", "Searching…")).foregroundStyle(.secondary) }
-                } else if let c = smallest {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Image(systemName: c.category.icon)
-                            Text(c.name).font(.headline)
-                        }
-                        Text("\(c.category.label)・\(c.sizeText)・\(Fmt.kg(c.maxLoadKg))")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        if store.container.id == c.id && !store.container.edited {
-                            Text(tr("選択中", "Selected")).font(.caption).foregroundStyle(.green)
-                        }
-                    }
-                    Button {
-                        store.container = c
-                        let types = Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) })
-                        store.placed = Packer(container: c, types: types).pack(store.cargo).placed
-                    } label: {
-                        Label(tr("この輸送機器を使って積む", "Use this and load"), systemImage: "wand.and.stars")
-                    }
                 } else if searched {
-                    Text(tr("用意している輸送機器には全部は入りません。フリーで大きさを決めるか、荷物を分けてください。",
-                            "No preset fits everything. Use Custom or split the cargo."))
-                        .font(.callout).foregroundStyle(.orange)
+                    ForEach([TransportGroup.truck, .container, .pallet]) { g in
+                        HStack(alignment: .top, spacing: 10) {
+                            TransportIcon(group: g).frame(width: 34, height: 22).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(g.label).font(.caption).foregroundStyle(.secondary)
+                                if let c = smallest[g] {
+                                    Text(c.name).font(.subheadline).bold()
+                                    Text("\(c.sizeText)・\(Fmt.kg(c.maxLoadKg))")
+                                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                } else {
+                                    Text(tr("全部は入りません", "Doesn't fit everything")).font(.subheadline).foregroundStyle(.orange)
+                                }
+                            }
+                            Spacer()
+                            if let c = smallest[g] {
+                                if store.container.id == c.id && !store.container.edited {
+                                    Text(tr("選択中", "Selected")).font(.caption).foregroundStyle(.green)
+                                } else {
+                                    Button(tr("使う", "Use")) { use(c) }.buttonStyle(.bordered).font(.caption)
+                                }
+                            }
+                        }
+                    }
+                    if smallest.isEmpty {
+                        Text(tr("用意している輸送機器には全部は入りません。フリーで大きさを決めるか、荷物を分けてください。",
+                                "No preset fits everything. Use Custom or split the cargo."))
+                            .font(.caption).foregroundStyle(.orange)
+                    }
                 }
             } header: {
-                Text(tr("全部入る最小の輸送機器", "Smallest transport that fits all"))
+                Text(tr("全部入る最小の輸送機器（種類ごと）", "Smallest transport that fits all (by type)"))
             } footer: {
-                Text(tr("用意している輸送機器を小さい順に自動積載で試し、全部の荷物が積載可能重量以内で入るものを表示します。",
-                        "Presets are tried smallest first with auto-loading; the first that fits everything within its max load is shown."))
+                Text(tr("トラック・コンテナ・パレットそれぞれで、用意している輸送機器を小さい順に自動積載で試し、全部の荷物が積載可能重量以内で入る最初のものを表示します。「使う」を押すとその輸送機器で積みます。",
+                        "For trucks, containers and pallets, presets are tried smallest first with auto-loading; the first that fits everything within its max load is shown. Tap Use to load with it."))
             }
         }
     }
 
+    func use(_ c: ContainerSpec) {
+        store.container = c
+        let types = Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) })
+        store.placed = Packer(container: c, types: types).pack(store.cargo).placed
+    }
+
     func findSmallest() async {
         let cargo = store.cargo
-        guard !cargo.isEmpty else { smallest = nil; searched = false; return }
+        guard !cargo.isEmpty else { smallest = [:]; searched = false; return }
         searching = true
         // 入力中に何度も計算しないよう少し待つ
         try? await Task.sleep(nanoseconds: 400_000_000)
         if Task.isCancelled { return }
-        let result = await Task.detached(priority: .userInitiated) { () -> ContainerSpec? in
-            Self.smallestFitting(cargo)
+        let result = await Task.detached(priority: .userInitiated) { () -> [TransportGroup: ContainerSpec] in
+            var out: [TransportGroup: ContainerSpec] = [:]
+            for g in [TransportGroup.truck, .container, .pallet] {
+                if let c = Self.smallestFitting(cargo, in: g) { out[g] = c }
+            }
+            return out
         }.value
         if Task.isCancelled { return }
         smallest = result
@@ -357,12 +373,12 @@ extension CargoListView {
         searched = true
     }
 
-    nonisolated static func smallestFitting(_ cargo: [CargoType]) -> ContainerSpec? {
+    nonisolated static func smallestFitting(_ cargo: [CargoType], in group: TransportGroup) -> ContainerSpec? {
         let total = cargo.reduce(0) { $0 + $1.quantity }
         let weight = cargo.reduce(0.0) { $0 + $1.weightKg * Double($1.quantity) }
         let volume = cargo.reduce(0.0) { $0 + $1.lengthMM * $1.widthMM * $1.heightMM / 1e9 * Double($1.quantity) }
         let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
-        for c in Catalog.containers.sorted(by: { $0.volumeM3 < $1.volumeM3 }) {
+        for c in Catalog.containers.filter({ group.categories.contains($0.category) }).sorted(by: { $0.volumeM3 < $1.volumeM3 }) {
             if Task.isCancelled { return nil }
             // 明らかに入らないものは計算せずに飛ばす
             if weight > c.maxLoadKg || volume > c.volumeM3 { continue }
