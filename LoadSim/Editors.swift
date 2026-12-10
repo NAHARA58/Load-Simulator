@@ -62,14 +62,19 @@ extension View {
 struct ContainerPicker: View {
     @EnvironmentObject var store: PlanStore
     @Environment(\.dismiss) private var dismiss
+    /// 指定すると、そのグループの種類だけを出す（ホーム画面のカードから開いたとき）
+    var group: TransportGroup? = nil
     @State private var category: ContainerCategory = .truck
+
+    private var categories: [ContainerCategory] { group?.categories ?? ContainerCategory.allCases }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if categories.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
-                        ForEach(ContainerCategory.allCases) { c in
+                        ForEach(categories) { c in
                             Button { category = c } label: {
                                 Label(c.label, systemImage: c.icon)
                                     .font(.subheadline)
@@ -80,6 +85,7 @@ struct ContainerPicker: View {
                         }
                     }
                     .padding(.horizontal).padding(.vertical, 8)
+                }
                 }
                 Form {
                     if category == .custom {
@@ -113,11 +119,13 @@ struct ContainerPicker: View {
                     }
                 }
             }
-            .navigationTitle(tr("輸送機器を選ぶ", "Choose a container"))
+            .navigationTitle(group?.label ?? tr("輸送機器を選ぶ", "Choose a container"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }
             .keyboardDone()
-            .onAppear { category = store.container.category }
+            .onAppear {
+                category = categories.contains(store.container.category) ? store.container.category : categories[0]
+            }
         }
     }
 

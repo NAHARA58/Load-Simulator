@@ -45,6 +45,39 @@ enum ContainerCategory: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// ホーム画面で選ぶ大きな分類
+enum TransportGroup: String, CaseIterable, Identifiable {
+    case truck, container, pallet, free
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .truck: return tr("トラック", "Truck")
+        case .container: return tr("コンテナ", "Container")
+        case .pallet: return tr("パレット", "Pallet")
+        case .free: return tr("フリー", "Custom")
+        }
+    }
+    var icon: String {
+        switch self {
+        case .truck: return "box.truck.fill"
+        case .container: return "shippingbox.and.arrow.backward.fill"
+        case .pallet: return "square.grid.3x3.bottomhalf.filled"
+        case .free: return "cube.transparent"
+        }
+    }
+    var categories: [ContainerCategory] {
+        switch self {
+        case .truck: return [.truck, .overseasTrailer]
+        case .container: return [.seaContainer, .jrContainer]
+        case .pallet: return [.pallet]
+        case .free: return [.custom]
+        }
+    }
+    static func of(_ c: ContainerCategory) -> TransportGroup {
+        allCases.first { $0.categories.contains(c) } ?? .truck
+    }
+}
+
 /// 寸法の確かさ
 enum Accuracy: String, Codable {
     case standard  // 規格値
