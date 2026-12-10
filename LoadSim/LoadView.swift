@@ -107,9 +107,14 @@ struct LoadView: View {
                     Label(tr("未積載", "Not loaded"), systemImage: "tray")
                 }
                 .buttonStyle(.bordered)
-                Button { autoPack() } label: {
+                Menu {
+                    ForEach(PackMode.allCases) { m in
+                        Button { autoPack(m) } label: { Label(m.label, systemImage: m.icon) }
+                    }
+                } label: {
                     Label(tr("自動", "Auto"), systemImage: "wand.and.stars")
                 }
+                .menuStyle(.button)
                 .buttonStyle(.borderedProminent)
                 .disabled(busy)
             }
@@ -185,13 +190,14 @@ struct LoadView: View {
 
     // MARK: - 処理
 
-    private func autoPack() {
+    private func autoPack(_ mode: PackMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: "packMode")
         busy = true
         let container = store.container
         let cargo = store.cargo
         let types = self.types
         Task.detached(priority: .userInitiated) {
-            let result = Packer(container: container, types: types).pack(cargo)
+            let result = Packer(container: container, types: types, mode: mode).pack(cargo)
             await MainActor.run {
                 store.placed = result.placed
                 scene.selected = nil

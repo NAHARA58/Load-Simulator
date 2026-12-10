@@ -3,9 +3,30 @@ import Foundation
 /// 自動積載（3 次元の詰め込み）
 /// 「置ける候補の角（エクストリームポイント）」を順に試し、入る向きを探して置いていく方法。
 /// 大きい荷物から順に置き、奥（x の小さい側）から壁を作るように積む。パレットは下の段から埋める。
+/// 自動積載のしかた
+enum PackMode: String, CaseIterable, Identifiable {
+    /// 奥から壁を作るように詰める（片側に寄る）
+    case wall
+    /// 床全体に1段ずつ平らに広げ、重心が真ん中に来るように積む
+    case flat
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .wall: return tr("奥から詰める", "Fill from the back")
+        case .flat: return tr("平らにバランスよく", "Flat & balanced")
+        }
+    }
+    var icon: String { self == .wall ? "square.stack.3d.forward.dottedline" : "square.3.layers.3d.bottom.filled" }
+    /// 最後に選んだ積み方
+    static var saved: PackMode {
+        PackMode(rawValue: UserDefaults.standard.string(forKey: "packMode") ?? "") ?? .wall
+    }
+}
+
 struct Packer {
     let container: ContainerSpec
     let types: [UUID: CargoType]
+    var mode: PackMode = .wall
     /// 荷物の下に、底面積のこの割合以上の支えが必要
     var minSupport = 0.7
 
@@ -22,6 +43,9 @@ struct Packer {
     func pack(_ cargo: [CargoType], keep existing: [Placed] = []) -> Result {
         var placed = existing
         var weight = existing.reduce(0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
+        // 重心の計算用（重さ × 中心位置の合計）
+        var momentX = existing.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.x + $1.dx / 2) }
+        var momentY = existing.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.y + $1.dy / 2) }
         var points = Self.initialPoints(placed)
         var unplaced: [UUID: Int] = [:]
 
@@ -35,14 +59,20 @@ struct Packer {
             var left = max(0, t.quantity - already)
             while left > 0 {
                 if weight + t.weightKg > container.maxLoadKg + 0.001 { break }
-                guard let p = findSpot(t, placed: placed, points: points) else { break }
+                let spot = mode == .flat
+                    ? findBalancedSpot(t, placed: placed, points: points, weight: weight, momentX: momentX, momentY: momentY)
+                    : findSpot(t, placed: placed, points: points)
+                guard let p = spot else { break }
                 placed.append(p)
                 weight += t.weightKg
+                momentX += t.weightKg * (p.x + p.dx / 2)
+                momentY += t.weightKg * (p.y + p.dy / 2)
                 left -= 1
                 addPoints(after: p, to: &points, placed: placed)
             }
             if left > 0 { unplaced[t.id] = left }
         }
+        if mode == .flat && existing.isEmpty { placed = centered(placed) }
         return Result(placed: placed, unplaced: unplaced)
     }
 
@@ -89,8 +119,49 @@ struct Packer {
     // MARK: - 置き場所探し
 
     private func score(_ p: SIMD3<Double>) -> (Double, Double, Double) {
-        // パレットは下の段から、それ以外は奥から壁を作るように
-        container.category == .pallet ? (p.z, p.x, p.y) : (p.x, p.z, p.y)
+        // パレットと「平らに」は下の段から、それ以外は奥から壁を作るように
+        (container.category == .pallet || mode == .flat) ? (p.z, p.x, p.y) : (p.x, p.z, p.y)
+    }
+
+    /// 一番低い段の置ける場所の中から、全体の重心が真ん中に一番近づく場所を選ぶ
+    private func findBalancedSpot(_ t: CargoType, placed: [Placed], points: [SIMD3<Double>],
+                                  weight: Double, momentX: Double, momentY: Double) -> Placed? {
+        let sorted = points.sorted { a, b in
+            if a.z != b.z { return a.z < b.z }
+            if a.x != b.x { return a.x < b.x }
+            return a.y < b.y
+        }
+        let dims = t.orientations
+        let cx = L / 2, cy = W / 2
+        let total = weight + t.weightKg
+        var best: Placed?
+        var bestScore = Double.infinity
+        var level: Double?
+        for pt in sorted {
+            if let lv = level, pt.z > lv + 0.5 { break }   // 一段上の候補までは見ない
+            for d in dims {
+                let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                guard fits(c, placed: placed) else { continue }
+                if level == nil { level = pt.z }
+                let gx = total > 0 ? (momentX + t.weightKg * (c.x + c.dx / 2)) / total : c.x + c.dx / 2
+                let gy = total > 0 ? (momentY + t.weightKg * (c.y + c.dy / 2)) / total : c.y + c.dy / 2
+                // 重心のずれ（入れ物の大きさで割ってそろえる）＋ 少しだけ奥・左を優先して隙間を作りにくくする
+                let sc = pow((gx - cx) / L, 2) + pow((gy - cy) / W, 2) + (c.x / L + c.y / W) * 0.0005
+                if sc < bestScore { bestScore = sc; best = c }
+            }
+        }
+        return best
+    }
+
+    /// 荷物全体を、入れ物の床の真ん中に寄せる（並びは変えずにまとめて動かす）
+    private func centered(_ placed: [Placed]) -> [Placed] {
+        guard !placed.isEmpty else { return placed }
+        let minX = placed.map(\.x).min()!, maxX = placed.map(\.maxX).max()!
+        let minY = placed.map(\.y).min()!, maxY = placed.map(\.maxY).max()!
+        let sx = ((L - (maxX - minX)) / 2 - minX).rounded(.down)
+        let sy = ((W - (maxY - minY)) / 2 - minY).rounded(.down)
+        guard sx > 0.5 || sy > 0.5 else { return placed }
+        return placed.map { var p = $0; p.x += max(0, sx); p.y += max(0, sy); return p }
     }
 
     private func findSpot(_ t: CargoType, placed: [Placed], points: [SIMD3<Double>]) -> Placed? {

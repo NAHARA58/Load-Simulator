@@ -143,13 +143,19 @@ struct HomeView: View {
                 Label(tr("3Dで見る", "3D view"), systemImage: "cube").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            Button { autoPackAndShow() } label: {
+            Menu {
+                ForEach(PackMode.allCases) { m in
+                    Button { autoPackAndShow(m) } label: { Label(m.label, systemImage: m.icon) }
+                }
+            } label: {
                 HStack {
                     if busy { ProgressView() }
                     Label(tr("自動で積む", "Auto-load"), systemImage: "wand.and.stars")
+                    Image(systemName: "chevron.up").font(.caption2)
                 }
                 .frame(maxWidth: .infinity)
             }
+            .menuStyle(.button)
             .buttonStyle(.borderedProminent)
             .disabled(store.cargo.isEmpty || busy)
         }
@@ -159,13 +165,14 @@ struct HomeView: View {
         .background(.bar)
     }
 
-    private func autoPackAndShow() {
+    private func autoPackAndShow(_ mode: PackMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: "packMode")
         busy = true
         let container = store.container
         let cargo = store.cargo
         let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
         Task.detached(priority: .userInitiated) {
-            let r = Packer(container: container, types: types).pack(cargo)
+            let r = Packer(container: container, types: types, mode: mode).pack(cargo)
             await MainActor.run {
                 store.placed = r.placed
                 busy = false
@@ -372,7 +379,7 @@ extension CargoListView {
     func use(_ c: ContainerSpec) {
         store.container = c
         let types = Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) })
-        store.placed = Packer(container: c, types: types).pack(store.cargo).placed
+        store.placed = Packer(container: c, types: types, mode: PackMode.saved).pack(store.cargo).placed
     }
 
     func findSmallest() async {
@@ -382,10 +389,11 @@ extension CargoListView {
         // 入力中に何度も計算しないよう少し待つ
         try? await Task.sleep(nanoseconds: 400_000_000)
         if Task.isCancelled { return }
+        let mode = PackMode.saved
         let result = await Task.detached(priority: .userInitiated) { () -> [TransportGroup: ContainerSpec] in
             var out: [TransportGroup: ContainerSpec] = [:]
             for g in [TransportGroup.truck, .container, .pallet] {
-                if let c = Self.smallestFitting(cargo, in: g) { out[g] = c }
+                if let c = Self.smallestFitting(cargo, in: g, mode: mode) { out[g] = c }
             }
             return out
         }.value
@@ -395,7 +403,7 @@ extension CargoListView {
         searched = true
     }
 
-    nonisolated static func smallestFitting(_ cargo: [CargoType], in group: TransportGroup) -> ContainerSpec? {
+    nonisolated static func smallestFitting(_ cargo: [CargoType], in group: TransportGroup, mode: PackMode) -> ContainerSpec? {
         let total = cargo.reduce(0) { $0 + $1.quantity }
         let weight = cargo.reduce(0.0) { $0 + $1.weightKg * Double($1.quantity) }
         let volume = cargo.reduce(0.0) { $0 + $1.lengthMM * $1.widthMM * $1.heightMM / 1e9 * Double($1.quantity) }
@@ -408,7 +416,7 @@ extension CargoListView {
                 t.orientations.contains { $0.x <= c.lengthMM && $0.y <= c.widthMM && $0.z <= c.heightMM }
             }
             if !fitsEach { continue }
-            if Packer(container: c, types: types).pack(cargo).placed.count == total { return c }
+            if Packer(container: c, types: types, mode: mode).pack(cargo).placed.count == total { return c }
         }
         return nil
     }
