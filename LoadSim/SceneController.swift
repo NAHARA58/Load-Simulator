@@ -19,6 +19,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private var lastPlaced: [Placed] = []
     private var lastCargo: [CargoType] = []
     private var pan: UIPanGestureRecognizer!
+    private var pinch: UIPinchGestureRecognizer!
+    private var pinchPoint: SIMD3<Float>?
+    private var lastPinchScale: CGFloat = 1
 
     // ドラッグ中の状態
     private var dragOriginal: Placed?
@@ -48,9 +51,20 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
         view.addGestureRecognizer(pan)
+        // 2本指の拡大・縮小は、画面の中心ではなく指の位置に向かって行う（標準の拡大縮小は止める）
+        pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+        view.addGestureRecognizer(pinch)
+        disableDefaultPinch()
         // 荷物をつかんだときはカメラを回さない
         for g in view.gestureRecognizers ?? [] where g !== pan && g is UIPanGestureRecognizer {
             g.require(toFail: pan)
+        }
+    }
+
+    /// SceneKit 標準の拡大縮小（画面中心に向かう）を止める
+    private func disableDefaultPinch() {
+        for g in view.gestureRecognizers ?? [] where g is UIPinchGestureRecognizer && g !== pinch {
+            g.isEnabled = false
         }
     }
 
@@ -69,6 +83,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     // MARK: - シーンの更新
 
     func sync(force: Bool = false) {
+        disableDefaultPinch()
         guard let store else { return }
         if force || store.container != lastContainer {
             buildContainer(store.container)
@@ -279,6 +294,49 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         let t = (planeY - a.y) / dy
         guard t > 0 else { return nil }
         return SIMD3<Double>(Double(a.x + (b.x - a.x) * t), Double(planeY), Double(a.z + (b.z - a.z) * t))
+    }
+
+    /// 指の下にある点（荷物・入れ物、なければ床の高さの面）
+    private func worldPoint(at pt: CGPoint) -> SIMD3<Float>? {
+        if let h = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.closest.rawValue]).first {
+            return h.simdWorldCoordinates
+        }
+        if let f = floorPoint(pt, planeY: 0) { return SIMD3<Float>(Float(f.x), Float(f.y), Float(f.z)) }
+        // 何もない空中：今の注視点と同じ距離の点
+        guard let cam = view.pointOfView else { return nil }
+        let a = view.unprojectPoint(SCNVector3(Float(pt.x), Float(pt.y), 0))
+        let b = view.unprojectPoint(SCNVector3(Float(pt.x), Float(pt.y), 1))
+        let dir = simd_normalize(SIMD3<Float>(b.x - a.x, b.y - a.y, b.z - a.z))
+        let t = view.defaultCameraController.target
+        let dist = simd_length(SIMD3<Float>(t.x, t.y, t.z) - cam.simdWorldPosition)
+        return cam.simdWorldPosition + dir * dist
+    }
+
+    @objc private func pinched(_ g: UIPinchGestureRecognizer) {
+        guard let cam = view.pointOfView else { return }
+        switch g.state {
+        case .began:
+            lastPinchScale = 1
+            let pt = g.numberOfTouches >= 2
+                ? CGPoint(x: (g.location(ofTouch: 0, in: view).x + g.location(ofTouch: 1, in: view).x) / 2,
+                          y: (g.location(ofTouch: 0, in: view).y + g.location(ofTouch: 1, in: view).y) / 2)
+                : g.location(in: view)
+            pinchPoint = worldPoint(at: pt)
+            // 以後の回転も、拡大した場所を中心にする
+            if let p = pinchPoint { view.defaultCameraController.target = SCNVector3(p.x, p.y, p.z) }
+        case .changed:
+            guard let p = pinchPoint, g.scale > 0 else { return }
+            let factor = Float(g.scale / lastPinchScale)
+            lastPinchScale = g.scale
+            // カメラを指の下の点に向かってまっすぐ近づける・遠ざける（その点は指の下に残る）
+            let pos = cam.simdWorldPosition
+            let toCam = pos - p
+            var dist = simd_length(toCam) / factor
+            dist = min(max(dist, 0.05), 300)
+            cam.simdWorldPosition = p + simd_normalize(toCam) * dist
+        default:
+            pinchPoint = nil
+        }
     }
 
     @objc private func panned(_ g: UIPanGestureRecognizer) {
