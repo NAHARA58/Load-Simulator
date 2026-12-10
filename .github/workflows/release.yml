@@ -53,7 +53,10 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            archive
+            archive 2>&1 | tee archive.log; rc=${PIPESTATUS[0]}
+          # 失敗の理由を注釈として出す（ログを開かなくても確認できるように）
+          grep -E "error:|No profiles|No signing|Provisioning" archive.log | sort -u | head -20 | while read -r l; do echo "::error::$l"; done
+          exit $rc
 
       - name: Export and upload to App Store Connect
         run: |
