@@ -7,12 +7,28 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     let view = SCNView()
     @Published var selected: UUID? { didSet { updateHighlight() } }
     @Published var message: String?
-    var editMode = false
+    /// 入れ物を選んでいる（角に白い丸を出してサイズ変更できる）
+    @Published var containerSelected = false { didSet { updateHandles() } }
+    /// サイズ変更中の入れ物（表示用）
+    @Published var liveSize: ContainerSpec?
+    var editMode = false { didSet { if !editMode { containerSelected = false } } }
 
     weak var store: PlanStore?
     private let scene = SCNScene()
     private let containerRoot = SCNNode()
     private let cargoRoot = SCNNode()
+    private let handleRoot = SCNNode()
+    /// 入れ物の内側の角（奥・左・床）のワールド座標（m）
+    private var origin = SIMD3<Float>(0, 0, 0)
+    private var keepOrigin = false
+
+    // サイズ変更中の状態
+    private var resizeCorner: (x: Int, y: Int, z: Int)?
+    private var resizeBase: ContainerSpec?
+    private var resizeBasePlaced: [Placed] = []
+    private var resizeOrigin0 = SIMD3<Float>(0, 0, 0)
+    private var resizeDraft: ContainerSpec?
+    private var resizeDraftPlaced: [Placed] = []
     private var nodes: [UUID: SCNNode] = [:]
     private var geometryCache: [String: SCNGeometry] = [:]
     private var lastContainer: ContainerSpec?
@@ -39,6 +55,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         view.backgroundColor = .secondarySystemBackground
         scene.rootNode.addChildNode(containerRoot)
         scene.rootNode.addChildNode(cargoRoot)
+        scene.rootNode.addChildNode(handleRoot)
         let amb = SCNNode()
         amb.light = SCNLight()
         amb.light?.type = .ambient
@@ -75,9 +92,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private var H: Double { store?.container.heightMM ?? 1000 }
 
     private func scenePos(_ p: Placed) -> SCNVector3 {
-        SCNVector3(Float((p.x + p.dx / 2 - L / 2) / 1000),
-                   Float((p.z + p.dz / 2) / 1000),
-                   Float((p.y + p.dy / 2 - W / 2) / 1000))
+        SCNVector3(origin.x + Float((p.x + p.dx / 2) / 1000),
+                   origin.y + Float((p.z + p.dz / 2) / 1000),
+                   origin.z + Float((p.y + p.dy / 2) / 1000))
+    }
+
+    private func centerOrigin(_ c: ContainerSpec) {
+        origin = SIMD3<Float>(-Float(c.lengthMM / 2000), 0, -Float(c.widthMM / 2000))
     }
 
     // MARK: - シーンの更新
@@ -86,11 +107,17 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         disableDefaultPinch()
         guard let store else { return }
         if force || store.container != lastContainer {
-            buildContainer(store.container)
             let firstTime = lastContainer == nil
-            if force || firstTime || lastContainer?.id != store.container.id
-                || lastContainer?.lengthMM != store.container.lengthMM { resetCamera() }
+            if keepOrigin {
+                // 角をドラッグして変えたときは、見た目の位置を保つ
+                keepOrigin = false
+            } else {
+                centerOrigin(store.container)
+            }
+            buildContainer(store.container)
+            if force || firstTime || lastContainer?.id != store.container.id { resetCamera() }
             lastContainer = store.container
+            updateHandles()
         }
         if force || store.placed != lastPlaced || store.cargo != lastCargo {
             if store.cargo != lastCargo { geometryCache.removeAll() }
@@ -110,7 +137,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         cam.camera?.zFar = 500
         cam.camera?.fieldOfView = 50
         cam.position = SCNVector3(maxDim * 0.75, maxDim * 0.7 + Float(H / 1000), maxDim * 0.95)
-        let target = SCNVector3(0, Float(H / 2000), 0)
+        let target = SCNVector3(origin.x + Float(L / 2000), Float(H / 2000), origin.z + Float(W / 2000))
+        cam.position = SCNVector3(target.x + maxDim * 0.75, maxDim * 0.7 + Float(H / 1000), target.z + maxDim * 0.95)
         cam.look(at: target)
         scene.rootNode.childNodes.filter { $0.camera != nil }.forEach { $0.removeFromParentNode() }
         scene.rootNode.addChildNode(cam)
@@ -137,6 +165,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private func buildContainer(_ c: ContainerSpec) {
         containerRoot.childNodes.forEach { $0.removeFromParentNode() }
         let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000), h = Float(c.heightMM / 1000)
+        // 入れ物の形は中心を原点に作り、ノードごと角の位置へ動かす
+        containerRoot.simdPosition = origin + SIMD3<Float>(l / 2, 0, w / 2)
 
         // 床（パレットは板の厚みも表示）
         if c.deckMM > 0 {
@@ -261,6 +291,131 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
     }
 
+    // MARK: - 角の白い丸（サイズ変更）
+
+    private func updateHandles() {
+        handleRoot.childNodes.forEach { $0.removeFromParentNode() }
+        guard containerSelected, let c = resizeDraft ?? store?.container else { return }
+        let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000), h = Float(c.heightMM / 1000)
+        let r = CGFloat(max(0.04, min(0.15, max(l, w, h) * 0.018)))
+        let sphere = SCNSphere(radius: r)
+        sphere.firstMaterial?.diffuse.contents = UIColor.white
+        sphere.firstMaterial?.lightingModel = .constant
+        for ix in 0...1 { for iy in 0...1 { for iz in 0...1 {
+            let n = SCNNode(geometry: sphere)
+            n.name = "handle-\(ix)-\(iy)-\(iz)"
+            n.simdPosition = origin + SIMD3<Float>(Float(ix) * l, Float(iz) * h, Float(iy) * w)
+            n.renderingOrder = 200
+            n.geometry?.firstMaterial?.readsFromDepthBuffer = false
+            handleRoot.addChildNode(n)
+        } } }
+    }
+
+    private func hitHandle(at pt: CGPoint) -> (x: Int, y: Int, z: Int)? {
+        guard containerSelected else { return nil }
+        let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .rootNode: handleRoot,
+                                              .ignoreHiddenNodes: true])
+        if let name = hits.first?.node.name, name.hasPrefix("handle-") {
+            let v = name.split(separator: "-").compactMap { Int($0) }
+            if v.count == 3 { return (v[0], v[1], v[2]) }
+        }
+        // 指で押しやすいよう、画面上で近い丸も拾う
+        var best: ((Int, Int, Int), CGFloat)?
+        for n in handleRoot.childNodes {
+            let sp = view.projectPoint(n.position)
+            let d = hypot(CGFloat(sp.x) - pt.x, CGFloat(sp.y) - pt.y)
+            if d < 36, d < (best?.1 ?? .infinity), let name = n.name {
+                let v = name.split(separator: "-").compactMap { Int($0) }
+                if v.count == 3 { best = ((v[0], v[1], v[2]), d) }
+            }
+        }
+        return best.map { (x: $0.0.0, y: $0.0.1, z: $0.0.2) }
+    }
+
+    private func hitContainer(at pt: CGPoint) -> Bool {
+        !view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .rootNode: containerRoot]).isEmpty
+    }
+
+    /// 積んだ荷物が入っている範囲（mm）
+    private func extents(_ placed: [Placed], _ c: ContainerSpec) -> (minX: Double, maxX: Double, minY: Double, maxY: Double, maxZ: Double) {
+        guard !placed.isEmpty else { return (c.lengthMM, 0, c.widthMM, 0, 0) }
+        return (placed.map(\.x).min()!, placed.map(\.maxX).max()!,
+                placed.map(\.y).min()!, placed.map(\.maxY).max()!, placed.map(\.maxZ).max()!)
+    }
+
+    private func snap(_ v: Double) -> Double { (v / 10).rounded() * 10 }
+
+    private func resizeChanged(_ g: UIPanGestureRecognizer) {
+        guard let base = resizeBase, let corner = resizeCorner else { return }
+        let pt = g.location(in: view)
+        let ext = extents(resizeBasePlaced, base)
+        let minSize = 100.0
+        var d = base
+        var shiftX = 0.0, shiftY = 0.0
+        if corner.z == 0 {
+            // 下の角：床の上で動かして奥行き・幅を変える
+            guard let f = floorPoint(pt, planeY: resizeOrigin0.y) else { return }
+            let cx = snap((f.x - Double(resizeOrigin0.x)) * 1000)
+            let cy = snap((f.z - Double(resizeOrigin0.z)) * 1000)
+            if corner.x == 1 {
+                d.lengthMM = min(max(cx, max(minSize, ext.maxX)), Limits.containerLength)
+            } else {
+                let newL = min(max(base.lengthMM - cx, max(minSize, base.lengthMM - ext.minX)), Limits.containerLength)
+                shiftX = base.lengthMM - newL
+                d.lengthMM = newL
+            }
+            if corner.y == 1 {
+                d.widthMM = min(max(cy, max(minSize, ext.maxY)), Limits.containerWidth)
+            } else {
+                let newW = min(max(base.widthMM - cy, max(minSize, base.widthMM - ext.minY)), Limits.containerWidth)
+                shiftY = base.widthMM - newW
+                d.widthMM = newW
+            }
+        } else {
+            // 上の角：上下に動かして高さを変える
+            let top = resizeOrigin0 + SIMD3<Float>(Float(corner.x) * Float(base.lengthMM / 1000),
+                                                    Float(base.heightMM / 1000),
+                                                    Float(corner.y) * Float(base.widthMM / 1000))
+            let a = view.projectPoint(SCNVector3(top.x, top.y, top.z))
+            let b = view.projectPoint(SCNVector3(top.x, top.y + 1, top.z))
+            let pxPerM = max(1, hypot(CGFloat(b.x - a.x), CGFloat(b.y - a.y)))
+            let dy = -g.translation(in: view).y
+            d.heightMM = min(max(snap(base.heightMM + Double(dy / pxPerM) * 1000), max(minSize, ext.maxZ)), Limits.containerHeight)
+        }
+        resizeDraft = d
+        resizeDraftPlaced = resizeBasePlaced.map { var q = $0; q.x -= shiftX; q.y -= shiftY; return q }
+        origin = resizeOrigin0 + SIMD3<Float>(Float(shiftX / 1000), 0, Float(shiftY / 1000))
+        liveSize = d
+        buildContainer(d)
+        for q in resizeDraftPlaced { nodes[q.id]?.position = scenePos(q) }
+        updateHandles()
+    }
+
+    private func resizeEnded() {
+        guard let store, var d = resizeDraft else { clearResize(); return }
+        if d.category == .custom {
+            store.customContainer = d
+        } else {
+            d.edited = true
+        }
+        // 荷物の座標を先に直してから入れ物を変える
+        store.placed = resizeDraftPlaced
+        keepOrigin = true
+        store.container = d
+        clearResize()
+        sync()
+    }
+
+    private func clearResize() {
+        resizeCorner = nil
+        resizeBase = nil
+        resizeDraft = nil
+        resizeBasePlaced = []
+        resizeDraftPlaced = []
+        liveSize = nil
+        updateHandles()
+    }
+
     // MARK: - 操作
 
     private func hitCargo(at pt: CGPoint) -> UUID? {
@@ -276,13 +431,24 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
-        let id = hitCargo(at: g.location(in: view))
-        selected = (id == selected) ? nil : id
+        let pt = g.location(in: view)
+        if let id = hitCargo(at: pt) {
+            selected = (id == selected) ? nil : id
+            containerSelected = false
+        } else if editMode, hitHandle(at: pt) != nil || hitContainer(at: pt) {
+            // 動かすモードで入れ物をタップ：角に白い丸を出す
+            selected = nil
+            containerSelected = true
+        } else {
+            selected = nil
+            containerSelected = false
+        }
     }
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard g === pan, editMode else { return false }
-        return hitCargo(at: g.location(in: view)) != nil
+        let pt = g.location(in: view)
+        return hitHandle(at: pt) != nil || hitCargo(at: pt) != nil
     }
 
     /// 画面上の点から、高さ y（m）の水平面上の点（m）を求める
@@ -344,12 +510,23 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         let pt = g.location(in: view)
         switch g.state {
         case .began:
+            if let corner = hitHandle(at: pt) {
+                resizeCorner = corner
+                resizeBase = store.container
+                resizeBasePlaced = store.placed
+                resizeOrigin0 = origin
+                resizeDraft = store.container
+                resizeDraftPlaced = store.placed
+                liveSize = store.container
+                return
+            }
             guard let id = hitCargo(at: pt), let p = store.placed.first(where: { $0.id == id }) else { return }
             selected = id
             dragOriginal = p
             dragCurrent = p
             dragStartPoint = floorPoint(pt, planeY: Float(p.z / 1000))
         case .changed:
+            if resizeCorner != nil { resizeChanged(g); return }
             guard let orig = dragOriginal, let start = dragStartPoint,
                   let now = floorPoint(pt, planeY: Float(orig.z / 1000)) else { return }
             let packer = Packer(container: store.container, types: Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }))
@@ -368,6 +545,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 message = tr("そこには置けません", "Can't place it there")
             }
         case .ended, .cancelled, .failed:
+            if resizeCorner != nil { resizeEnded(); return }
             if let c = dragCurrent, let i = store.placed.firstIndex(where: { $0.id == c.id }) {
                 store.placed[i] = c
             }

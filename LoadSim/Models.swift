@@ -202,7 +202,9 @@ enum Fmt {
 
 @MainActor
 final class PlanStore: ObservableObject {
-    @Published var container: ContainerSpec { didSet { if container != oldValue { clearIfNeeded(); save() } } }
+    @Published var container: ContainerSpec {
+        didSet { if container != oldValue { clearIfNeeded(old: oldValue); save() } }
+    }
     @Published var cargo: [CargoType] { didSet { save() } }
     @Published var placed: [Placed] { didSet { save() } }
     @Published var customContainer: ContainerSpec { didSet { save() } }
@@ -237,7 +239,17 @@ final class PlanStore: ObservableObject {
         }
     }
 
-    private func clearIfNeeded() { placed = [] }
+    /// 入れ物を別のものに替えたら積付をやり直す。同じ入れ物の寸法変更なら、はみ出した荷物だけ外す
+    private func clearIfNeeded(old: ContainerSpec) {
+        if container.id != old.id {
+            placed = []
+        } else {
+            let c = container
+            let kept = placed.filter { $0.x >= -0.5 && $0.y >= -0.5 && $0.maxX <= c.lengthMM + 0.5
+                && $0.maxY <= c.widthMM + 0.5 && $0.maxZ <= c.heightMM + 0.5 }
+            if kept.count != placed.count { placed = kept }
+        }
+    }
 
     private func save() {
         let s = SaveData(container: container, cargo: cargo, placed: placed, customContainer: customContainer)

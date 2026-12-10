@@ -75,6 +75,9 @@ struct LoadView: View {
     @ViewBuilder
     private var bottomBar: some View {
         VStack(spacing: 8) {
+            if scene.containerSelected {
+                containerPanel
+            }
             if let sid = scene.selected, let p = store.placed.first(where: { $0.id == sid }), let t = store.type(p.typeID) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -112,12 +115,45 @@ struct LoadView: View {
             }
             .padding(8)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            if editMode && scene.selected == nil {
-                Text(tr("荷物をタップで選択、ドラッグで移動。空いている所は自動で下に落ちます。", "Tap a package to select it, drag to move. It drops onto whatever is below."))
+            if editMode && scene.selected == nil && !scene.containerSelected {
+                Text(tr("荷物をタップで選択、ドラッグで移動。空いている所は自動で下に落ちます。入れ物をタップするとサイズを変えられます。", "Tap a package to select it, drag to move. It drops onto whatever is below. Tap the container to resize it."))
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
         }
+    }
+
+    /// 入れ物を選んでいるときの寸法表示（白い丸をドラッグ中も更新）
+    private var containerPanel: some View {
+        let c = scene.liveSize ?? store.container
+        let dragging = scene.liveSize != nil
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(c.name).font(.subheadline).bold().lineLimit(1)
+                Spacer()
+                Button { scene.containerSelected = false } label: { Image(systemName: "xmark.circle.fill") }
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                sizeValue(c.category == .pallet ? tr("長さ", "Length") : tr("奥行き", "Length"), c.lengthMM, dragging)
+                sizeValue(tr("幅", "Width"), c.widthMM, dragging)
+                sizeValue(c.category == .pallet ? tr("積み高さ", "Height") : tr("高さ", "Height"), c.heightMM, dragging)
+            }
+            Text(tr("白い丸をドラッグしてサイズを変更（下の角：奥行き・幅／上の角：高さ）",
+                    "Drag a white dot to resize (bottom corners: length & width, top corners: height)"))
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func sizeValue(_ title: String, _ v: Double, _ active: Bool) -> some View {
+        VStack(spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text("\(Fmt.mm(v)) mm").font(.callout.monospacedDigit()).bold()
+                .foregroundStyle(active ? Color.accentColor : .primary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var unplacedSheet: some View {
