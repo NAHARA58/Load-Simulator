@@ -116,7 +116,7 @@ struct LoadView: View {
             .padding(8)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             if editMode && scene.selected == nil && !scene.containerSelected {
-                Text(tr("荷物をタップで選択、ドラッグで移動。空いている所は自動で下に落ちます。入れ物をタップするとサイズを変えられます。", "Tap a package to select it, drag to move. It drops onto whatever is below. Tap the container to resize it."))
+                Text(tr("荷物をタップで選択、ドラッグで移動。空いている所は自動で下に落ちます。輸送機器をタップするとサイズを変えられます。", "Tap a package to select it, drag to move. It drops onto whatever is below. Tap the container to resize it."))
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }

@@ -113,7 +113,7 @@ struct ContainerPicker: View {
                     }
                 }
             }
-            .navigationTitle(tr("入れ物を選ぶ", "Choose a container"))
+            .navigationTitle(tr("輸送機器を選ぶ", "Choose a container"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }
             .keyboardDone()

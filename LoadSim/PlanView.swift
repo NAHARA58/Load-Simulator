@@ -111,7 +111,7 @@ struct PlanView: View {
                 ContainerAdjustView(spec: $store.container)
             }
         } header: {
-            Text(tr("入れ物", "Container"))
+            Text(tr("輸送機器", "Container"))
         }
     }
 
