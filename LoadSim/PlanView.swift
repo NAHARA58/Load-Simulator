@@ -66,18 +66,9 @@ struct HomeView: View {
             HStack {
                 Text(tr("輸送機器", "Transport")).font(.headline)
                 Spacer()
-                Text(tr("← スワイプで切り替え →", "← swipe to switch →")).font(.caption2).foregroundStyle(.secondary)
+                Text(tr("← スワイプで回転 →", "← swipe to rotate →")).font(.caption2).foregroundStyle(.secondary)
             }
-            TabView(selection: $page) {
-                ForEach(TransportGroup.allCases) { g in
-                    Button { pickerGroup = g } label: { transportCard(g) }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 4)
-                        .tag(g)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .always))
-            .indexViewStyle(.page(backgroundDisplayMode: .always))
+            TransportCarousel(page: $page) { g in pickerGroup = g } card: { g in transportCard(g) }
             // 選んでいる輸送機器
             Button { showDetail = true } label: {
                 HStack(spacing: 8) {
@@ -114,7 +105,6 @@ struct HomeView: View {
                 .overlay(RoundedRectangle(cornerRadius: 16)
                     .stroke(isCurrent ? Color.accentColor : .clear, lineWidth: 2))
         )
-        .padding(.bottom, 26) // ページの点の分
     }
 
     // MARK: 下半分：荷物
@@ -182,6 +172,69 @@ struct HomeView: View {
                 goLoad = true
             }
         }
+    }
+}
+
+/// 輸送機器のカードを輪の上に立体的に並べ、左右のスワイプで回す
+struct TransportCarousel<Card: View>: View {
+    @Binding var page: TransportGroup
+    let onTapFront: (TransportGroup) -> Void
+    @ViewBuilder let card: (TransportGroup) -> Card
+    @State private var drag: CGFloat = 0   // カード何枚分ずらしているか
+
+    private let items = TransportGroup.allCases
+
+    var body: some View {
+        GeometryReader { geo in
+            let n = Double(items.count)
+            let step = max(geo.size.width * 0.45, 1)
+            let index = Double(items.firstIndex(of: page) ?? 0)
+            let current = index - Double(drag)
+            ZStack {
+                ForEach(Array(items.enumerated()), id: \.element) { i, g in
+                    let rel = Self.relative(Double(i), current, n)
+                    let angle = rel * 2 * Double.pi / n
+                    let depth = (cos(angle) + 1) / 2          // 1：手前、0：奥
+                    card(g)
+                        .frame(width: geo.size.width * 0.58, height: geo.size.height * 0.92)
+                        .rotation3DEffect(.degrees(-rel * 360 / n * 0.55), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                        .scaleEffect(0.55 + 0.45 * depth)
+                        .offset(x: sin(angle) * geo.size.width * 0.36)
+                        .opacity(0.25 + 0.75 * depth)
+                        .zIndex(depth)
+                        .onTapGesture {
+                            if abs(rel) < 0.5 {
+                                onTapFront(g)
+                            } else {
+                                withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { page = g }
+                            }
+                        }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { v in drag = v.translation.width / step }
+                    .onEnded { v in
+                        let steps = Int((v.predictedEndTranslation.width / step).rounded())
+                        let count = items.count
+                        let newIndex = ((Int(index) - steps) % count + count) % count
+                        withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
+                            page = items[newIndex]
+                            drag = 0
+                        }
+                    }
+            )
+        }
+    }
+
+    /// i 番目のカードが正面から何枚分ずれているか（-n/2〜n/2 に回り込ませる）
+    static func relative(_ i: Double, _ current: Double, _ n: Double) -> Double {
+        var r = (i - current).truncatingRemainder(dividingBy: n)
+        if r > n / 2 { r -= n }
+        if r < -n / 2 { r += n }
+        return r
     }
 }
 
