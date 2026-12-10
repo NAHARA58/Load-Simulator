@@ -127,10 +127,8 @@ struct HomeView: View {
                     Spacer()
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "shippingbox.fill")
-                    .resizable().scaledToFit()
-                    .foregroundStyle(Color(red: 0.78, green: 0.58, blue: 0.36))
-                    .frame(maxWidth: 150, maxHeight: 110)
+                LineArt(name: "IconBox")
+                    .frame(maxWidth: 150, maxHeight: 120)
                 Text(store.cargo.isEmpty ? tr("タップして荷物を追加", "Tap to add cargo")
                      : tr("\(store.cargo.count)種類・合計\(store.totalCount)個", "\(store.cargo.count) types · \(store.totalCount) items"))
                     .font(.title3).bold()
@@ -187,58 +185,29 @@ struct HomeView: View {
     }
 }
 
-/// 輸送機器の絵
+/// 輸送機器の絵（線画。暗い画面でも見えるよう白い下地の上に描く）
 struct TransportIcon: View {
     let group: TransportGroup
     var body: some View {
-        switch group {
-        case .truck:
-            Image(systemName: "box.truck.fill").resizable().scaledToFit()
-        case .free:
-            Image(systemName: "cube.transparent").resizable().scaledToFit()
-        case .container:
-            // 海上コンテナ（波板の縦線）
-            GeometryReader { g in
-                let w = g.size.width, h = g.size.height
-                ZStack {
-                    RoundedRectangle(cornerRadius: 4).stroke(lineWidth: 4)
-                    Path { p in
-                        let n = 9
-                        for i in 1..<n {
-                            let x = w * CGFloat(i) / CGFloat(n)
-                            p.move(to: CGPoint(x: x, y: h * 0.12)); p.addLine(to: CGPoint(x: x, y: h * 0.88))
-                        }
-                    }
-                    .stroke(lineWidth: 2.5)
-                    ForEach(0..<4, id: \.self) { i in
-                        Rectangle().frame(width: 10, height: 10)
-                            .position(x: i % 2 == 0 ? 5 : w - 5, y: i < 2 ? 5 : h - 5)
-                    }
-                }
+        LineArt(name: {
+            switch group {
+            case .truck: return "IconTruck"
+            case .container: return "IconContainer"
+            case .pallet: return "IconPallet"
+            case .free: return "IconFree"
             }
-            .aspectRatio(2.2, contentMode: .fit)
-        case .pallet:
-            // パレット（天板＋桁）
-            GeometryReader { g in
-                let w = g.size.width, h = g.size.height
-                ZStack(alignment: .top) {
-                    VStack(spacing: h * 0.06) {
-                        ForEach(0..<3, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 2).frame(height: h * 0.14)
-                        }
-                    }
-                    .frame(height: h * 0.55)
-                    HStack {
-                        ForEach(0..<3, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 2).frame(width: w * 0.14, height: h * 0.32)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .offset(y: h * 0.62)
-                }
-            }
-            .aspectRatio(1.8, contentMode: .fit)
-        }
+        }())
+    }
+}
+
+struct LineArt: View {
+    let name: String
+    var body: some View {
+        Image(name)
+            .resizable()
+            .scaledToFit()
+            .padding(6)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -311,7 +280,7 @@ extension CargoListView {
                 } else if searched {
                     ForEach([TransportGroup.truck, .container, .pallet]) { g in
                         HStack(alignment: .top, spacing: 10) {
-                            TransportIcon(group: g).frame(width: 34, height: 22).foregroundStyle(.secondary)
+                            TransportIcon(group: g).frame(width: 40, height: 32)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(g.label).font(.caption).foregroundStyle(.secondary)
                                 if let c = smallest[g] {
