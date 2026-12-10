@@ -1,0 +1,265 @@
+import Foundation
+import SwiftUI
+
+// MARK: - 言語
+
+/// 表示言語（自動＝iPhone の言語設定に合わせる）
+enum Lang {
+    static var setting: String { UserDefaults.standard.string(forKey: "lang") ?? "auto" }
+    static var isJa: Bool {
+        switch setting {
+        case "ja": return true
+        case "en": return false
+        default: return (Locale.preferredLanguages.first ?? "en").hasPrefix("ja")
+        }
+    }
+}
+
+/// 日本語と英語を並べて書き、表示言語に合わせて片方を返す
+func tr(_ ja: String, _ en: String) -> String { Lang.isJa ? ja : en }
+
+// MARK: - 入れ物
+
+enum ContainerCategory: String, Codable, CaseIterable, Identifiable {
+    case pallet, truck, seaContainer, jrContainer, overseasTrailer, custom
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .pallet: return tr("パレット", "Pallets")
+        case .truck: return tr("トラック（日本）", "Trucks (Japan)")
+        case .seaContainer: return tr("海上コンテナ", "Shipping containers")
+        case .jrContainer: return tr("JRコンテナ", "JR rail containers")
+        case .overseasTrailer: return tr("海外トレーラー", "Overseas trailers")
+        case .custom: return tr("フリー（自分で設定）", "Custom")
+        }
+    }
+    var icon: String {
+        switch self {
+        case .pallet: return "square.grid.3x3.bottomhalf.filled"
+        case .truck: return "truck.box"
+        case .seaContainer: return "shippingbox"
+        case .jrContainer: return "tram"
+        case .overseasTrailer: return "box.truck"
+        case .custom: return "slider.horizontal.3"
+        }
+    }
+}
+
+/// 寸法の確かさ
+enum Accuracy: String, Codable {
+    case standard  // 規格値
+    case typical   // 代表値（メーカー・個体で差がある）
+    case average   // 一般的な平均値（目安）
+    case user      // 自分で設定
+
+    var label: String {
+        switch self {
+        case .standard: return tr("規格値", "Standard")
+        case .typical: return tr("代表値", "Typical")
+        case .average: return tr("平均値（目安）", "Average (estimate)")
+        case .user: return tr("自分で設定", "Custom")
+        }
+    }
+    var color: Color {
+        switch self {
+        case .standard: return .green
+        case .typical: return .blue
+        case .average: return .orange
+        case .user: return .gray
+        }
+    }
+}
+
+/// 入れ物 1 種類。寸法はすべて内寸（mm）、重さは kg
+struct ContainerSpec: Codable, Equatable, Identifiable {
+    var id: String
+    var category: ContainerCategory
+    var nameJa: String
+    var nameEn: String
+    /// 奥行き（長さ）・幅・高さ。パレットは平面寸法と積み付け高さの上限
+    var lengthMM: Double
+    var widthMM: Double
+    var heightMM: Double
+    var maxLoadKg: Double
+    var accuracy: Accuracy
+    /// パレットの厚み（表示用）。0 ならパレットではない
+    var deckMM: Double = 0
+    /// 屋根・壁のない荷台（平ボディ・パレット）
+    var openTop = false
+    var noteJa = ""
+    var noteEn = ""
+    /// プリセットの数値を自分で変えた
+    var edited = false
+
+    var name: String { tr(nameJa, nameEn) }
+    var note: String { tr(noteJa, noteEn) }
+    var volumeM3: Double { lengthMM * widthMM * heightMM / 1e9 }
+    var sizeText: String {
+        "\(Fmt.mm(lengthMM)) × \(Fmt.mm(widthMM)) × \(Fmt.mm(heightMM)) mm"
+    }
+}
+
+// MARK: - 荷物
+
+enum CargoShape: String, Codable, CaseIterable, Identifiable {
+    case box, cylinder
+    var id: String { rawValue }
+    var label: String { self == .box ? tr("四角柱", "Box") : tr("円柱", "Cylinder") }
+}
+
+/// 荷物 1 種類（同じものを quantity 個）
+struct CargoType: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var shape: CargoShape = .box
+    /// 四角柱：長さ・幅・高さ／円柱：直径（lengthMM を使う）・高さ
+    var lengthMM: Double
+    var widthMM: Double
+    var heightMM: Double
+    var weightKg: Double
+    var quantity: Int = 1
+    /// 横倒し（高さ方向を変える向き）を許可
+    var allowTipping = false
+    /// 上に他の荷物を積んでよい
+    var stackable = true
+    var hue: Double = Double.random(in: 0...1)
+
+    var diameterMM: Double { lengthMM }
+    var color: Color { Color(hue: hue, saturation: 0.5, brightness: 0.9) }
+    var uiColor: UIColor { UIColor(hue: hue, saturation: 0.5, brightness: 0.9, alpha: 1) }
+
+    var sizeText: String {
+        shape == .box
+            ? "\(Fmt.mm(lengthMM)) × \(Fmt.mm(widthMM)) × \(Fmt.mm(heightMM)) mm"
+            : "φ\(Fmt.mm(diameterMM)) × \(Fmt.mm(heightMM)) mm"
+    }
+
+    /// 1 個の体積（m³）。円柱は実際の体積
+    var unitVolumeM3: Double {
+        shape == .box
+            ? lengthMM * widthMM * heightMM / 1e9
+            : Double.pi * pow(diameterMM / 2, 2) * heightMM / 1e9
+    }
+
+    /// 置ける向き（x・y・z 方向の大きさ）
+    var orientations: [SIMD3<Double>] {
+        var out: [SIMD3<Double>] = []
+        func add(_ v: SIMD3<Double>) { if !out.contains(v) { out.append(v) } }
+        if shape == .cylinder {
+            let d = diameterMM, h = heightMM
+            add([d, d, h])
+            if allowTipping { add([h, d, d]); add([d, h, d]) }
+        } else {
+            let l = lengthMM, w = widthMM, h = heightMM
+            add([l, w, h]); add([w, l, h])
+            if allowTipping {
+                add([l, h, w]); add([h, l, w]); add([w, h, l]); add([h, w, l])
+            }
+        }
+        return out
+    }
+}
+
+/// 積んだ荷物 1 個（入れ物の内側の奥・左・床の角が原点、mm）
+struct Placed: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var typeID: UUID
+    var x: Double
+    var y: Double
+    var z: Double
+    var dx: Double
+    var dy: Double
+    var dz: Double
+
+    var maxX: Double { x + dx }
+    var maxY: Double { y + dy }
+    var maxZ: Double { z + dz }
+
+    func overlaps(_ o: Placed, eps: Double = 0.5) -> Bool {
+        x < o.maxX - eps && o.x < maxX - eps &&
+        y < o.maxY - eps && o.y < maxY - eps &&
+        z < o.maxZ - eps && o.z < maxZ - eps
+    }
+}
+
+enum Fmt {
+    static func mm(_ v: Double) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 0
+        return f.string(from: NSNumber(value: v.rounded())) ?? "\(Int(v))"
+    }
+    static func kg(_ v: Double) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = v < 100 ? 1 : 0
+        return (f.string(from: NSNumber(value: v)) ?? "\(v)") + " kg"
+    }
+    static func pct(_ v: Double) -> String { String(format: "%.1f%%", v * 100) }
+}
+
+// MARK: - 積付計画（保存する単位）
+
+@MainActor
+final class PlanStore: ObservableObject {
+    @Published var container: ContainerSpec { didSet { if container != oldValue { clearIfNeeded(); save() } } }
+    @Published var cargo: [CargoType] { didSet { save() } }
+    @Published var placed: [Placed] { didSet { save() } }
+    @Published var customContainer: ContainerSpec { didSet { save() } }
+
+    private struct SaveData: Codable {
+        var container: ContainerSpec
+        var cargo: [CargoType]
+        var placed: [Placed]
+        var customContainer: ContainerSpec
+    }
+
+    private static var url: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("plan.json")
+    }
+
+    init() {
+        if let d = try? Data(contentsOf: Self.url), let s = try? JSONDecoder().decode(SaveData.self, from: d) {
+            container = s.container
+            cargo = s.cargo
+            placed = s.placed
+            customContainer = s.customContainer
+        } else {
+            container = Catalog.containers.first { $0.id == "truck-4t-wing" } ?? Catalog.containers[0]
+            cargo = [
+                CargoType(name: tr("段ボール 100サイズ", "Carton 100 size"), lengthMM: 400, widthMM: 300, heightMM: 300,
+                          weightKg: 10, quantity: 120, hue: 0.08),
+                CargoType(name: tr("ドラム缶 200L", "Drum 200 L"), shape: .cylinder, lengthMM: 585, widthMM: 585,
+                          heightMM: 880, weightKg: 200, quantity: 4, stackable: false, hue: 0.6),
+            ]
+            placed = []
+            customContainer = Catalog.customDefault
+        }
+    }
+
+    private func clearIfNeeded() { placed = [] }
+
+    private func save() {
+        let s = SaveData(container: container, cargo: cargo, placed: placed, customContainer: customContainer)
+        if let d = try? JSONEncoder().encode(s) { try? d.write(to: Self.url, options: .atomic) }
+    }
+
+    func type(_ id: UUID) -> CargoType? { cargo.first { $0.id == id } }
+
+    // 集計
+    var totalCount: Int { cargo.reduce(0) { $0 + $1.quantity } }
+    var placedWeight: Double { placed.reduce(0) { $0 + (type($1.typeID)?.weightKg ?? 0) } }
+    var placedVolume: Double { placed.reduce(0) { $0 + (type($1.typeID)?.unitVolumeM3 ?? 0) } }
+    func placedCount(of id: UUID) -> Int { placed.filter { $0.typeID == id }.count }
+    func remaining(of t: CargoType) -> Int { max(0, t.quantity - placedCount(of: t.id)) }
+
+    /// 個数を減らした・種類を消したときに、積んだ荷物のほうも合わせる
+    func syncPlacedWithCargo() {
+        var counts: [UUID: Int] = [:]
+        placed = placed.filter { p in
+            guard let t = type(p.typeID) else { return false }
+            counts[p.typeID, default: 0] += 1
+            return counts[p.typeID]! <= t.quantity
+        }
+    }
+}

@@ -1,0 +1,38 @@
+name: Build check (unsigned)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          # App Store には iOS 26 SDK（Xcode 26）でビルドしたアプリしか出せないため
+          ls -d /Applications/Xcode*.app
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)
+          if [ -z "$X" ]; then echo "::error::Xcode 26 not found on this runner"; exit 1; fi
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (no code signing)
+        run: |
+          xcodebuild -project LoadSim.xcodeproj -scheme LoadSim \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log; rc=${PIPESTATUS[0]}
+          # コンパイルエラーを注釈として出す（ログを開かなくても確認できるように）
+          grep -E "error:" build.log | sort -u | head -40 | while read -r l; do echo "::error::$l"; done
+          exit $rc
+

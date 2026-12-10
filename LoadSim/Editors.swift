@@ -1,0 +1,293 @@
+import SwiftUI
+
+/// 数値入力欄（単位つき）
+struct NumberField: View {
+    let label: String
+    @Binding var value: Double
+    var unit = "mm"
+    var minValue: Double = 1
+
+    var body: some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TextField(label, value: Binding(get: { value }, set: { value = max(minValue, $0) }),
+                      format: .number.precision(.fractionLength(0...1)))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 110)
+                .textFieldStyle(.roundedBorder)
+            Text(unit).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+        }
+    }
+}
+
+extension View {
+    /// 数字キーボードに「完了」ボタンを付ける
+    func keyboardDone() -> some View {
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button(tr("完了", "Done")) {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 入れ物を選ぶ
+
+struct ContainerPicker: View {
+    @EnvironmentObject var store: PlanStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var category: ContainerCategory = .truck
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(ContainerCategory.allCases) { c in
+                            Button { category = c } label: {
+                                Label(c.label, systemImage: c.icon)
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(category == c ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+                                    .foregroundStyle(category == c ? .white : .primary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal).padding(.vertical, 8)
+                }
+                Form {
+                    if category == .custom {
+                        customForm
+                    } else {
+                        Section {
+                            ForEach(Catalog.containers.filter { $0.category == category }) { c in
+                                Button {
+                                    store.container = c
+                                    dismiss()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(c.name).foregroundStyle(.primary)
+                                            Spacer()
+                                            if store.container.id == c.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                                        }
+                                        HStack {
+                                            Text(c.sizeText).font(.caption.monospacedDigit())
+                                            Text("・\(Fmt.kg(c.maxLoadKg))").font(.caption.monospacedDigit())
+                                            Spacer()
+                                            Text(c.accuracy.label).font(.caption2).foregroundStyle(c.accuracy.color)
+                                        }
+                                        .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        } footer: {
+                            Text(footer)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(tr("入れ物を選ぶ", "Choose a container"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }
+            .keyboardDone()
+            .onAppear { category = store.container.category }
+        }
+    }
+
+    private var footer: String {
+        switch category {
+        case .truck:
+            return tr("トラックの荷台は架装（ボディの作り）によって大きく異なるため、公開されている車両例から出した平均値です。実際の車両の車検証・諸元表で確認し、必要なら選んだあとに数値を調整してください。",
+                      "Truck bodies vary widely, so these are averages from published vehicle examples. Check the actual vehicle and adjust the numbers after choosing if needed.")
+        case .seaContainer, .overseasTrailer:
+            return tr("内寸・積載重量は代表的な値です。メーカーや製造年によって数十mm・数百kg程度の差があります。",
+                      "Inner sizes and payloads are typical values and vary by maker and year.")
+        case .jrContainer:
+            return tr("JR貨物の公表資料の内法寸法・積載重量です。", "Inner sizes and payloads from JR Freight published data.")
+        case .pallet:
+            return tr("平面寸法は規格値です。積み付け高さと積載重量は目安なので、選んだあとに調整してください。",
+                      "Footprints are standard sizes. Stack height and load are estimates; adjust after choosing.")
+        case .custom:
+            return ""
+        }
+    }
+
+    private var customForm: some View {
+        Section {
+            NumberField(label: tr("奥行き（長さ）", "Length"), value: $store.customContainer.lengthMM)
+            NumberField(label: tr("幅", "Width"), value: $store.customContainer.widthMM)
+            NumberField(label: tr("高さ", "Height"), value: $store.customContainer.heightMM)
+            NumberField(label: tr("積載可能重量", "Max load"), value: $store.customContainer.maxLoadKg, unit: "kg")
+            Toggle(tr("屋根・壁なし（平ボディ・パレット）", "No roof / walls (flatbed, pallet)"), isOn: $store.customContainer.openTop)
+            Button(tr("この寸法を使う", "Use this size")) {
+                store.container = store.customContainer
+                dismiss()
+            }
+        } header: {
+            Text(tr("内寸を入力", "Enter inner size"))
+        }
+    }
+}
+
+/// 選んだ入れ物の数値を調整する
+struct ContainerAdjustView: View {
+    @Binding var spec: ContainerSpec
+
+    var body: some View {
+        Group {
+            NumberField(label: spec.category == .pallet ? tr("長さ", "Length") : tr("奥行き（長さ）", "Length"),
+                        value: edit(\.lengthMM))
+            NumberField(label: tr("幅", "Width"), value: edit(\.widthMM))
+            NumberField(label: spec.category == .pallet ? tr("積み付け高さ", "Stack height") : tr("高さ", "Height"),
+                        value: edit(\.heightMM))
+            NumberField(label: tr("積載可能重量", "Max load"), value: edit(\.maxLoadKg), unit: "kg")
+            if spec.edited, let orig = Catalog.containers.first(where: { $0.id == spec.id }) {
+                Button(tr("元の数値に戻す", "Reset to preset")) { spec = orig }
+            }
+        }
+    }
+
+    private func edit(_ kp: WritableKeyPath<ContainerSpec, Double>) -> Binding<Double> {
+        Binding(get: { spec[keyPath: kp] }, set: { v in
+            guard v != spec[keyPath: kp] else { return }
+            var s = spec
+            s[keyPath: kp] = v
+            if s.category != .custom { s.edited = true }
+            spec = s
+        })
+    }
+}
+
+// MARK: - 荷物を選ぶ・編集する
+
+struct CargoPresetPicker: View {
+    let onPick: (CargoType) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(tr("自分で作る", "Make your own")) {
+                    Button {
+                        pick(CargoType(name: tr("四角柱", "Box"), lengthMM: 500, widthMM: 400, heightMM: 300, weightKg: 10, quantity: 10))
+                    } label: { Label(tr("四角柱（フリー）", "Box (custom)"), systemImage: "cube") }
+                    Button {
+                        pick(CargoType(name: tr("円柱", "Cylinder"), shape: .cylinder, lengthMM: 400, widthMM: 400, heightMM: 600,
+                                       weightKg: 20, quantity: 4))
+                    } label: { Label(tr("円柱（フリー）", "Cylinder (custom)"), systemImage: "cylinder") }
+                }
+                let presets = Catalog.cargoPresets
+                ForEach(Array(Set(presets.map(\.group))).sorted(by: { a, b in
+                    presets.firstIndex { $0.group == a }! < presets.firstIndex { $0.group == b }!
+                }), id: \.self) { g in
+                    Section(g) {
+                        ForEach(presets.filter { $0.group == g }) { p in
+                            Button { pick(p.cargo) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.cargo.name).foregroundStyle(.primary)
+                                    Text("\(p.cargo.sizeText)・\(Fmt.kg(p.cargo.weightKg))").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(tr("荷物を追加", "Add cargo"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }
+        }
+    }
+
+    private func pick(_ c: CargoType) {
+        var n = c
+        n.id = UUID()
+        n.hue = Double.random(in: 0...1)
+        onPick(n)
+        dismiss()
+    }
+}
+
+struct CargoEditor: View {
+    @Binding var cargo: CargoType
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(tr("名前", "Name")) {
+                    TextField(tr("名前", "Name"), text: $cargo.name)
+                }
+                Section(tr("形と大きさ", "Shape & size")) {
+                    Picker(tr("形", "Shape"), selection: $cargo.shape) {
+                        ForEach(CargoShape.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if cargo.shape == .box {
+                        NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM)
+                        NumberField(label: tr("幅", "Width"), value: $cargo.widthMM)
+                    } else {
+                        NumberField(label: tr("直径", "Diameter"), value: Binding(
+                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0 }))
+                    }
+                    NumberField(label: tr("高さ", "Height"), value: $cargo.heightMM)
+                    ScaleButtons(cargo: $cargo)
+                }
+                Section(tr("重さと数", "Weight & quantity")) {
+                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: "kg", minValue: 0)
+                    Stepper(value: $cargo.quantity, in: 1...9999) {
+                        HStack {
+                            Text(tr("個数", "Quantity"))
+                            Spacer()
+                            TextField("", value: $cargo.quantity, format: .number)
+                                .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    }
+                }
+                Section {
+                    Toggle(tr("横倒しにしてよい", "Can be laid on its side"), isOn: $cargo.allowTipping)
+                    Toggle(tr("上に積んでよい", "Can be stacked on"), isOn: $cargo.stackable)
+                    HStack {
+                        Text(tr("色", "Color"))
+                        Slider(value: $cargo.hue, in: 0...1).tint(cargo.color)
+                    }
+                } header: {
+                    Text(tr("積み方", "Loading rules"))
+                } footer: {
+                    Text(tr("「横倒し」をオフにすると、高さの向きを変えずに積みます（向きの回転は常にします）。",
+                            "With “laid on its side” off, the height direction is kept (turning is always allowed)."))
+                }
+            }
+            .navigationTitle(cargo.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("完了", "Done")) { dismiss() } } }
+            .keyboardDone()
+        }
+    }
+}
+
+/// 形を保ったまま拡大・縮小するボタン
+struct ScaleButtons: View {
+    @Binding var cargo: CargoType
+    var body: some View {
+        HStack {
+            Text(tr("拡大・縮小", "Scale")).foregroundStyle(.secondary)
+            Spacer()
+            ForEach([0.5, 0.9, 1.1, 2.0], id: \.self) { f in
+                Button("×\(f == 0.5 ? "0.5" : f == 2 ? "2" : String(format: "%.1f", f))") {
+                    cargo.lengthMM = (cargo.lengthMM * f).rounded()
+                    cargo.widthMM = (cargo.widthMM * f).rounded()
+                    cargo.heightMM = (cargo.heightMM * f).rounded()
+                }
+                .buttonStyle(.bordered)
+                .font(.caption)
+            }
+        }
+    }
+}
