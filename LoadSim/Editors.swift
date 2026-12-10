@@ -6,12 +6,13 @@ struct NumberField: View {
     @Binding var value: Double
     var unit = "mm"
     var minValue: Double = 1
+    var maxValue: Double = Limits.containerLength
 
     var body: some View {
         HStack {
             Text(label)
             Spacer()
-            TextField(label, value: Binding(get: { value }, set: { value = max(minValue, $0) }),
+            TextField(label, value: Binding(get: { value }, set: { value = min(maxValue, max(minValue, $0)) }),
                       format: .number.precision(.fractionLength(0...1)))
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
@@ -19,6 +20,26 @@ struct NumberField: View {
                 .textFieldStyle(.roundedBorder)
             Text(unit).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
         }
+    }
+}
+
+/// 入力できる値の上限（スマホの画面で全体を見られる大きさ・動かせる個数に抑える）
+enum Limits {
+    static let containerLength: Double = 20_000   // mm
+    static let containerWidth: Double = 5_000     // mm
+    static let containerHeight: Double = 5_000    // mm
+    static let containerLoad: Double = 50_000     // kg
+    static let cargoSize: Double = 20_000         // mm（長さ・幅・直径・高さ）
+    static let cargoWeight: Double = 50_000       // kg
+    static let cargoQuantity = 2_000              // 個（1種類あたり）
+
+    static var note: String {
+        tr("入力できる上限：長さ20,000mm・幅5,000mm・高さ5,000mm・積載重量50,000kg",
+           "Limits: length 20,000 mm, width 5,000 mm, height 5,000 mm, max load 50,000 kg")
+    }
+    static var cargoNote: String {
+        tr("入力できる上限：各寸法20,000mm・重さ50,000kg・個数2,000個",
+           "Limits: each size 20,000 mm, weight 50,000 kg, quantity 2,000")
     }
 }
 
@@ -121,9 +142,9 @@ struct ContainerPicker: View {
     private var customForm: some View {
         Section {
             NumberField(label: tr("奥行き（長さ）", "Length"), value: $store.customContainer.lengthMM)
-            NumberField(label: tr("幅", "Width"), value: $store.customContainer.widthMM)
-            NumberField(label: tr("高さ", "Height"), value: $store.customContainer.heightMM)
-            NumberField(label: tr("積載可能重量", "Max load"), value: $store.customContainer.maxLoadKg, unit: "kg")
+            NumberField(label: tr("幅", "Width"), value: $store.customContainer.widthMM, maxValue: Limits.containerWidth)
+            NumberField(label: tr("高さ", "Height"), value: $store.customContainer.heightMM, maxValue: Limits.containerHeight)
+            NumberField(label: tr("積載可能重量", "Max load"), value: $store.customContainer.maxLoadKg, unit: "kg", maxValue: Limits.containerLoad)
             Toggle(tr("屋根・壁なし（平ボディ・パレット）", "No roof / walls (flatbed, pallet)"), isOn: $store.customContainer.openTop)
             Button(tr("この寸法を使う", "Use this size")) {
                 store.container = store.customContainer
@@ -131,6 +152,8 @@ struct ContainerPicker: View {
             }
         } header: {
             Text(tr("内寸を入力", "Enter inner size"))
+        } footer: {
+            Text(Limits.note)
         }
     }
 }
@@ -143,10 +166,11 @@ struct ContainerAdjustView: View {
         Group {
             NumberField(label: spec.category == .pallet ? tr("長さ", "Length") : tr("奥行き（長さ）", "Length"),
                         value: edit(\.lengthMM))
-            NumberField(label: tr("幅", "Width"), value: edit(\.widthMM))
+            NumberField(label: tr("幅", "Width"), value: edit(\.widthMM), maxValue: Limits.containerWidth)
             NumberField(label: spec.category == .pallet ? tr("積み付け高さ", "Stack height") : tr("高さ", "Height"),
-                        value: edit(\.heightMM))
-            NumberField(label: tr("積載可能重量", "Max load"), value: edit(\.maxLoadKg), unit: "kg")
+                        value: edit(\.heightMM), maxValue: Limits.containerHeight)
+            NumberField(label: tr("積載可能重量", "Max load"), value: edit(\.maxLoadKg), unit: "kg", maxValue: Limits.containerLoad)
+            Text(Limits.note).font(.caption2).foregroundStyle(.secondary)
             if spec.edited, let orig = Catalog.containers.first(where: { $0.id == spec.id }) {
                 Button(tr("元の数値に戻す", "Reset to preset")) { spec = orig }
             }
@@ -229,26 +253,32 @@ struct CargoEditor: View {
                     }
                     .pickerStyle(.segmented)
                     if cargo.shape == .box {
-                        NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM)
-                        NumberField(label: tr("幅", "Width"), value: $cargo.widthMM)
+                        NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM, maxValue: Limits.cargoSize)
+                        NumberField(label: tr("幅", "Width"), value: $cargo.widthMM, maxValue: Limits.cargoSize)
                     } else {
                         NumberField(label: tr("直径", "Diameter"), value: Binding(
-                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0 }))
+                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0 }), maxValue: Limits.cargoSize)
                     }
-                    NumberField(label: tr("高さ", "Height"), value: $cargo.heightMM)
+                    NumberField(label: tr("高さ", "Height"), value: $cargo.heightMM, maxValue: Limits.cargoSize)
                     ScaleButtons(cargo: $cargo)
                 }
-                Section(tr("重さと数", "Weight & quantity")) {
-                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: "kg", minValue: 0)
-                    Stepper(value: $cargo.quantity, in: 1...9999) {
+                Section {
+                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: "kg", minValue: 0, maxValue: Limits.cargoWeight)
+                    Stepper(value: $cargo.quantity, in: 1...Limits.cargoQuantity) {
                         HStack {
                             Text(tr("個数", "Quantity"))
                             Spacer()
-                            TextField("", value: $cargo.quantity, format: .number)
+                            TextField("", value: Binding(get: { cargo.quantity },
+                                                         set: { cargo.quantity = min(Limits.cargoQuantity, max(1, $0)) }),
+                                      format: .number)
                                 .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
                                 .textFieldStyle(.roundedBorder)
                         }
                     }
+                } header: {
+                    Text(tr("重さと数", "Weight & quantity"))
+                } footer: {
+                    Text(Limits.cargoNote)
                 }
                 Section {
                     Toggle(tr("横倒しにしてよい", "Can be laid on its side"), isOn: $cargo.allowTipping)
@@ -281,9 +311,12 @@ struct ScaleButtons: View {
             Spacer()
             ForEach([0.5, 0.9, 1.1, 2.0], id: \.self) { f in
                 Button("×\(f == 0.5 ? "0.5" : f == 2 ? "2" : String(format: "%.1f", f))") {
-                    cargo.lengthMM = (cargo.lengthMM * f).rounded()
-                    cargo.widthMM = (cargo.widthMM * f).rounded()
-                    cargo.heightMM = (cargo.heightMM * f).rounded()
+                    // 上限を超えない倍率にそろえる（形を保つ）
+                    let biggest = max(cargo.lengthMM, cargo.widthMM, cargo.heightMM)
+                    let g = min(f, Limits.cargoSize / biggest)
+                    cargo.lengthMM = max(1, (cargo.lengthMM * g).rounded())
+                    cargo.widthMM = max(1, (cargo.widthMM * g).rounded())
+                    cargo.heightMM = max(1, (cargo.heightMM * g).rounded())
                 }
                 .buttonStyle(.bordered)
                 .font(.caption)
