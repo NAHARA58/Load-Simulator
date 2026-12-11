@@ -200,11 +200,40 @@ struct ContainerAdjustView: View {
     }
 }
 
+// MARK: - 登録した荷物（荷物を追加画面の「その他」に出す）
+
+enum SavedCargo {
+    private static let key = "savedCargo"
+
+    static func load() -> [CargoType] {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let a = try? JSONDecoder().decode([CargoType].self, from: d) else { return [] }
+        return a
+    }
+
+    static func save(_ a: [CargoType]) {
+        if let d = try? JSONEncoder().encode(a) { UserDefaults.standard.set(d, forKey: key) }
+    }
+
+    /// 登録する。同じ名前があれば上書き。上書きしたら true
+    @discardableResult
+    static func register(_ c: CargoType) -> Bool {
+        var a = load()
+        var n = c
+        n.id = UUID()
+        if let i = a.firstIndex(where: { $0.name == c.name }) {
+            a[i] = n; save(a); return true
+        }
+        a.append(n); save(a); return false
+    }
+}
+
 // MARK: - 荷物を選ぶ・編集する
 
 struct CargoPresetPicker: View {
     let onPick: (CargoType) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var saved = SavedCargo.load()
 
     var body: some View {
         NavigationStack {
@@ -222,14 +251,26 @@ struct CargoPresetPicker: View {
                 ForEach(Array(Set(presets.map(\.group))).sorted(by: { a, b in
                     presets.firstIndex { $0.group == a }! < presets.firstIndex { $0.group == b }!
                 }), id: \.self) { g in
-                    Section(g) {
+                    Section {
                         ForEach(presets.filter { $0.group == g }) { p in
-                            Button { pick(p.cargo) } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(p.cargo.name).foregroundStyle(.primary)
-                                    Text("\(p.cargo.sizeText)・\(Fmt.kg(p.cargo.weightKg))").font(.caption).foregroundStyle(.secondary)
-                                }
+                            row(p.cargo)
+                        }
+                        // 自分で登録した荷物は「その他」の後ろに並べる（左スワイプで削除）
+                        if g == otherGroup {
+                            ForEach(saved) { c in
+                                row(c, mine: true)
                             }
+                            .onDelete { idx in
+                                saved.remove(atOffsets: idx)
+                                SavedCargo.save(saved)
+                            }
+                        }
+                    } header: {
+                        Text(g)
+                    } footer: {
+                        if g == otherGroup {
+                            Text(tr("荷物の編集画面の「その他に登録」で、ここに追加できます。左にスワイプで削除。",
+                                    "Add your own here with “Save to Other” in the package editor. Swipe left to delete."))
                         }
                     }
                 }
@@ -237,6 +278,24 @@ struct CargoPresetPicker: View {
             .navigationTitle(tr("荷物を追加", "Add cargo"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }
+        }
+    }
+
+    private var otherGroup: String { tr("その他", "Other") }
+
+    private func row(_ c: CargoType, mine: Bool = false) -> some View {
+        Button { pick(c) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(c.name).foregroundStyle(.primary)
+                    if mine {
+                        Text(tr("登録", "Saved")).font(.caption2.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                    }
+                }
+                Text("\(c.sizeText)・\(Fmt.kg(c.weightKg))").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -252,6 +311,7 @@ struct CargoPresetPicker: View {
 struct CargoEditor: View {
     @Binding var cargo: CargoType
     @Environment(\.dismiss) private var dismiss
+    @State private var registeredMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -305,6 +365,24 @@ struct CargoEditor: View {
                     Text(tr("「横倒し」をオフにすると、高さの向きを変えずに積みます（向きの回転は常にします）。",
                             "With “laid on its side” off, the height direction is kept (turning is always allowed)."))
                 }
+                Section {
+                    Button {
+                        let overwritten = SavedCargo.register(cargo)
+                        registeredMessage = overwritten
+                            ? tr("「\(cargo.name)」を上書き登録しました", "Updated “\(cargo.name)”")
+                            : tr("「\(cargo.name)」を「その他」に登録しました", "Saved “\(cargo.name)” to Other")
+                    } label: {
+                        Label(tr("その他に登録", "Save to Other"), systemImage: "square.and.arrow.down")
+                    }
+                    .disabled(cargo.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                } footer: {
+                    Text(tr("この荷物（名前・形・大きさ・重さ・個数・積み方）を、荷物を追加画面の「その他」に登録します。同じ名前があれば上書きします。",
+                            "Saves this package (name, shape, size, weight, quantity, rules) to “Other” in Add cargo. Same name is overwritten."))
+                }
+            }
+            .alert(registeredMessage ?? "", isPresented: Binding(get: { registeredMessage != nil },
+                                                                  set: { if !$0 { registeredMessage = nil } })) {
+                Button("OK", role: .cancel) {}
             }
             .navigationTitle(cargo.name)
             .navigationBarTitleDisplayMode(.inline)
