@@ -37,6 +37,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private var pan: UIPanGestureRecognizer!
     private var pinch: UIPinchGestureRecognizer!
     private var pinchPoint: SIMD3<Float>?
+    /// カメラが見ている点（角度を変えるときの回転の中心）
+    private var target = SIMD3<Float>(0, 0, 0)
+    private var cameraPanning = false
+    private var lastPanPoint: CGPoint = .zero
     private var lastPinchScale: CGFloat = 1
 
     // ドラッグ中の状態
@@ -47,9 +51,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     override init() {
         super.init()
         view.scene = scene
-        view.allowsCameraControl = true
-        view.defaultCameraController.interactionMode = .orbitTurntable
-        view.defaultCameraController.inertiaEnabled = true
+        // カメラは自前で動かす（1本指：上下左右に移動、2本指：拡大縮小、回転ボタン：角度）
+        view.allowsCameraControl = false
         view.autoenablesDefaultLighting = true
         view.antialiasingMode = .multisampling4X
         view.backgroundColor = .secondarySystemBackground
@@ -72,10 +75,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         view.addGestureRecognizer(pinch)
         disableDefaultPinch()
-        // 荷物をつかんだときはカメラを回さない
-        for g in view.gestureRecognizers ?? [] where g !== pan && g is UIPanGestureRecognizer {
-            g.require(toFail: pan)
-        }
+
     }
 
     /// SceneKit 標準の拡大縮小（画面中心に向かう）を止める
@@ -143,7 +143,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         scene.rootNode.childNodes.filter { $0.camera != nil }.forEach { $0.removeFromParentNode() }
         scene.rootNode.addChildNode(cam)
         view.pointOfView = cam
-        view.defaultCameraController.target = target
+        self.target = SIMD3<Float>(target.x, target.y, target.z)
     }
 
     private func edge(_ a: SIMD3<Float>, _ b: SIMD3<Float>, color: UIColor, width: CGFloat = 0.012) -> SCNNode {
@@ -445,10 +445,34 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
     }
 
-    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        guard g === pan, editMode else { return false }
-        let pt = g.location(in: view)
-        return hitHandle(at: pt) != nil || hitCargo(at: pt) != nil
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { true }
+
+    /// 画面を1本指でなぞったとき：全体を上下左右に動かす
+    private func panCamera(by d: CGPoint) {
+        guard let cam = view.pointOfView else { return }
+        let right = cam.simdWorldRight, up = cam.simdWorldUp
+        let a = view.projectPoint(SCNVector3(target.x, target.y, target.z))
+        let tb = target + right
+        let b = view.projectPoint(SCNVector3(tb.x, tb.y, tb.z))
+        let pxPerM = max(Float(hypot(CGFloat(b.x - a.x), CGFloat(b.y - a.y))), 1)
+        let move = (-right * Float(d.x) + up * Float(d.y)) / pxPerM
+        cam.simdWorldPosition += move
+        target += move
+    }
+
+    /// 回転ボタンをドラッグしたとき：左右で水平に回り、上下で見下ろす角度を変える
+    func orbit(dx: CGFloat, dy: CGFloat) {
+        guard let cam = view.pointOfView else { return }
+        var offset = cam.simdWorldPosition - target
+        let dist = simd_length(offset)
+        guard dist > 1e-4 else { return }
+        offset = simd_quatf(angle: -Float(dx) * 0.01, axis: [0, 1, 0]).act(offset)
+        let right = simd_normalize(simd_cross([0, 1, 0], offset))
+        let tilted = simd_quatf(angle: Float(dy) * 0.01, axis: right).act(offset)
+        let elevation = asin(max(-1, min(1, tilted.y / dist)))
+        if elevation > 0.03 && elevation < 1.55 { offset = tilted }
+        cam.simdWorldPosition = target + offset
+        cam.simdLook(at: target, up: [0, 1, 0], localFront: [0, 0, -1])
     }
 
     /// 画面上の点から、高さ y（m）の水平面上の点（m）を求める
@@ -473,7 +497,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         let a = view.unprojectPoint(SCNVector3(Float(pt.x), Float(pt.y), 0))
         let b = view.unprojectPoint(SCNVector3(Float(pt.x), Float(pt.y), 1))
         let dir = simd_normalize(SIMD3<Float>(b.x - a.x, b.y - a.y, b.z - a.z))
-        let t = view.defaultCameraController.target
+        let t = target
         let dist = simd_length(SIMD3<Float>(t.x, t.y, t.z) - cam.simdWorldPosition)
         return cam.simdWorldPosition + dir * dist
     }
@@ -488,8 +512,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                           y: (g.location(ofTouch: 0, in: view).y + g.location(ofTouch: 1, in: view).y) / 2)
                 : g.location(in: view)
             pinchPoint = worldPoint(at: pt)
-            // 以後の回転も、拡大した場所を中心にする
-            if let p = pinchPoint { view.defaultCameraController.target = SCNVector3(p.x, p.y, p.z) }
+
         case .changed:
             guard let p = pinchPoint, g.scale > 0 else { return }
             let factor = Float(g.scale / lastPinchScale)
@@ -499,7 +522,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             let toCam = pos - p
             var dist = simd_length(toCam) / factor
             dist = min(max(dist, 0.05), 300)
-            cam.simdWorldPosition = p + simd_normalize(toCam) * dist
+            let k = dist / max(simd_length(toCam), 1e-5)
+            cam.simdWorldPosition = p + toCam * k
+            // 回転の中心も同じ割合で寄せる（向きは変わらない）
+            target = p + (target - p) * k
         default:
             pinchPoint = nil
         }
@@ -510,7 +536,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         let pt = g.location(in: view)
         switch g.state {
         case .began:
-            if let corner = hitHandle(at: pt) {
+            cameraPanning = false
+            if editMode, let corner = hitHandle(at: pt) {
                 resizeCorner = corner
                 resizeBase = store.container
                 resizeBasePlaced = store.placed
@@ -520,12 +547,21 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 liveSize = store.container
                 return
             }
-            guard let id = hitCargo(at: pt), let p = store.placed.first(where: { $0.id == id }) else { return }
+            guard editMode, let id = hitCargo(at: pt), let p = store.placed.first(where: { $0.id == id }) else {
+                cameraPanning = true
+                lastPanPoint = pt
+                return
+            }
             selected = id
             dragOriginal = p
             dragCurrent = p
             dragStartPoint = floorPoint(pt, planeY: Float(p.z / 1000))
         case .changed:
+            if cameraPanning {
+                panCamera(by: CGPoint(x: pt.x - lastPanPoint.x, y: pt.y - lastPanPoint.y))
+                lastPanPoint = pt
+                return
+            }
             if resizeCorner != nil { resizeChanged(g); return }
             guard let orig = dragOriginal, let start = dragStartPoint,
                   let now = floorPoint(pt, planeY: Float(orig.z / 1000)) else { return }
@@ -545,6 +581,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 message = tr("そこには置けません", "Can't place it there")
             }
         case .ended, .cancelled, .failed:
+            if cameraPanning { cameraPanning = false; return }
             if resizeCorner != nil { resizeEnded(); return }
             if let c = dragCurrent, let i = store.placed.firstIndex(where: { $0.id == c.id }) {
                 store.placed[i] = c

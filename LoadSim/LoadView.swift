@@ -23,6 +23,10 @@ struct LoadView: View {
                 Spacer()
                 if busy { ProgressView(tr("計算中…", "Calculating…")).padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) }
                 Spacer()
+                HStack {
+                    Spacer()
+                    RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
+                }
                 bottomBar
             }
             .padding(.horizontal, 10)
@@ -241,5 +245,36 @@ struct LoadView: View {
         guard let sid = scene.selected else { return }
         store.placed.removeAll { $0.id == sid }
         scene.selected = nil
+    }
+}
+
+/// 押したままドラッグすると全体の角度が変わる丸いボタン（3D AR Paint と同じ見た目）
+struct RotateButton: View {
+    let onDrag: (CGFloat, CGFloat) -> Void
+    @State private var last: CGSize = .zero
+    @State private var active = false
+
+    var body: some View {
+        Image(systemName: "rotate.3d")
+            .font(.system(size: 24, weight: .bold))
+            .foregroundStyle(Color(white: 0.3))
+            .frame(width: 58, height: 58)
+            .background(Circle().fill(.white))
+            .overlay(Circle().stroke(Color(white: 0.35), lineWidth: 4))
+            .scaleEffect(active ? 1.12 : 1)
+            .shadow(radius: 3)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        active = true
+                        onDrag(v.translation.width - last.width, v.translation.height - last.height)
+                        last = v.translation
+                    }
+                    .onEnded { _ in
+                        last = .zero
+                        active = false
+                    }
+            )
+            .accessibilityLabel(tr("押したままドラッグで角度を変える", "Drag to change the angle"))
     }
 }
