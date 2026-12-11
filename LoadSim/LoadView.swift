@@ -145,7 +145,7 @@ struct LoadView: View {
                         Button { autoPack(m) } label: { Label(m.label, systemImage: m.icon) }
                     }
                 } label: {
-                    Label(tr("自動", "Auto"), systemImage: "wand.and.stars")
+                    Label(tr("自動積込", "Auto-load"), systemImage: "wand.and.stars").lineLimit(1)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.borderedProminent)
