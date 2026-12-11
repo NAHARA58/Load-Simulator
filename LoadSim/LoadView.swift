@@ -394,6 +394,10 @@ struct LoadView: View {
     }
 
     private func rotateSelected() {
+        if store.hasLoadOnTop(scene.selection) {
+            scene.message = PlanStore.loadOnTopMessage
+            return
+        }
         guard let sid = scene.selected, let i = store.placed.firstIndex(where: { $0.id == sid }) else { return }
         var c = store.placed[i]
         swap(&c.dx, &c.dy)
@@ -413,6 +417,10 @@ struct LoadView: View {
 
     /// 荷物の向きを変える（立てる・寝かせる）。「横倒しにしてよい」がオフの荷物は高さの向きを変えない
     private func tipSelected() {
+        if store.hasLoadOnTop(scene.selection) {
+            scene.message = PlanStore.loadOnTopMessage
+            return
+        }
         guard let sid = scene.selected, let i = store.placed.firstIndex(where: { $0.id == sid }),
               let t = store.type(store.placed[i].typeID) else { return }
         var c = store.placed[i]
@@ -445,6 +453,10 @@ struct LoadView: View {
     }
 
     private func takeOutSelected() {
+        if store.hasLoadOnTop(scene.selection) {
+            scene.message = PlanStore.loadOnTopMessage
+            return
+        }
         let ids = store.placed.filter { scene.selection.contains($0.id) && !$0.outside }.map(\.id)
         guard !ids.isEmpty else { return }
         if store.takeOut(ids) < ids.count {
@@ -454,6 +466,10 @@ struct LoadView: View {
 
     private func removeSelected() {
         guard !scene.selection.isEmpty else { return }
+        if store.hasLoadOnTop(scene.selection) {
+            scene.message = PlanStore.loadOnTopMessage
+            return
+        }
         store.record()
         let ids = scene.selection
         store.placed.removeAll { ids.contains($0.id) }

@@ -370,6 +370,23 @@ final class PlanStore: ObservableObject {
     private var stagingOffsetY: Double { container.widthMM + Self.outsideGap }
     private var typeMap: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) }) }
 
+    /// 上に別の荷物が載っている（抜き取りになる）荷物があれば true。
+    /// ids の中どうしで載っているものは一緒に動くので数えない
+    func hasLoadOnTop(_ ids: Set<UUID>) -> Bool {
+        let sel = placed.filter { ids.contains($0.id) }
+        for p in sel {
+            for q in placed where !ids.contains(q.id) && q.outside == p.outside {
+                if abs(q.z - p.maxZ) < 1,
+                   q.x < p.maxX - 0.5, p.x < q.maxX - 0.5,
+                   q.y < p.maxY - 0.5, p.y < q.maxY - 0.5 { return true }
+            }
+        }
+        return false
+    }
+
+    static let loadOnTopMessage = tr("上に荷物が載っているため動かせません（上の荷物から動かしてください）",
+                                     "There's a package on top. Move the upper packages first.")
+
     /// 選んだ荷物を外に出す（まとめて「戻す」で戻せる）。出せた個数を返す
     @discardableResult
     func takeOut(_ ids: [UUID]) -> Int {

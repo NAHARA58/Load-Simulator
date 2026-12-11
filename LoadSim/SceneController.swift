@@ -758,6 +758,11 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 lastPanPoint = pt
                 return
             }
+            // 抜き取り禁止：上に荷物が載っている荷物は動かせない
+            if store.hasLoadOnTop(selection) {
+                message = PlanStore.loadOnTopMessage
+                return
+            }
             if selection.count > 1 {
                 // 複数選んでいるときはまとめて動かす
                 groupOriginal = store.placed.filter { selection.contains($0.id) }
