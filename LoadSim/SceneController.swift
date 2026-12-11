@@ -342,8 +342,31 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return best.map { (x: $0.0.0, y: $0.0.1, z: $0.0.2) }
     }
 
+    /// 輸送機器の箱の中（何もない空間も含む）をタップしたか
     private func hitContainer(at pt: CGPoint) -> Bool {
-        !view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .rootNode: containerRoot]).isEmpty
+        if !view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .rootNode: containerRoot]).isEmpty {
+            return true
+        }
+        // 画面の点から伸ばした線が、輸送機器の箱（床〜高さの範囲）を通るか
+        guard let c = store?.container else { return false }
+        let a = view.unprojectPoint(SCNVector3(Float(pt.x), Float(pt.y), 0))
+        let b = view.unprojectPoint(SCNVector3(Float(pt.x), Float(pt.y), 1))
+        let o = SIMD3<Float>(a.x, a.y, a.z)
+        let d = SIMD3<Float>(b.x - a.x, b.y - a.y, b.z - a.z)
+        let lo = origin - SIMD3<Float>(0, Float(c.deckMM / 1000), 0)
+        let hi = origin + SIMD3<Float>(Float(c.lengthMM / 1000), Float(c.heightMM / 1000), Float(c.widthMM / 1000))
+        var tMin: Float = 0, tMax: Float = 1
+        for i in 0..<3 {
+            if abs(d[i]) < 1e-7 {
+                if o[i] < lo[i] || o[i] > hi[i] { return false }
+            } else {
+                var t1 = (lo[i] - o[i]) / d[i], t2 = (hi[i] - o[i]) / d[i]
+                if t1 > t2 { swap(&t1, &t2) }
+                tMin = max(tMin, t1); tMax = min(tMax, t2)
+                if tMin > tMax { return false }
+            }
+        }
+        return true
     }
 
     /// 積んだ荷物が入っている範囲（mm）
