@@ -36,6 +36,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private var lastCargo: [CargoType] = []
     private var pan: UIPanGestureRecognizer!
     private var pinch: UIPinchGestureRecognizer!
+    private var twoFingerPan: UIPanGestureRecognizer!
+    private var lastTwoFingerPoint: CGPoint = .zero
     private var pinchPoint: SIMD3<Float>?
     /// カメラが見ている点（角度を変えるときの回転の中心）
     private var target = SIMD3<Float>(0, 0, 0)
@@ -74,6 +76,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         // 2本指の拡大・縮小は、画面の中心ではなく指の位置に向かって行う（標準の拡大縮小は止める）
         pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         view.addGestureRecognizer(pinch)
+        pinch.delegate = self
+        // 2本指でなぞると角度が変わる（拡大・縮小と同時に使える）
+        twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(twoFingerPanned(_:)))
+        twoFingerPan.minimumNumberOfTouches = 2
+        twoFingerPan.maximumNumberOfTouches = 2
+        twoFingerPan.delegate = self
+        view.addGestureRecognizer(twoFingerPan)
         disableDefaultPinch()
 
     }
@@ -446,6 +455,25 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { true }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // 2本指の「角度」と「拡大・縮小」は同時に効かせる
+        (g === pinch && other === twoFingerPan) || (g === twoFingerPan && other === pinch)
+    }
+
+    @objc private func twoFingerPanned(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: view)
+        switch g.state {
+        case .began:
+            lastTwoFingerPoint = t
+        case .changed:
+            orbit(dx: t.x - lastTwoFingerPoint.x, dy: t.y - lastTwoFingerPoint.y)
+            lastTwoFingerPoint = t
+        default:
+            lastTwoFingerPoint = .zero
+        }
+    }
 
     /// 画面を1本指でなぞったとき：全体を上下左右に動かす
     private func panCamera(by d: CGPoint) {
