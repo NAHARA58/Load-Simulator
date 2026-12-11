@@ -21,7 +21,6 @@ struct HomeView: View {
     @AppStorage("lang") private var lang = "auto"
     @State private var page: TransportGroup = .truck
     @State private var pickerGroup: TransportGroup?
-    @State private var showDetail = false
     @State private var goCargo = false
     @State private var goLoad = false
     @State private var busy = false
@@ -54,7 +53,6 @@ struct HomeView: View {
             .navigationDestination(isPresented: $goCargo) { CargoListView() }
             .navigationDestination(isPresented: $goLoad) { LoadView() }
             .sheet(item: $pickerGroup) { g in ContainerPicker(group: g) }
-            .sheet(isPresented: $showDetail) { ContainerDetailSheet() }
             .onAppear { page = TransportGroup.of(store.container.category) }
         }
     }
@@ -69,23 +67,6 @@ struct HomeView: View {
                 Text(tr("← スワイプで回転 →", "← swipe to rotate →")).font(.caption2).foregroundStyle(.secondary)
             }
             TransportCarousel(page: $page) { g in pickerGroup = g } card: { g in transportCard(g) }
-            // 選んでいる輸送機器
-            Button { showDetail = true } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(store.container.name).font(.subheadline).lineLimit(1)
-                        Text("\(store.container.sizeText)・\(Fmt.kg(store.container.maxLoadKg))")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    Text(tr("詳細・調整", "Details")).font(.caption)
-                    Image(systemName: "chevron.right").font(.caption)
-                }
-                .padding(10)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-            }
-            .buttonStyle(.plain)
         }
     }
 
