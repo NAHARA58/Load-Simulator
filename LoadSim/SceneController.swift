@@ -49,6 +49,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     // ドラッグ中の状態
     private var dragOriginal: Placed?
     private var dragStartPoint: SIMD3<Double>?
+    /// つかんだ位置と荷物の中心のずれ（mm、床の上の向き）
+    private var dragGrabOffset = SIMD2<Double>(0, 0)
     private var dragCurrent: Placed?
 
     override init() {
@@ -184,12 +186,14 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             let deck = SCNBox(width: CGFloat(l), height: CGFloat(d), length: CGFloat(w), chamferRadius: 0.005)
             deck.firstMaterial?.diffuse.contents = UIColor(red: 0.72, green: 0.55, blue: 0.36, alpha: 1)
             let n = SCNNode(geometry: deck)
+            n.name = "floor"
             n.position = SCNVector3(0, -d / 2, 0)
             containerRoot.addChildNode(n)
         } else {
             let floor = SCNBox(width: CGFloat(l), height: 0.02, length: CGFloat(w), chamferRadius: 0)
             floor.firstMaterial?.diffuse.contents = UIColor(white: 0.55, alpha: 1)
             let n = SCNNode(geometry: floor)
+            n.name = "floor"
             n.position = SCNVector3(0, -0.01, 0)
             containerRoot.addChildNode(n)
         }
@@ -531,6 +535,65 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return c
     }
 
+    /// 指の下にある荷物の面か床の点（輸送機器の座標、mm）。つかんでいる荷物と壁・天井は無視する
+    private func surfacePoint(_ pt: CGPoint, excluding id: UUID) -> SIMD3<Double> {
+        let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue])
+        for h in hits {
+            var n: SCNNode? = h.node
+            var accept = false
+            while let cur = n {
+                if cur.name == "floor" { accept = true; break }
+                if let name = cur.name, let hid = UUID(uuidString: name) { accept = hid != id; break }
+                n = cur.parent
+            }
+            guard accept else { continue }
+            let w = h.simdWorldCoordinates
+            return SIMD3(Double(w.x - origin.x) * 1000, Double(w.z - origin.z) * 1000, Double(w.y - origin.y) * 1000)
+        }
+        // 何もなければ床の高さの面
+        if let g = floorPoint(pt, planeY: origin.y) {
+            return SIMD3((g.x - Double(origin.x)) * 1000, (g.z - Double(origin.z)) * 1000, 0)
+        }
+        return SIMD3(0, 0, 0)
+    }
+
+    /// 近くの荷物や壁の端に 5cm 以内なら、ぴったりそろえる
+    private func snapped(_ c0: Placed) -> Placed {
+        guard let store else { return c0 }
+        var c = c0
+        let tol = 50.0
+        var xs: [Double] = [0, L], ys: [Double] = [0, W]
+        let pool = c.outside ? store.outsideItems : store.inside
+        for p in pool where p.id != c.id { xs += [p.x, p.maxX]; ys += [p.y, p.maxY] }
+        func best(_ lo: Double, _ size: Double, _ edges: [Double]) -> Double {
+            var out = lo, bestD = tol
+            for e in edges {
+                if abs(lo - e) < bestD { bestD = abs(lo - e); out = e }
+                if abs(lo + size - e) < bestD { bestD = abs(lo + size - e); out = e - size }
+            }
+            return out
+        }
+        c.x = best(c.x, c.dx, xs)
+        c.y = best(c.y, c.dy, ys)
+        return c
+    }
+
+    /// 置けないときは、少しずつ周りをずらして一番近い置ける場所を探す（段差でも引っかからないように）
+    private func nearestValid(_ c: Placed, ignoring id: UUID) -> Placed? {
+        let maxR = max(c.dx, c.dy) * 0.6
+        var r = 20.0
+        let dirs: [(Double, Double)] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+        while r <= maxR {
+            for (ux, uy) in dirs {
+                var t = c
+                t.x += ux * r; t.y += uy * r
+                if let ok = settle(t, ignoring: id) { return ok }
+            }
+            r *= 1.6
+        }
+        return nil
+    }
+
     /// 画面を1本指でなぞったとき：全体を上下左右に動かす
     private func panCamera(by d: CGPoint) {
         guard let cam = view.pointOfView else { return }
@@ -643,6 +706,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             dragOriginal = p
             dragCurrent = p
             dragStartPoint = floorPoint(pt, planeY: Float(p.z / 1000))
+            let f = surfacePoint(pt, excluding: id)
+            dragGrabOffset = SIMD2(p.x + p.dx / 2 - f.x, p.y + p.dy / 2 - f.y)
         case .changed:
             if cameraPanning {
                 panCamera(by: CGPoint(x: pt.x - lastPanPoint.x, y: pt.y - lastPanPoint.y))
@@ -650,13 +715,14 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 return
             }
             if resizeCorner != nil { resizeChanged(g); return }
-            guard let orig = dragOriginal, let start = dragStartPoint,
-                  let now = floorPoint(pt, planeY: Float(orig.z / 1000)) else { return }
+            guard let orig = dragOriginal else { return }
+            // 指の下にある面（荷物の上面・床）に、つかんだ位置がついてくるように置く
+            let f = surfacePoint(pt, excluding: orig.id)
             var c = orig
-            // 10mm 単位で動かす。輸送機器の中なら中の荷物の上に、外なら外の地面・荷物の上に置く
-            c.x = ((orig.x + (now.x - start.x) * 1000) / 10).rounded() * 10
-            c.y = ((orig.y + (now.z - start.z) * 1000) / 10).rounded() * 10
-            if let ok = settle(c, ignoring: orig.id) {
+            c.x = f.x + dragGrabOffset.x - c.dx / 2
+            c.y = f.y + dragGrabOffset.y - c.dy / 2
+            c = snapped(c)
+            if let ok = settle(c, ignoring: orig.id) ?? nearestValid(c, ignoring: orig.id) {
                 dragCurrent = ok
                 nodes[orig.id]?.position = scenePos(ok)
                 message = nil
