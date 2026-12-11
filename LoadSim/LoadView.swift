@@ -486,11 +486,20 @@ struct RotateButton: View {
     @State private var last: CGSize = .zero
     @State private var active = false
 
+    /// 回転：楕円を回る2本の斜めの矢印（3D AR Paint と同じ形）。自由回転は地球儀のような形
+    @ViewBuilder private var icon: some View {
+        if kind == .free {
+            Image(systemName: "rotate.3d")
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(Color(white: 0.3))
+        } else {
+            OrbitArrows(vertical: kind == .vertical)
+                .stroke(Color(white: 0.3), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+        }
+    }
+
     var body: some View {
-        Image(systemName: kind == .free ? "rotate.3d" : "arrow.triangle.2.circlepath")
-            .font(.system(size: 24, weight: .bold))
-            .rotationEffect(.degrees(kind == .vertical ? 90 : 0))
-            .foregroundStyle(Color(white: 0.3))
+        icon
             .frame(width: 58, height: 58)
             .background(Circle().fill(.white))
             .overlay(Circle().stroke(Color(white: 0.35), lineWidth: 4))
@@ -511,5 +520,41 @@ struct RotateButton: View {
             .accessibilityLabel(kind == .horizontal ? tr("押したまま左右にドラッグで水平に回す", "Drag left/right to turn")
                                 : kind == .vertical ? tr("押したまま上下にドラッグで傾ける", "Drag up/down to tilt")
                                 : tr("押したままドラッグで角度を変える", "Drag to change the angle"))
+    }
+}
+
+/// 楕円を回る2本の矢印（横回転＝横長、縦回転＝縦長）。先端は線の矢じり。3D AR Paint の回転ボタンと同じ形
+struct OrbitArrows: Shape {
+    var vertical: Bool
+
+    func path(in rect: CGRect) -> Path {
+        // 3D AR Paint では直径 52 の丸に描いていたので、その比率で拡大する
+        let k = min(rect.width, rect.height) / 52
+        let cx = rect.midX, cy = rect.midY
+        let rx = (vertical ? 8.5 : 15) * k, ry = (vertical ? 15 : 8.5) * k
+        func pt(_ deg: CGFloat) -> CGPoint {
+            let t = deg * .pi / 180
+            return CGPoint(x: cx + rx * cos(t), y: cy + ry * sin(t))
+        }
+        // 角度が増える向き＝画面で時計回り
+        let arcs: [(CGFloat, CGFloat)] = vertical ? [(-80, 52), (100, 232)] : [(170, 302), (350, 482)]
+        var path = Path()
+        for (a0, a1) in arcs {
+            path.move(to: pt(a0))
+            var a = a0
+            while a < a1 { a += 4; path.addLine(to: pt(min(a, a1))) }
+            // 先端の矢じり
+            let t = a1 * .pi / 180
+            var dx = -rx * sin(t), dy = ry * cos(t)
+            let l = max(0.001, hypot(dx, dy)); dx /= l; dy /= l
+            let tip = pt(a1)
+            let len: CGFloat = 7 * k, spread: CGFloat = 0.65
+            path.move(to: CGPoint(x: tip.x - len * (dx * cos(spread) - dy * sin(spread)),
+                                  y: tip.y - len * (dy * cos(spread) + dx * sin(spread))))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: tip.x - len * (dx * cos(spread) + dy * sin(spread)),
+                                     y: tip.y - len * (dy * cos(spread) - dx * sin(spread))))
+        }
+        return path
     }
 }
