@@ -11,7 +11,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     @Published var containerSelected = false { didSet { updateHandles() } }
     /// サイズ変更中の入れ物（表示用）
     @Published var liveSize: ContainerSpec?
-    var editMode = false { didSet { if !editMode { containerSelected = false } } }
+    /// 荷物・輸送機器を動かせる（モードは1つにまとめたので常にオン）
+    var editMode = true
 
     weak var store: PlanStore?
     private let scene = SCNScene()
@@ -445,7 +446,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             selected = (id == selected) ? nil : id
             containerSelected = false
         } else if editMode, hitHandle(at: pt) != nil || hitContainer(at: pt) {
-            // 動かすモードで入れ物をタップ：角に白い丸を出す
+            // 輸送機器をタップ：角に白い丸を出す
             selected = nil
             containerSelected = true
         } else {
@@ -575,7 +576,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 liveSize = store.container
                 return
             }
-            guard editMode, let id = hitCargo(at: pt), let p = store.placed.first(where: { $0.id == id }) else {
+            // 選んでいる荷物をつかんだときだけ荷物を動かす。それ以外は全体を動かす
+            guard editMode, let id = hitCargo(at: pt), id == selected,
+                  let p = store.placed.first(where: { $0.id == id }) else {
                 cameraPanning = true
                 lastPanPoint = pt
                 return

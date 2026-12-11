@@ -4,7 +4,6 @@ import SwiftUI
 struct LoadView: View {
     @EnvironmentObject var store: PlanStore
     @StateObject private var scene = SceneController()
-    @State private var editMode = false
     @State private var showUnplaced = false
     @State private var busy = false
 
@@ -45,7 +44,6 @@ struct LoadView: View {
         }
         .onChange(of: store.placed) { _, _ in scene.sync() }
         .onChange(of: store.container) { _, _ in scene.sync() }
-        .onChange(of: editMode) { _, v in scene.editMode = v }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
     }
 
@@ -90,22 +88,14 @@ struct LoadView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if editMode {
-                        Button { rotateSelected() } label: { Image(systemName: "rotate.right") }
-                        Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
-                    }
+                    Button { rotateSelected() } label: { Image(systemName: "rotate.right") }
+                    Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
                 }
                 .buttonStyle(.bordered)
                 .padding(10)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
             HStack(spacing: 8) {
-                Picker("", selection: $editMode) {
-                    Text(tr("見る", "View")).tag(false)
-                    Text(tr("動かす", "Move")).tag(true)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 150)
                 Spacer()
                 Button { showUnplaced = true } label: {
                     Label(tr("未積載", "Not loaded"), systemImage: "tray")
@@ -124,8 +114,9 @@ struct LoadView: View {
             }
             .padding(8)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            if editMode && scene.selected == nil && !scene.containerSelected {
-                Text(tr("荷物をタップで選択、ドラッグで移動。空いている所は自動で下に落ちます。輸送機器をタップするとサイズを変えられます。", "Tap a package to select it, drag to move. It drops onto whatever is below. Tap the container to resize it."))
+            if scene.selected == nil && !scene.containerSelected {
+                Text(tr("荷物をタップして選ぶと、ドラッグで動かせます。輸送機器をタップすると角の白い丸でサイズを変えられます。それ以外は1本指で移動、2本指で角度・拡大縮小。",
+                        "Tap a package to select it, then drag it. Tap the container to resize it with the white dots. Otherwise: one finger moves the view, two fingers change angle and zoom."))
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
