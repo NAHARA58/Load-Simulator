@@ -8,6 +8,8 @@ struct LoadView: View {
     @State private var busy = false
     /// 積みきれない荷物を運ぶのに、同じ輸送機器があと何台（基・枚）いるか
     @State private var extra: ExtraNeed?
+    @State private var editingSize: SizeField?
+    @State private var sizeInput = ""
 
     struct ExtraNeed: Equatable {
         var leftover: Int
@@ -62,6 +64,17 @@ struct LoadView: View {
         .task(id: store.placed) { await computeExtra() }
         .onChange(of: store.container) { _, _ in scene.sync() }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
+        .alert(tr("寸法を入力（mm）", "Enter size (mm)"),
+               isPresented: Binding(get: { editingSize != nil }, set: { if !$0 { editingSize = nil } })) {
+            TextField("mm", text: $sizeInput).keyboardType(.numberPad)
+            Button("OK") { if let f = editingSize { applySize(f) }; editingSize = nil }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) { editingSize = nil }
+        } message: {
+            if let f = editingSize {
+                let r = sizeRange(f)
+                Text(tr("\(Fmt.mm(r.lowerBound))〜\(Fmt.mm(r.upperBound)) mm", "\(Fmt.mm(r.lowerBound))–\(Fmt.mm(r.upperBound)) mm"))
+            }
+        }
     }
 
     // MARK: - 上：集計
@@ -161,25 +174,73 @@ struct LoadView: View {
                     .foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
-                sizeValue(c.category == .pallet ? tr("長さ", "Length") : tr("奥行き", "Length"), c.lengthMM, dragging)
-                sizeValue(tr("幅", "Width"), c.widthMM, dragging)
-                sizeValue(c.category == .pallet ? tr("積み高さ", "Height") : tr("高さ", "Height"), c.heightMM, dragging)
+                sizeValue(.length, c.category == .pallet ? tr("長さ", "Length") : tr("奥行き", "Length"), c.lengthMM, dragging)
+                sizeValue(.width, tr("幅", "Width"), c.widthMM, dragging)
+                sizeValue(.height, c.category == .pallet ? tr("積み高さ", "Height") : tr("高さ", "Height"), c.heightMM, dragging)
             }
-            Text(tr("白い丸をドラッグしてサイズを変更（下の角：奥行き・幅／上の角：高さ）",
-                    "Drag a white dot to resize (bottom corners: length & width, top corners: height)"))
+            Text(tr("白い丸をドラッグするか、数値をタップして入力（下の角：奥行き・幅／上の角：高さ）",
+                    "Drag a white dot or tap a number to type it (bottom corners: length & width, top corners: height)"))
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func sizeValue(_ title: String, _ v: Double, _ active: Bool) -> some View {
-        VStack(spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text("\(Fmt.mm(v)) mm").font(.callout.monospacedDigit()).bold()
-                .foregroundStyle(active ? Color.accentColor : .primary)
+    enum SizeField: String, Identifiable {
+        case length, width, height
+        var id: String { rawValue }
+    }
+
+    private func sizeValue(_ f: SizeField, _ title: String, _ v: Double, _ active: Bool) -> some View {
+        // タップすると数値を入力できる
+        Button {
+            sizeInput = String(Int(v.rounded()))
+            editingSize = f
+        } label: {
+            VStack(spacing: 2) {
+                Text(title).font(.caption2).foregroundStyle(.secondary)
+                Text("\(Fmt.mm(v)) mm").font(.callout.monospacedDigit()).bold()
+                    .foregroundStyle(active ? Color.accentColor : .primary)
+                    .underline(true, color: .secondary.opacity(0.5))
+            }
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+    }
+
+    /// 入力できる範囲（積んである荷物より小さくはできない）
+    private func sizeRange(_ f: SizeField) -> ClosedRange<Double> {
+        let inside = store.inside
+        switch f {
+        case .length:
+            return max(100, inside.map(\.maxX).max() ?? 0)...Limits.containerLength
+        case .width:
+            let outsideMin = store.outsideItems.map(\.y).min() ?? .infinity
+            let hi = min(Limits.containerWidth, outsideMin - 100)
+            return min(max(100, inside.map(\.maxY).max() ?? 0), hi)...hi
+        case .height:
+            return max(100, inside.map(\.maxZ).max() ?? 0)...Limits.containerHeight
+        }
+    }
+
+    private func applySize(_ f: SizeField) {
+        guard let v = Double(sizeInput.trimmingCharacters(in: .whitespaces)) else { return }
+        let r = sizeRange(f)
+        let value = min(max(v.rounded(), r.lowerBound), r.upperBound)
+        var c = store.container
+        switch f {
+        case .length: c.lengthMM = value
+        case .width: c.widthMM = value
+        case .height: c.heightMM = value
+        }
+        guard c != store.container else { return }
+        if c.category == .custom { store.customContainer = c } else { c.edited = true }
+        store.record()
+        store.container = c
+        if value != v.rounded() {
+            scene.message = tr("入力できる範囲（\(Fmt.mm(r.lowerBound))〜\(Fmt.mm(r.upperBound)) mm）に合わせました",
+                               "Adjusted to the allowed range (\(Fmt.mm(r.lowerBound))–\(Fmt.mm(r.upperBound)) mm)")
+        }
     }
 
     private var unplacedSheet: some View {
