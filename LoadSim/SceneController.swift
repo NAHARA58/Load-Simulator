@@ -25,6 +25,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private let containerRoot = SCNNode()
     private let cargoRoot = SCNNode()
     private let handleRoot = SCNNode()
+    /// 背景（格闘ゲームのトレーニングステージのような白いマス目の部屋）
+    private let stageRoot = SCNNode()
     /// 入れ物の内側の角（奥・左・床）のワールド座標（m）
     private var origin = SIMD3<Float>(0, 0, 0)
     private var keepOrigin = false
@@ -70,7 +72,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         view.allowsCameraControl = false
         view.autoenablesDefaultLighting = true
         view.antialiasingMode = .multisampling4X
-        view.backgroundColor = .secondarySystemBackground
+        view.backgroundColor = UIColor(white: 0.97, alpha: 1)
+        scene.rootNode.addChildNode(stageRoot)
+        buildStage()
         scene.rootNode.addChildNode(containerRoot)
         scene.rootNode.addChildNode(cargoRoot)
         scene.rootNode.addChildNode(handleRoot)
@@ -185,8 +189,84 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return n
     }
 
+    // MARK: - 背景のステージ
+
+    /// 4m 四方のマス目の絵（1m ごとの細い線、4m ごとの太い線、マスの中心に「＋」）
+    private static func gridImage() -> UIImage {
+        let px: CGFloat = 1024, m = px / 4
+        let r = UIGraphicsImageRenderer(size: CGSize(width: px, height: px))
+        return r.image { ctx in
+            let g = ctx.cgContext
+            UIColor(white: 0.95, alpha: 1).setFill()
+            g.fill(CGRect(x: 0, y: 0, width: px, height: px))
+            // 1m ごとの細い線
+            UIColor(white: 0.80, alpha: 1).setFill()
+            for i in 1..<4 {
+                let v = CGFloat(i) * m
+                g.fill(CGRect(x: v - 1, y: 0, width: 2, height: px))
+                g.fill(CGRect(x: 0, y: v - 1, width: px, height: 2))
+            }
+            // マスの中心の「＋」
+            UIColor(white: 0.62, alpha: 1).setFill()
+            for i in 0..<4 {
+                for j in 0..<4 {
+                    let cx = (CGFloat(i) + 0.5) * m, cy = (CGFloat(j) + 0.5) * m
+                    g.fill(CGRect(x: cx - 14, y: cy - 1.5, width: 28, height: 3))
+                    g.fill(CGRect(x: cx - 1.5, y: cy - 14, width: 3, height: 28))
+                }
+            }
+            // 4m ごとの太い線（並べたときにつながるよう両端に半分ずつ）
+            UIColor(white: 0.55, alpha: 1).setFill()
+            g.fill(CGRect(x: 0, y: 0, width: 3, height: px))
+            g.fill(CGRect(x: px - 3, y: 0, width: 3, height: px))
+            g.fill(CGRect(x: 0, y: 0, width: px, height: 3))
+            g.fill(CGRect(x: 0, y: px - 3, width: px, height: 3))
+        }
+    }
+
+    /// 床と四方の壁。壁は内側からだけ見えるので、外からのぞいても邪魔にならない
+    private func buildStage() {
+        let size: Float = 60, wallH: Float = 16, tile: Float = 4
+        let image = Self.gridImage()
+        func material(_ w: Float, _ h: Float, shade: CGFloat) -> SCNMaterial {
+            let mat = SCNMaterial()
+            mat.diffuse.contents = image
+            mat.diffuse.wrapS = .repeat
+            mat.diffuse.wrapT = .repeat
+            mat.diffuse.mipFilter = .linear
+            mat.diffuse.maxAnisotropy = 8
+            mat.diffuse.contentsTransform = SCNMatrix4MakeScale(w / tile, h / tile, 1)
+            mat.multiply.contents = UIColor(white: shade, alpha: 1)
+            mat.lightingModel = .constant
+            mat.isDoubleSided = false
+            return mat
+        }
+        let floor = SCNPlane(width: CGFloat(size), height: CGFloat(size))
+        floor.materials = [material(size, size, shade: 1.0)]
+        let fn = SCNNode(geometry: floor)
+        fn.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
+        stageRoot.addChildNode(fn)
+        // (位置, 向き, 明るさ)：奥と手前は明るめ、左右は少し暗くして角がわかるように
+        let walls: [(SCNVector3, Float, CGFloat)] = [
+            (SCNVector3(0, wallH / 2, -size / 2), 0, 0.93),
+            (SCNVector3(0, wallH / 2, size / 2), Float.pi, 0.93),
+            (SCNVector3(-size / 2, wallH / 2, 0), Float.pi / 2, 0.86),
+            (SCNVector3(size / 2, wallH / 2, 0), -Float.pi / 2, 0.86),
+        ]
+        for (pos, rotY, shade) in walls {
+            let p = SCNPlane(width: CGFloat(size), height: CGFloat(wallH))
+            p.materials = [material(size, wallH, shade: shade)]
+            let n = SCNNode(geometry: p)
+            n.position = pos
+            n.eulerAngles = SCNVector3(0, rotY, 0)
+            stageRoot.addChildNode(n)
+        }
+    }
+
     private func buildContainer(_ c: ContainerSpec) {
         containerRoot.childNodes.forEach { $0.removeFromParentNode() }
+        // ステージの床は輸送機器の床（パレットは板）のすぐ下
+        stageRoot.position = SCNVector3(0, -Float(max(c.deckMM, 20) / 1000) - 0.005, 0)
         let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000), h = Float(c.heightMM / 1000)
         // 入れ物の形は中心を原点に作り、ノードごと角の位置へ動かす
         containerRoot.simdPosition = origin + SIMD3<Float>(l / 2, 0, w / 2)

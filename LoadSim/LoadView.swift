@@ -288,6 +288,7 @@ struct LoadView: View {
                     }
                 }
             }
+            .themedList()
             .navigationTitle(tr("積めていない荷物", "Not loaded"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("閉じる", "Close")) { showUnplaced = false } } }

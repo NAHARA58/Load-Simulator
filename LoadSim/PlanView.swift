@@ -5,11 +5,15 @@ struct LoadSimApp: App {
     @StateObject private var store = PlanStore()
     @AppStorage("lang") private var lang = "auto"
 
+    init() { Theme.applyAppearance() }
+
     var body: some Scene {
         WindowGroup {
             HomeView()
                 .environmentObject(store)
                 .id(lang)  // 言語を変えたら画面を作り直す
+                .tint(Theme.accent)
+                .preferredColorScheme(.light)
         }
     }
 }
@@ -35,6 +39,7 @@ struct HomeView: View {
                 }
                 .padding(.horizontal)
             }
+            .background(Theme.background)
             .safeAreaInset(edge: .bottom) { actionBar }
             .navigationTitle(tr("積付シミュレーター", "Load Simulator"))
             .navigationBarTitleDisplayMode(.inline)
@@ -71,7 +76,7 @@ struct HomeView: View {
     private var transportHalf: some View {
         VStack(spacing: 6) {
             HStack {
-                Text(tr("輸送機器", "Transport")).font(.headline)
+                Text(tr("輸送機器", "Transport")).font(.headline).foregroundStyle(Theme.ink)
                 Spacer()
                 Text(tr("← スワイプで回転 →", "← swipe to rotate →")).font(.caption2).foregroundStyle(.secondary)
             }
@@ -91,9 +96,10 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemBackground))
+                .fill(Theme.card)
                 .overlay(RoundedRectangle(cornerRadius: 16)
-                    .stroke(isCurrent ? Color.accentColor : .clear, lineWidth: 2))
+                    .stroke(isCurrent ? Theme.accent : Theme.line, lineWidth: isCurrent ? 2 : 1))
+                .shadow(color: Theme.accent.opacity(0.12), radius: 6, y: 2)
         )
     }
 
@@ -103,7 +109,7 @@ struct HomeView: View {
         Button { path.append(.cargo(.cargoFirst)) } label: {
             VStack(spacing: 10) {
                 HStack {
-                    Text(tr("荷物", "Cargo")).font(.headline)
+                    Text(tr("荷物", "Cargo")).font(.headline).foregroundStyle(Theme.ink)
                     Spacer()
                 }
                 Spacer(minLength: 0)
@@ -120,7 +126,12 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(12)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Theme.card)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1))
+                    .shadow(color: Theme.accent.opacity(0.12), radius: 6, y: 2)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -324,6 +335,7 @@ struct CargoListView: View {
                         "Total \(store.totalCount) items · \(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))"))
             }
         }
+        .themedList()
         .navigationTitle(tr("荷物の入力", "Cargo"))
         .toolbar { EditButton() }
         .safeAreaInset(edge: .bottom) {
@@ -425,6 +437,7 @@ struct ProposalView: View {
                 }
             }
         }
+        .themedList()
         .navigationTitle(tr("輸送機器の提案", "Suggested transport"))
         .task(id: store.cargo) { await compute() }
         .alert(tr("積みきれませんがよろしいですか？", "Not everything fits. Continue?"),
@@ -503,6 +516,7 @@ struct ContainerDetailSheet: View {
                     ContainerAdjustView(spec: $store.container)
                 }
             }
+            .themedList()
             .navigationTitle(tr("輸送機器", "Transport"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }

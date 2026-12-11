@@ -81,7 +81,7 @@ struct ContainerPicker: View {
                                 Label(c.label, systemImage: c.icon)
                                     .font(.subheadline)
                                     .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(category == c ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+                                    .background(category == c ? Color.accentColor : Theme.chip, in: Capsule())
                                     .foregroundStyle(category == c ? .white : .primary)
                             }
                         }
@@ -121,6 +121,7 @@ struct ContainerPicker: View {
                         }
                     }
                 }
+                .themedList()
             }
             .navigationTitle(group?.label ?? tr("輸送機器を選ぶ", "Choose a container"))
             .navigationBarTitleDisplayMode(.inline)
@@ -275,6 +276,7 @@ struct CargoPresetPicker: View {
                     }
                 }
             }
+            .themedList()
             .navigationTitle(tr("荷物を追加", "Add cargo"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }
@@ -380,6 +382,7 @@ struct CargoEditor: View {
                             "Saves this package (name, shape, size, weight, quantity, rules) to “Other” in Add cargo. Same name is overwritten."))
                 }
             }
+            .themedList()
             .alert(registeredMessage ?? "", isPresented: Binding(get: { registeredMessage != nil },
                                                                   set: { if !$0 { registeredMessage = nil } })) {
                 Button("OK", role: .cancel) {}
