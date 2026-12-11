@@ -34,7 +34,13 @@ struct LoadView: View {
         .navigationTitle(store.container.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { store.undo(); scene.selected = nil } label: { Image(systemName: "arrow.uturn.backward") }
+                    .disabled(store.undoStack.isEmpty)
+                    .accessibilityLabel(tr("戻す", "Undo"))
+                Button { store.redo(); scene.selected = nil } label: { Image(systemName: "arrow.uturn.forward") }
+                    .disabled(store.redoStack.isEmpty)
+                    .accessibilityLabel(tr("進む", "Redo"))
                 Button { scene.resetCamera() } label: { Image(systemName: "camera.metering.center.weighted") }
             }
         }
@@ -55,7 +61,7 @@ struct LoadView: View {
         let vRatio = c.volumeM3 > 0 ? store.placedVolume / c.volumeM3 : 0
         let left = store.cargo.reduce(0) { $0 + store.remaining(of: $1) }
         return HStack(spacing: 12) {
-            stat(tr("個数", "Items"), "\(store.placed.count) / \(store.totalCount)", left > 0 ? .orange : .primary)
+            stat(tr("個数", "Items"), "\(store.inside.count) / \(store.totalCount)", left > 0 ? .orange : .primary)
             stat(tr("重量", "Weight"), "\(Fmt.kg(store.placedWeight))\n\(Fmt.pct(wRatio))", wRatio > 1 ? .red : .primary)
             stat(tr("容積率", "Volume"), Fmt.pct(vRatio), .primary)
         }
@@ -88,6 +94,10 @@ struct LoadView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if !p.outside {
+                        Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
+                            .accessibilityLabel(tr("外に出す", "Take out"))
+                    }
                     Button { rotateSelected() } label: { Image(systemName: "rotate.right") }
                     Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
                 }
@@ -97,6 +107,11 @@ struct LoadView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
+                Button { store.takeAllOut(); scene.selected = nil } label: {
+                    Label(tr("全部出す", "All out"), systemImage: "tray.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.inside.isEmpty)
                 Button { showUnplaced = true } label: {
                     Label(tr("未積載", "Not loaded"), systemImage: "tray")
                 }
@@ -194,6 +209,7 @@ struct LoadView: View {
         Task.detached(priority: .userInitiated) {
             let result = Packer(container: container, types: types, mode: mode).pack(cargo)
             await MainActor.run {
+                store.record()
                 store.placed = result.placed
                 scene.selected = nil
                 busy = false
@@ -206,7 +222,8 @@ struct LoadView: View {
             scene.message = tr("積載可能重量を超えます", "Exceeds the max load")
             return
         }
-        if let p = Packer(container: store.container, types: types).placeOne(t, placed: store.placed) {
+        if let p = Packer(container: store.container, types: types).placeOne(t, placed: store.inside) {
+            store.record()
             store.placed.append(p)
             scene.selected = p.id
             scene.message = nil
@@ -219,21 +236,30 @@ struct LoadView: View {
         guard let sid = scene.selected, let i = store.placed.firstIndex(where: { $0.id == sid }) else { return }
         var c = store.placed[i]
         swap(&c.dx, &c.dy)
-        let packer = Packer(container: store.container, types: types)
-        // はみ出す場合は入れ物の内側に寄せる
-        c.x = min(c.x, store.container.lengthMM - c.dx)
-        c.y = min(c.y, store.container.widthMM - c.dy)
-        c.z = packer.restingZ(for: c, placed: store.placed, ignoring: sid)
-        if c.x >= 0, c.y >= 0, packer.fits(c, placed: store.placed, ignoring: sid) {
-            store.placed[i] = c
+        if !c.outside {
+            // はみ出す場合は輸送機器の内側に寄せる
+            c.x = max(0, min(c.x, store.container.lengthMM - c.dx))
+            c.y = max(0, min(c.y, store.container.widthMM - c.dy))
+        }
+        if let ok = scene.settle(c, ignoring: sid) {
+            store.record()
+            store.placed[i] = ok
             scene.message = nil
         } else {
             scene.message = tr("ここでは回転できません", "Can't rotate here")
         }
     }
 
+    private func takeOutSelected() {
+        guard let sid = scene.selected else { return }
+        if !store.takeOut(sid) {
+            scene.message = tr("外に置く場所がありません", "No space outside")
+        }
+    }
+
     private func removeSelected() {
         guard let sid = scene.selected else { return }
+        store.record()
         store.placed.removeAll { $0.id == sid }
         scene.selected = nil
     }

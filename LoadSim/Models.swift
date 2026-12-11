@@ -203,6 +203,8 @@ struct Placed: Codable, Identifiable, Equatable {
     var dx: Double
     var dy: Double
     var dz: Double
+    /// 輸送機器の外に出してある（積付には数えない）
+    var outside = false
 
     var maxX: Double { x + dx }
     var maxY: Double { y + dy }
@@ -212,6 +214,30 @@ struct Placed: Codable, Identifiable, Equatable {
         x < o.maxX - eps && o.x < maxX - eps &&
         y < o.maxY - eps && o.y < maxY - eps &&
         z < o.maxZ - eps && o.z < maxZ - eps
+    }
+}
+
+extension Placed {
+    private enum Keys: String, CodingKey { case id, typeID, x, y, z, dx, dy, dz, outside }
+    // 以前に保存したデータ（outside がない）も読めるようにする
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        typeID = try c.decode(UUID.self, forKey: .typeID)
+        x = try c.decode(Double.self, forKey: .x)
+        y = try c.decode(Double.self, forKey: .y)
+        z = try c.decode(Double.self, forKey: .z)
+        dx = try c.decode(Double.self, forKey: .dx)
+        dy = try c.decode(Double.self, forKey: .dy)
+        dz = try c.decode(Double.self, forKey: .dz)
+        outside = try c.decodeIfPresent(Bool.self, forKey: .outside) ?? false
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(id, forKey: .id); try c.encode(typeID, forKey: .typeID)
+        try c.encode(x, forKey: .x); try c.encode(y, forKey: .y); try c.encode(z, forKey: .z)
+        try c.encode(dx, forKey: .dx); try c.encode(dy, forKey: .dy); try c.encode(dz, forKey: .dz)
+        try c.encode(outside, forKey: .outside)
     }
 }
 
@@ -278,7 +304,7 @@ final class PlanStore: ObservableObject {
             placed = []
         } else {
             let c = container
-            let kept = placed.filter { $0.x >= -0.5 && $0.y >= -0.5 && $0.maxX <= c.lengthMM + 0.5
+            let kept = placed.filter { $0.outside || $0.x >= -0.5 && $0.y >= -0.5 && $0.maxX <= c.lengthMM + 0.5
                 && $0.maxY <= c.widthMM + 0.5 && $0.maxZ <= c.heightMM + 0.5 }
             if kept.count != placed.count { placed = kept }
         }
@@ -293,8 +319,87 @@ final class PlanStore: ObservableObject {
 
     // 集計
     var totalCount: Int { cargo.reduce(0) { $0 + $1.quantity } }
-    var placedWeight: Double { placed.reduce(0) { $0 + (type($1.typeID)?.weightKg ?? 0) } }
-    var placedVolume: Double { placed.reduce(0) { $0 + (type($1.typeID)?.unitVolumeM3 ?? 0) } }
+    /// 輸送機器の中に積んである荷物（外に出したものは除く）
+    var inside: [Placed] { placed.filter { !$0.outside } }
+    var outsideItems: [Placed] { placed.filter { $0.outside } }
+    var placedWeight: Double { inside.reduce(0) { $0 + (type($1.typeID)?.weightKg ?? 0) } }
+    var placedVolume: Double { inside.reduce(0) { $0 + (type($1.typeID)?.unitVolumeM3 ?? 0) } }
+
+    // MARK: 戻す・進む
+
+    struct Snapshot { var placed: [Placed]; var container: ContainerSpec }
+    @Published private(set) var undoStack: [Snapshot] = []
+    @Published private(set) var redoStack: [Snapshot] = []
+
+    /// 変更の直前に呼ぶ（その時点の状態を「戻す」で戻れるように残す）
+    func record() {
+        undoStack.append(Snapshot(placed: placed, container: container))
+        if undoStack.count > 50 { undoStack.removeFirst() }
+        redoStack.removeAll()
+    }
+    func undo() {
+        guard let s = undoStack.popLast() else { return }
+        redoStack.append(Snapshot(placed: placed, container: container))
+        apply(s)
+    }
+    func redo() {
+        guard let s = redoStack.popLast() else { return }
+        undoStack.append(Snapshot(placed: placed, container: container))
+        apply(s)
+    }
+    private func apply(_ s: Snapshot) {
+        container = s.container
+        placed = s.placed
+        syncPlacedWithCargo()
+    }
+
+    // MARK: 外に出す
+
+    /// 外に出した荷物を置く場所（輸送機器の横の地面）。輸送機器の幅＋この隙間だけ離す
+    static let outsideGap: Double = 600
+
+    /// 外に置く場所を表す仮の入れ物（輸送機器の横に広い地面）
+    private var stagingArea: ContainerSpec {
+        var s = Catalog.customDefault
+        s.lengthMM = max(container.lengthMM, 2000)
+        s.widthMM = 50_000
+        s.heightMM = 2_400
+        s.maxLoadKg = .greatestFiniteMagnitude
+        return s
+    }
+    private var stagingOffsetY: Double { container.widthMM + Self.outsideGap }
+    private var typeMap: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) }) }
+
+    /// 選んだ荷物を1つ外に出す。出せた場合は true
+    @discardableResult
+    func takeOut(_ id: UUID) -> Bool {
+        guard let i = placed.firstIndex(where: { $0.id == id }), !placed[i].outside,
+              let t = type(placed[i].typeID) else { return false }
+        let others = outsideItems.map { var q = $0; q.y -= stagingOffsetY; return q }
+        var one = t
+        one.allowTipping = false
+        guard var spot = Packer(container: stagingArea, types: typeMap).placeOne(one, placed: others) else { return false }
+        record()
+        spot.id = id
+        spot.y += stagingOffsetY
+        spot.outside = true
+        placed[i] = spot
+        return true
+    }
+
+    /// 全部外に出す（種類ごとにまとめて並べる）
+    func takeAllOut() {
+        guard !placed.isEmpty else { return }
+        record()
+        var counts: [UUID: Int] = [:]
+        for p in placed { counts[p.typeID, default: 0] += 1 }
+        let list: [CargoType] = cargo.compactMap { t in
+            guard let n = counts[t.id], n > 0 else { return nil }
+            var c = t; c.quantity = n; c.allowTipping = false; return c
+        }
+        let r = Packer(container: stagingArea, types: typeMap).pack(list)
+        placed = r.placed.map { var q = $0; q.y += stagingOffsetY; q.outside = true; return q }
+    }
     func placedCount(of id: UUID) -> Int { placed.filter { $0.typeID == id }.count }
     func remaining(of t: CargoType) -> Int { max(0, t.quantity - placedCount(of: t.id)) }
 

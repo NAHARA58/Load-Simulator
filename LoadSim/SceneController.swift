@@ -381,7 +381,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private func resizeChanged(_ g: UIPanGestureRecognizer) {
         guard let base = resizeBase, let corner = resizeCorner else { return }
         let pt = g.location(in: view)
-        let ext = extents(resizeBasePlaced, base)
+        let ext = extents(resizeBasePlaced.filter { !$0.outside }, base)
+        // 外に出した荷物にぶつからない幅まで
+        let outsideMinY = resizeBasePlaced.filter { $0.outside }.map(\.y).min() ?? .infinity
         let minSize = 100.0
         var d = base
         var shiftX = 0.0, shiftY = 0.0
@@ -398,7 +400,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 d.lengthMM = newL
             }
             if corner.y == 1 {
-                d.widthMM = min(max(cy, max(minSize, ext.maxY)), Limits.containerWidth)
+                d.widthMM = min(max(cy, max(minSize, ext.maxY)), Limits.containerWidth, outsideMinY - 100)
             } else {
                 let newW = min(max(base.widthMM - cy, max(minSize, base.widthMM - ext.minY)), Limits.containerWidth)
                 shiftY = base.widthMM - newW
@@ -499,6 +501,36 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
     }
 
+    /// 荷物を (x, y) に置いたときの位置。中なら中の積付ルールで、外なら外の荷物との重なりだけを見る。置けなければ nil
+    func settle(_ c0: Placed, ignoring id: UUID) -> Placed? {
+        guard let store else { return nil }
+        var c = c0
+        let packer = Packer(container: store.container, types: Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }))
+        let eps = 0.5
+        let fullyInside = c.x >= -eps && c.y >= -eps && c.maxX <= L + eps && c.maxY <= W + eps
+        let touchesContainer = c.x < L - eps && c.maxX > eps && c.y < W - eps && c.maxY > eps
+        if fullyInside {
+            c.outside = false
+            let inside = store.inside
+            c.z = packer.restingZ(for: c, placed: inside, ignoring: id)
+            guard packer.fits(c, placed: inside, ignoring: id) else { return nil }
+            // 外から入れるときは積載可能重量も確かめる
+            if c0.outside || (store.placed.first { $0.id == id }?.outside ?? false),
+               let t = store.type(c.typeID), store.placedWeight + t.weightKg > store.container.maxLoadKg + 0.001 {
+                message = tr("積載可能重量を超えます", "Exceeds the max load")
+                return nil
+            }
+            return c
+        }
+        // 輸送機器の壁をまたぐ位置には置かない
+        guard !touchesContainer else { return nil }
+        c.outside = true
+        let outside = store.outsideItems
+        c.z = packer.restingZ(for: c, placed: outside, ignoring: id)
+        if outside.contains(where: { $0.id != id && c.overlaps($0) }) { return nil }
+        return c
+    }
+
     /// 画面を1本指でなぞったとき：全体を上下左右に動かす
     private func panCamera(by d: CGPoint) {
         guard let cam = view.pointOfView else { return }
@@ -594,6 +626,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 resizeBase = store.container
                 resizeBasePlaced = store.placed
                 resizeOrigin0 = origin
+                store.record()
                 resizeDraft = store.container
                 resizeDraftPlaced = store.placed
                 liveSize = store.container
@@ -619,17 +652,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if resizeCorner != nil { resizeChanged(g); return }
             guard let orig = dragOriginal, let start = dragStartPoint,
                   let now = floorPoint(pt, planeY: Float(orig.z / 1000)) else { return }
-            let packer = Packer(container: store.container, types: Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }))
             var c = orig
-            // 10mm 単位で動かし、入れ物からはみ出さないようにする
+            // 10mm 単位で動かす。輸送機器の中なら中の荷物の上に、外なら外の地面・荷物の上に置く
             c.x = ((orig.x + (now.x - start.x) * 1000) / 10).rounded() * 10
             c.y = ((orig.y + (now.z - start.z) * 1000) / 10).rounded() * 10
-            c.x = min(max(0, c.x), L - c.dx)
-            c.y = min(max(0, c.y), W - c.dy)
-            c.z = packer.restingZ(for: c, placed: store.placed, ignoring: orig.id)
-            if packer.fits(c, placed: store.placed, ignoring: orig.id) {
-                dragCurrent = c
-                nodes[orig.id]?.position = scenePos(c)
+            if let ok = settle(c, ignoring: orig.id) {
+                dragCurrent = ok
+                nodes[orig.id]?.position = scenePos(ok)
                 message = nil
             } else {
                 message = tr("そこには置けません", "Can't place it there")
@@ -637,7 +666,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         case .ended, .cancelled, .failed:
             if cameraPanning { cameraPanning = false; return }
             if resizeCorner != nil { resizeEnded(); return }
-            if let c = dragCurrent, let i = store.placed.firstIndex(where: { $0.id == c.id }) {
+            if let c = dragCurrent, let i = store.placed.firstIndex(where: { $0.id == c.id }), store.placed[i] != c {
+                store.record()
                 store.placed[i] = c
             }
             dragOriginal = nil

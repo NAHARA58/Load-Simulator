@@ -155,6 +155,7 @@ struct HomeView: View {
         Task.detached(priority: .userInitiated) {
             let r = Packer(container: container, types: types, mode: mode).pack(cargo)
             await MainActor.run {
+                store.record()
                 store.placed = r.placed
                 busy = false
                 goLoad = true
@@ -358,6 +359,7 @@ extension CargoListView {
     }
 
     func use(_ c: ContainerSpec) {
+        store.record()
         store.container = c
         let types = Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) })
         store.placed = Packer(container: c, types: types, mode: PackMode.saved).pack(store.cargo).placed
