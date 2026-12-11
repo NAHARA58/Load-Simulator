@@ -493,7 +493,7 @@ struct ContainerDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             Form {
                 Section {
                     Label(store.container.name, systemImage: store.container.category.icon)
