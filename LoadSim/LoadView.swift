@@ -36,7 +36,12 @@ struct LoadView: View {
                 Spacer()
                 HStack {
                     Spacer()
-                    RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
+                    HStack(spacing: 10) {
+                        // 左右だけ・上下だけ・自由に（3D AR Paint と同じ3つ）
+                        RotateButton(kind: .horizontal) { dx, _ in scene.orbit(dx: dx, dy: 0) }
+                        RotateButton(kind: .vertical) { _, dy in scene.orbit(dx: 0, dy: dy) }
+                        RotateButton(kind: .free) { dx, dy in scene.orbit(dx: dx, dy: dy) }
+                    }
                 }
                 bottomBar
             }
@@ -403,13 +408,16 @@ struct LoadView: View {
 
 /// 押したままドラッグすると全体の角度が変わる丸いボタン（3D AR Paint と同じ見た目）
 struct RotateButton: View {
+    enum Kind { case horizontal, vertical, free }
+    var kind: Kind = .free
     let onDrag: (CGFloat, CGFloat) -> Void
     @State private var last: CGSize = .zero
     @State private var active = false
 
     var body: some View {
-        Image(systemName: "rotate.3d")
+        Image(systemName: kind == .free ? "rotate.3d" : "arrow.triangle.2.circlepath")
             .font(.system(size: 24, weight: .bold))
+            .rotationEffect(.degrees(kind == .vertical ? 90 : 0))
             .foregroundStyle(Color(white: 0.3))
             .frame(width: 58, height: 58)
             .background(Circle().fill(.white))
@@ -428,6 +436,8 @@ struct RotateButton: View {
                         active = false
                     }
             )
-            .accessibilityLabel(tr("押したままドラッグで角度を変える", "Drag to change the angle"))
+            .accessibilityLabel(kind == .horizontal ? tr("押したまま左右にドラッグで水平に回す", "Drag left/right to turn")
+                                : kind == .vertical ? tr("押したまま上下にドラッグで傾ける", "Drag up/down to tilt")
+                                : tr("押したままドラッグで角度を変える", "Drag to change the angle"))
     }
 }
