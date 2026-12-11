@@ -6,6 +6,15 @@ struct LoadView: View {
     @StateObject private var scene = SceneController()
     @State private var showUnplaced = false
     @State private var busy = false
+    /// 積みきれない荷物を運ぶのに、同じ輸送機器があと何台（基・枚）いるか
+    @State private var extra: ExtraNeed?
+
+    struct ExtraNeed: Equatable {
+        var leftover: Int
+        var units: Int
+        /// 1台に1個も入らない荷物がある
+        var impossible: Bool
+    }
 
     private var types: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }) }
 
@@ -15,6 +24,7 @@ struct LoadView: View {
                 .ignoresSafeArea(edges: .bottom)
             VStack(spacing: 8) {
                 statsBar
+                if let e = extra { extraBanner(e) }
                 if let m = scene.message {
                     Text(m).font(.footnote).padding(6)
                         .background(.red.opacity(0.85), in: Capsule()).foregroundStyle(.white)
@@ -49,6 +59,7 @@ struct LoadView: View {
             scene.sync(force: true)
         }
         .onChange(of: store.placed) { _, _ in scene.sync() }
+        .task(id: store.placed) { await computeExtra() }
         .onChange(of: store.container) { _, _ in scene.sync() }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
     }
@@ -196,6 +207,70 @@ struct LoadView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("閉じる", "Close")) { showUnplaced = false } } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    // MARK: - 積みきれない分
+
+    private func unitWord(_ n: Int) -> String {
+        switch TransportGroup.of(store.container.category) {
+        case .truck, .free: return tr("\(n)台", n == 1 ? "1 more" : "\(n) more")
+        case .container: return tr("\(n)基", n == 1 ? "1 more" : "\(n) more")
+        case .pallet: return tr("\(n)枚", n == 1 ? "1 more" : "\(n) more")
+        }
+    }
+
+    private func extraBanner(_ e: ExtraNeed) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("積みきれない荷物：\(e.leftover)個", "Not loaded: \(e.leftover) items")).font(.subheadline).bold()
+                if e.impossible {
+                    Text(tr("この輸送機器には入らない大きさ・重さの荷物があります。",
+                            "Some items can't fit this transport at all."))
+                        .font(.caption)
+                } else {
+                    Text(tr("同じ「\(store.container.name)」があと\(unitWord(e.units))必要です",
+                            "You need \(unitWord(e.units)) \(store.container.name)"))
+                        .font(.caption)
+                }
+            }
+            Spacer()
+        }
+        .padding(10)
+        .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// 残った荷物を同じ輸送機器に何台分積めば全部運べるかを数える
+    private func computeExtra() async {
+        var left: [UUID: Int] = [:]
+        for t in store.cargo {
+            let n = t.quantity - store.inside.filter { $0.typeID == t.id }.count
+            if n > 0 { left[t.id] = n }
+        }
+        let total = left.values.reduce(0, +)
+        guard total > 0 else { extra = nil; return }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        if Task.isCancelled { return }
+        let container = store.container, cargo = store.cargo
+        let types = self.types
+        let mode = PackMode.saved
+        let result = await Task.detached(priority: .utility) { () -> ExtraNeed in
+            var remaining = left
+            var units = 0
+            while remaining.values.reduce(0, +) > 0 && units < 99 {
+                let list = cargo.compactMap { t -> CargoType? in
+                    guard let n = remaining[t.id], n > 0 else { return nil }
+                    var c = t; c.quantity = n; return c
+                }
+                let placed = Packer(container: container, types: types, mode: mode).pack(list).placed
+                if placed.isEmpty { return ExtraNeed(leftover: total, units: units, impossible: true) }
+                for p in placed { remaining[p.typeID, default: 0] -= 1 }
+                units += 1
+            }
+            return ExtraNeed(leftover: total, units: units, impossible: remaining.values.reduce(0, +) > 0)
+        }.value
+        if Task.isCancelled { return }
+        extra = result
     }
 
     // MARK: - 処理

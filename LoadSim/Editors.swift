@@ -64,6 +64,8 @@ struct ContainerPicker: View {
     @Environment(\.dismiss) private var dismiss
     /// 指定すると、そのグループの種類だけを出す（ホーム画面のカードから開いたとき）
     var group: TransportGroup? = nil
+    /// 選んだあとに呼ぶ（ホームから開いたときは荷物の入力へ進む）
+    var onPicked: (() -> Void)? = nil
     @State private var category: ContainerCategory = .truck
 
     private var categories: [ContainerCategory] { group?.categories ?? ContainerCategory.allCases }
@@ -96,6 +98,7 @@ struct ContainerPicker: View {
                                 Button {
                                     store.container = c
                                     dismiss()
+                                    onPicked?()
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack {
@@ -157,6 +160,7 @@ struct ContainerPicker: View {
             Button(tr("この寸法を使う", "Use this size")) {
                 store.container = store.customContainer
                 dismiss()
+                onPicked?()
             }
         } header: {
             Text(tr("内寸を入力", "Enter inner size"))

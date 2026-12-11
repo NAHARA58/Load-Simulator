@@ -21,12 +21,11 @@ struct HomeView: View {
     @AppStorage("lang") private var lang = "auto"
     @State private var page: TransportGroup = .truck
     @State private var pickerGroup: TransportGroup?
-    @State private var goCargo = false
-    @State private var goLoad = false
+    @State private var path: [Route] = []
     @State private var busy = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             GeometryReader { geo in
                 VStack(spacing: 12) {
                     transportHalf
@@ -50,9 +49,19 @@ struct HomeView: View {
                     } label: { Image(systemName: "globe") }
                 }
             }
-            .navigationDestination(isPresented: $goCargo) { CargoListView() }
-            .navigationDestination(isPresented: $goLoad) { LoadView() }
-            .sheet(item: $pickerGroup) { g in ContainerPicker(group: g) }
+            .navigationDestination(for: Route.self) { r in
+                switch r {
+                case .cargo(let flow): CargoListView(flow: flow, path: $path)
+                case .proposal: ProposalView(path: $path)
+                case .load: LoadView()
+                }
+            }
+            .sheet(item: $pickerGroup) { g in
+                // 輸送機器を選んだら、荷物の入力へ進む
+                ContainerPicker(group: g) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { path.append(.cargo(.transportFirst)) }
+                }
+            }
             .onAppear { page = TransportGroup.of(store.container.category) }
         }
     }
@@ -91,7 +100,7 @@ struct HomeView: View {
     // MARK: 下半分：荷物
 
     private var cargoHalf: some View {
-        Button { goCargo = true } label: {
+        Button { path.append(.cargo(.cargoFirst)) } label: {
             VStack(spacing: 10) {
                 HStack {
                     Text(tr("荷物", "Cargo")).font(.headline)
@@ -120,7 +129,7 @@ struct HomeView: View {
 
     private var actionBar: some View {
         HStack(spacing: 10) {
-            Button { goLoad = true } label: {
+            Button { path.append(.load) } label: {
                 Label(tr("3Dで見る", "3D view"), systemImage: "cube").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
@@ -158,7 +167,7 @@ struct HomeView: View {
                 store.record()
                 store.placed = r.placed
                 busy = false
-                goLoad = true
+                path.append(.load)
             }
         }
     }
@@ -255,17 +264,37 @@ struct LineArt: View {
 
 // MARK: - 荷物の一覧
 
+/// 画面の移動先
+enum Route: Hashable {
+    case cargo(CargoFlow)
+    case proposal
+    case load
+}
+
+/// 荷物の入力画面にどちらから来たか
+enum CargoFlow: Hashable {
+    /// 輸送機器を先に選んだ（入力後はそのまま3Dへ）
+    case transportFirst
+    /// 荷物から始めた（入力後に輸送機器を提案）
+    case cargoFirst
+}
+
 struct CargoListView: View {
     @EnvironmentObject var store: PlanStore
+    let flow: CargoFlow
+    @Binding var path: [Route]
     @State private var showPresets = false
     @State private var editingID: UUID?
-    @State private var smallest: [TransportGroup: ContainerSpec] = [:]
-    @State private var searching = false
-    @State private var searched = false
+    @State private var busy = false
 
     var body: some View {
         List {
-            smallestSection
+            if flow == .transportFirst {
+                Section(tr("選んだ輸送機器", "Selected transport")) {
+                    Label(store.container.name, systemImage: store.container.category.icon)
+                    ContainerInfoRows(spec: store.container)
+                }
+            }
             Section {
                 ForEach(store.cargo) { t in
                     Button { editingID = t.id } label: {
@@ -288,14 +317,34 @@ struct CargoListView: View {
                 Button { showPresets = true } label: {
                     Label(tr("荷物を追加", "Add cargo"), systemImage: "plus.circle.fill")
                 }
+            } header: {
+                Text(tr("荷物", "Cargo"))
             } footer: {
                 Text(tr("合計 \(store.totalCount) 個・\(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))",
                         "Total \(store.totalCount) items · \(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))"))
             }
         }
-        .navigationTitle(tr("荷物", "Cargo"))
+        .navigationTitle(tr("荷物の入力", "Cargo"))
         .toolbar { EditButton() }
-        .task(id: store.cargo) { await findSmallest() }
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                if flow == .transportFirst { packAndShow() } else { path.append(.proposal) }
+            } label: {
+                HStack {
+                    if busy { ProgressView() }
+                    Label(flow == .transportFirst ? tr("積んで3Dで確認", "Load and view in 3D")
+                                                  : tr("積める輸送機器を提案", "Suggest transports"),
+                          systemImage: flow == .transportFirst ? "cube" : "sparkles")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(store.cargo.isEmpty || busy)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
         .sheet(isPresented: $showPresets) {
             CargoPresetPicker { c in
                 store.cargo.append(c)
@@ -309,99 +358,131 @@ struct CargoListView: View {
             }
         }
     }
+
+    private func packAndShow() {
+        busy = true
+        let container = store.container, cargo = store.cargo
+        let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
+        let mode = PackMode.saved
+        Task.detached(priority: .userInitiated) {
+            let r = Packer(container: container, types: types, mode: mode).pack(cargo)
+            await MainActor.run {
+                store.record()
+                store.placed = r.placed
+                busy = false
+                path.append(.load)
+            }
+        }
+    }
 }
 
-extension CargoListView {
-    /// この荷物が全部入る、いちばん小さい輸送機器
-    @ViewBuilder
-    var smallestSection: some View {
-        if !store.cargo.isEmpty {
-            Section {
-                if searching {
-                    HStack { ProgressView(); Text(tr("探しています…", "Searching…")).foregroundStyle(.secondary) }
-                } else if searched {
-                    ForEach([TransportGroup.truck, .container, .pallet]) { g in
-                        HStack(alignment: .top, spacing: 10) {
-                            TransportIcon(group: g).frame(width: 40, height: 32)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(g.label).font(.caption).foregroundStyle(.secondary)
-                                if let c = smallest[g] {
-                                    Text(c.name).font(.subheadline).bold()
-                                    Text("\(c.sizeText)・\(Fmt.kg(c.maxLoadKg))")
-                                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                } else {
-                                    Text(tr("全部は入りません", "Doesn't fit everything")).font(.subheadline).foregroundStyle(.orange)
-                                }
-                            }
-                            Spacer()
-                            if let c = smallest[g] {
-                                if store.container.id == c.id && !store.container.edited {
-                                    Text(tr("選択中", "Selected")).font(.caption).foregroundStyle(.green)
-                                } else {
-                                    Button(tr("使う", "Use")) { use(c) }.buttonStyle(.bordered).font(.caption)
-                                }
-                            }
+// MARK: - 輸送機器の提案（荷物から始めたとき）
+
+struct ProposalView: View {
+    @EnvironmentObject var store: PlanStore
+    @Binding var path: [Route]
+    /// 輸送機器ごとの「積めた個数」
+    @State private var results: [String: Int] = [:]
+    @State private var done = false
+    @State private var confirm: ContainerSpec?
+
+    private var candidates: [ContainerSpec] {
+        Catalog.containers + [store.customContainer]
+    }
+
+    var body: some View {
+        let total = store.totalCount
+        let fitting = candidates.filter { results[$0.id] == total }
+        let notFitting = candidates.filter { r in results[r.id].map { $0 < total } ?? false }
+        List {
+            if !done {
+                HStack { ProgressView(); Text(tr("積めるか計算しています…", "Checking what fits…")).foregroundStyle(.secondary) }
+            }
+            ForEach([TransportGroup.truck, .container, .pallet, .free]) { g in
+                let rows = fitting.filter { g.categories.contains($0.category) }.sorted { $0.volumeM3 < $1.volumeM3 }
+                if !rows.isEmpty {
+                    Section {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, c in
+                            Button { use(c) } label: { row(c, recommended: i == 0, missing: 0) }
                         }
-                    }
-                    if smallest.isEmpty {
-                        Text(tr("用意している輸送機器には全部は入りません。フリーで大きさを決めるか、荷物を分けてください。",
-                                "No preset fits everything. Use Custom or split the cargo."))
-                            .font(.caption).foregroundStyle(.orange)
+                    } header: {
+                        Text(tr("積める：\(g.label)", "Fits: \(g.label)"))
                     }
                 }
-            } header: {
-                Text(tr("全部入る最小の輸送機器（種類ごと）", "Smallest transport that fits all (by type)"))
-            } footer: {
-                Text(tr("トラック・コンテナ・パレットそれぞれで、用意している輸送機器を小さい順に自動積載で試し、全部の荷物が積載可能重量以内で入る最初のものを表示します。「使う」を押すとその輸送機器で積みます。",
-                        "For trucks, containers and pallets, presets are tried smallest first with auto-loading; the first that fits everything within its max load is shown. Tap Use to load with it."))
+            }
+            if done && fitting.isEmpty {
+                Text(tr("全部を1台・1基・1枚に積める輸送機器はありません。下から選ぶと、積みきれない分の台数も3D画面で確認できます。",
+                        "Nothing holds everything. Pick one below to see how many more you need."))
+                    .font(.callout).foregroundStyle(.orange)
+            }
+            if !notFitting.isEmpty {
+                Section {
+                    ForEach(notFitting.sorted { $0.volumeM3 < $1.volumeM3 }) { c in
+                        Button { confirm = c } label: { row(c, recommended: false, missing: total - (results[c.id] ?? 0)) }
+                    }
+                } header: {
+                    Text(tr("積みきれない輸送機器", "Doesn't fit everything"))
+                }
+            }
+        }
+        .navigationTitle(tr("輸送機器の提案", "Suggested transport"))
+        .task(id: store.cargo) { await compute() }
+        .alert(tr("積みきれませんがよろしいですか？", "Not everything fits. Continue?"),
+               isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+            Button("OK") { if let c = confirm { use(c) }; confirm = nil }
+            Button("NO", role: .cancel) { confirm = nil }
+        } message: {
+            if let c = confirm {
+                Text(tr("\(c.name)には \(total - (results[c.id] ?? 0)) 個積めません。",
+                        "\(total - (results[c.id] ?? 0)) items won't fit in \(c.name)."))
             }
         }
     }
 
-    func use(_ c: ContainerSpec) {
+    private func row(_ c: ContainerSpec, recommended: Bool, missing: Int) -> some View {
+        HStack(spacing: 10) {
+            TransportIcon(group: TransportGroup.of(c.category)).frame(width: 40, height: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(c.name).foregroundStyle(.primary).lineLimit(1)
+                    if recommended {
+                        Text(tr("おすすめ", "Best")).font(.caption2).bold()
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.green.opacity(0.2), in: Capsule()).foregroundStyle(.green)
+                    }
+                }
+                Text("\(c.sizeText)・\(Fmt.kg(c.maxLoadKg))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if missing > 0 {
+                    Text(tr("\(missing) 個積めません", "\(missing) won't fit")).font(.caption).foregroundStyle(.orange)
+                }
+            }
+            Spacer()
+            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+        }
+    }
+
+    private func use(_ c: ContainerSpec) {
+        let types = Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) })
         store.record()
         store.container = c
-        let types = Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) })
         store.placed = Packer(container: c, types: types, mode: PackMode.saved).pack(store.cargo).placed
+        path.append(.load)
     }
 
-    func findSmallest() async {
+    private func compute() async {
+        results = [:]
+        done = false
         let cargo = store.cargo
-        guard !cargo.isEmpty else { smallest = [:]; searched = false; return }
-        searching = true
-        // 入力中に何度も計算しないよう少し待つ
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        if Task.isCancelled { return }
-        let mode = PackMode.saved
-        let result = await Task.detached(priority: .userInitiated) { () -> [TransportGroup: ContainerSpec] in
-            var out: [TransportGroup: ContainerSpec] = [:]
-            for g in [TransportGroup.truck, .container, .pallet] {
-                if let c = Self.smallestFitting(cargo, in: g, mode: mode) { out[g] = c }
-            }
-            return out
-        }.value
-        if Task.isCancelled { return }
-        smallest = result
-        searching = false
-        searched = true
-    }
-
-    nonisolated static func smallestFitting(_ cargo: [CargoType], in group: TransportGroup, mode: PackMode) -> ContainerSpec? {
-        let total = cargo.reduce(0) { $0 + $1.quantity }
-        let weight = cargo.reduce(0.0) { $0 + $1.weightKg * Double($1.quantity) }
-        let volume = cargo.reduce(0.0) { $0 + $1.lengthMM * $1.widthMM * $1.heightMM / 1e9 * Double($1.quantity) }
         let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
-        for c in Catalog.containers.filter({ group.categories.contains($0.category) }).sorted(by: { $0.volumeM3 < $1.volumeM3 }) {
-            if Task.isCancelled { return nil }
-            // 明らかに入らないものは計算せずに飛ばす
-            if weight > c.maxLoadKg || volume > c.volumeM3 { continue }
-            let fitsEach = cargo.allSatisfy { t in
-                t.orientations.contains { $0.x <= c.lengthMM && $0.y <= c.widthMM && $0.z <= c.heightMM }
-            }
-            if !fitsEach { continue }
-            if Packer(container: c, types: types, mode: mode).pack(cargo).placed.count == total { return c }
+        let mode = PackMode.saved
+        for c in candidates.sorted(by: { $0.volumeM3 < $1.volumeM3 }) {
+            if Task.isCancelled { return }
+            let n = await Task.detached(priority: .userInitiated) {
+                Packer(container: c, types: types, mode: mode).pack(cargo).placed.count
+            }.value
+            results[c.id] = n
         }
-        return nil
+        done = true
     }
 }
 
@@ -412,7 +493,7 @@ struct ContainerDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 Section {
                     Label(store.container.name, systemImage: store.container.category.icon)
