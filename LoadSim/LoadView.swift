@@ -128,6 +128,26 @@ struct LoadView: View {
                             .accessibilityLabel(tr("外に出す", "Take out"))
                     }
                     Button { rotateSelected() } label: { Image(systemName: "rotate.right") }
+                        .accessibilityLabel(tr("水平に90°回す", "Turn 90°"))
+                    Button { tipSelected() } label: { Image(systemName: "cube.transparent") }
+                        .accessibilityLabel(tr("向きを変える（横倒し）", "Lay on another side"))
+                    Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
+                }
+                .buttonStyle(.bordered)
+                .padding(10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            } else if scene.selection.count > 1 {
+                // 複数選んでいるとき
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("\(scene.selection.count)個を選択中", "\(scene.selection.count) selected")).font(.subheadline).bold()
+                        Text(tr("選んだ荷物のどれかをドラッグすると、まとめて動きます",
+                                "Drag any selected package to move them together"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
+                        .accessibilityLabel(tr("外に出す", "Take out"))
                     Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
                 }
                 .buttonStyle(.bordered)
@@ -159,8 +179,8 @@ struct LoadView: View {
             .padding(8)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             if scene.selected == nil && !scene.containerSelected {
-                Text(tr("荷物をタップして選ぶと、ドラッグで動かせます。輸送機器をタップすると角の白い丸でサイズを変えられます。それ以外は1本指で移動、2本指で角度・拡大縮小。",
-                        "Tap a package to select it, then drag it. Tap the container to resize it with the white dots. Otherwise: one finger moves the view, two fingers change angle and zoom."))
+                Text(tr("荷物をタップして選ぶと、ドラッグで動かせます（続けてタップすると複数選べます）。輸送機器をタップすると角の白い丸でサイズを変えられます。それ以外は1本指で移動、2本指で角度・拡大縮小。",
+                        "Tap a package to select it, then drag it (tap more to select several). Tap the container to resize it with the white dots. Otherwise: one finger moves the view, two fingers change angle and zoom."))
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
@@ -391,18 +411,53 @@ struct LoadView: View {
         }
     }
 
+    /// 荷物の向きを変える（立てる・寝かせる）。「横倒しにしてよい」がオフの荷物は高さの向きを変えない
+    private func tipSelected() {
+        guard let sid = scene.selected, let i = store.placed.firstIndex(where: { $0.id == sid }),
+              let t = store.type(store.placed[i].typeID) else { return }
+        var c = store.placed[i]
+        let list = t.orientations
+        guard list.count > 2 else {
+            scene.message = tr("横倒し不可の荷物です（荷物の設定で変えられます）", "This package can't be laid on its side (change it in the cargo settings)")
+            return
+        }
+        let cur = SIMD3<Double>(c.dx, c.dy, c.dz)
+        let idx = list.firstIndex { abs($0.x - cur.x) < 1 && abs($0.y - cur.y) < 1 && abs($0.z - cur.z) < 1 } ?? 0
+        // 高さが変わる向きを順に試す（中心の位置はそのまま）
+        let cx = c.x + c.dx / 2, cy = c.y + c.dy / 2
+        for k in 1..<list.count {
+            let d = list[(idx + k) % list.count]
+            if abs(d.z - cur.z) < 1 { continue }
+            c.dx = d.x; c.dy = d.y; c.dz = d.z
+            c.x = cx - d.x / 2; c.y = cy - d.y / 2
+            if !c.outside {
+                c.x = max(0, min(c.x, store.container.lengthMM - c.dx))
+                c.y = max(0, min(c.y, store.container.widthMM - c.dy))
+            }
+            if let ok = scene.settle(c, ignoring: sid) ?? scene.nearestValid(c, ignoring: sid) {
+                store.record()
+                store.placed[i] = ok
+                scene.message = nil
+                return
+            }
+        }
+        scene.message = tr("ここでは向きを変えられません", "Can't change the direction here")
+    }
+
     private func takeOutSelected() {
-        guard let sid = scene.selected else { return }
-        if !store.takeOut(sid) {
+        let ids = store.placed.filter { scene.selection.contains($0.id) && !$0.outside }.map(\.id)
+        guard !ids.isEmpty else { return }
+        if store.takeOut(ids) < ids.count {
             scene.message = tr("外に置く場所がありません", "No space outside")
         }
     }
 
     private func removeSelected() {
-        guard let sid = scene.selected else { return }
+        guard !scene.selection.isEmpty else { return }
         store.record()
-        store.placed.removeAll { $0.id == sid }
-        scene.selected = nil
+        let ids = scene.selection
+        store.placed.removeAll { ids.contains($0.id) }
+        scene.selection = []
     }
 }
 

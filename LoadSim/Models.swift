@@ -370,21 +370,29 @@ final class PlanStore: ObservableObject {
     private var stagingOffsetY: Double { container.widthMM + Self.outsideGap }
     private var typeMap: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) }) }
 
-    /// 選んだ荷物を1つ外に出す。出せた場合は true
+    /// 選んだ荷物を外に出す（まとめて「戻す」で戻せる）。出せた個数を返す
     @discardableResult
-    func takeOut(_ id: UUID) -> Bool {
-        guard let i = placed.firstIndex(where: { $0.id == id }), !placed[i].outside,
-              let t = type(placed[i].typeID) else { return false }
-        let others = outsideItems.map { var q = $0; q.y -= stagingOffsetY; return q }
-        var one = t
-        one.allowTipping = false
-        guard var spot = Packer(container: stagingArea, types: typeMap).placeOne(one, placed: others) else { return false }
-        record()
-        spot.id = id
-        spot.y += stagingOffsetY
-        spot.outside = true
-        placed[i] = spot
-        return true
+    func takeOut(_ ids: [UUID]) -> Int {
+        var work = placed
+        var moved = 0
+        for id in ids {
+            guard let i = work.firstIndex(where: { $0.id == id }), !work[i].outside,
+                  let t = type(work[i].typeID) else { continue }
+            let others = work.filter(\.outside).map { var q = $0; q.y -= stagingOffsetY; return q }
+            var one = t
+            one.allowTipping = false
+            guard var spot = Packer(container: stagingArea, types: typeMap).placeOne(one, placed: others) else { continue }
+            spot.id = id
+            spot.y += stagingOffsetY
+            spot.outside = true
+            work[i] = spot
+            moved += 1
+        }
+        if moved > 0 {
+            record()
+            placed = work
+        }
+        return moved
     }
 
     /// 全部外に出す（種類ごとにまとめて並べる）
