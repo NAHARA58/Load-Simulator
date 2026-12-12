@@ -20,8 +20,9 @@ struct NumberField: View {
                 HStack {
                     Text(label)
                     Spacer()
-                    field(width: 84)
-                    Text(unit).foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
+                    field(width: 76)
+                    Text(unit).foregroundStyle(.secondary)
+                        .lineLimit(1).fixedSize()   // 「mm」を縦に折り返さない
                 }
             } onIncrement: {
                 value = min(maxValue, (value / step).rounded(.down) * step + step)

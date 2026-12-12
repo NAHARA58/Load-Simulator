@@ -41,6 +41,8 @@ struct Packer {
 
     /// すべて積み直す
     func pack(_ cargo: [CargoType], keep existing: [Placed] = []) -> Result {
+        // パレットに段ボール1種類だけなら、できるだけ組み付け（ハイ組）で積む
+        if existing.isEmpty, let r = palletInterlock(cargo) { return r }
         var placed = existing
         var weight = existing.reduce(0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
         // 重心の計算用（重さ × 中心位置の合計）
