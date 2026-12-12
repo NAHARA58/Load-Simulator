@@ -384,10 +384,11 @@ struct CargoEditor: View {
                 Section {
                     Toggle(tr("横倒しにしてよい", "Can be laid on its side"), isOn: $cargo.allowTipping)
                     Toggle(tr("上に積んでよい", "Can be stacked on"), isOn: $cargo.stackable)
-                    HStack {
+                    VStack(alignment: .leading, spacing: 10) {
                         Text(tr("色", "Color"))
-                        Slider(value: $cargo.hue, in: 0...1).tint(cargo.color)
+                        HuePalette(hue: $cargo.hue)
                     }
+                    .padding(.vertical, 4)
                 } header: {
                     Text(tr("積み方", "Loading rules"))
                 } footer: {
@@ -440,6 +441,54 @@ struct ScaleButtons: View {
                 }
                 .buttonStyle(.bordered)
                 .font(.caption)
+            }
+        }
+    }
+}
+
+/// 荷物の色：丸い色見本から選ぶ。最後の虹色の丸で好きな色（色相）を細かく選べる
+struct HuePalette: View {
+    @Binding var hue: Double
+    @State private var showCustom = false
+
+    /// 赤・オレンジ・黄・黄緑・緑・青緑・水色・青・紫・ピンク
+    static let presets: [Double] = [0.0, 0.08, 0.15, 0.25, 0.35, 0.47, 0.55, 0.63, 0.75, 0.88]
+
+    private func color(_ h: Double) -> Color { Color(hue: h, saturation: 0.5, brightness: 0.9) }
+    private var isPreset: Bool { Self.presets.contains { abs($0 - hue) < 0.003 } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Self.presets, id: \.self) { h in
+                        let selected = abs(h - hue) < 0.003
+                        Circle()
+                            .fill(color(h))
+                            .frame(width: 36, height: 36)
+                            .overlay(Circle().stroke(Theme.accent, lineWidth: selected ? 3 : 0).padding(-4))
+                            .contentShape(Circle())
+                            .onTapGesture { hue = h; showCustom = false }
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                    // 虹色の丸：好きな色
+                    Circle()
+                        .fill(color(hue))
+                        .frame(width: 26, height: 26)
+                        .padding(5)
+                        .overlay(Circle().strokeBorder(
+                            AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center),
+                            lineWidth: 5))
+                        .overlay(Circle().stroke(Theme.accent, lineWidth: (!isPreset || showCustom) ? 3 : 0).padding(-4))
+                        .contentShape(Circle())
+                        .onTapGesture { showCustom.toggle() }
+                        .accessibilityLabel(tr("好きな色", "Custom color"))
+                }
+                .padding(6)
+            }
+            if showCustom {
+                Slider(value: $hue, in: 0...1)
+                    .tint(color(hue))
             }
         }
     }
