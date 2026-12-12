@@ -338,6 +338,7 @@ struct CargoEditor: View {
     @Binding var cargo: CargoType
     @Environment(\.dismiss) private var dismiss
     @State private var registeredMessage: String?
+    @State private var confirmOverwrite = false
 
     var body: some View {
         NavigationStack {
@@ -397,10 +398,13 @@ struct CargoEditor: View {
                 }
                 Section {
                     Button {
-                        let overwritten = SavedCargo.register(cargo)
-                        registeredMessage = overwritten
-                            ? tr("「\(cargo.name)」を上書き登録しました", "Updated “\(cargo.name)”")
-                            : tr("「\(cargo.name)」を「その他」に登録しました", "Saved “\(cargo.name)” to Other")
+                        // 同じ名前があれば、上書きしてよいか先に聞く
+                        if SavedCargo.load().contains(where: { $0.name == cargo.name }) {
+                            confirmOverwrite = true
+                        } else {
+                            SavedCargo.register(cargo)
+                            registeredMessage = tr("「\(cargo.name)」を「その他」に登録しました", "Saved “\(cargo.name)” to Other")
+                        }
                     } label: {
                         Label(tr("その他に登録", "Save to Other"), systemImage: "square.and.arrow.down")
                     }
@@ -414,6 +418,16 @@ struct CargoEditor: View {
             .alert(registeredMessage ?? "", isPresented: Binding(get: { registeredMessage != nil },
                                                                   set: { if !$0 { registeredMessage = nil } })) {
                 Button("OK", role: .cancel) {}
+            }
+            .alert(tr("同じ名称があります。上書きしますか？", "A package with the same name exists. Overwrite it?"),
+                   isPresented: $confirmOverwrite) {
+                Button(tr("上書きする", "Overwrite"), role: .destructive) {
+                    SavedCargo.register(cargo)
+                    registeredMessage = tr("「\(cargo.name)」を上書き登録しました", "Updated “\(cargo.name)”")
+                }
+                Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+            } message: {
+                Text(tr("名前を変えると、別の荷物として登録できます。", "Change the name to save it as a separate package."))
             }
             .navigationTitle(cargo.name)
             .navigationBarTitleDisplayMode(.inline)
