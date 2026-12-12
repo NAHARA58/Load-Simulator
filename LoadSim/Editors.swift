@@ -7,19 +7,43 @@ struct NumberField: View {
     var unit = "mm"
     var minValue: Double = 1
     var maxValue: Double = Limits.containerLength
+    /// 指定すると −／＋ ボタンが付き、この幅で増減する（押し続けると連続で変わる）
+    var step: Double? = nil
+
+    private var clamped: Binding<Double> {
+        Binding(get: { value }, set: { value = min(maxValue, max(minValue, $0)) })
+    }
 
     var body: some View {
-        HStack {
-            Text(label)
-            Spacer()
-            TextField(label, value: Binding(get: { value }, set: { value = min(maxValue, max(minValue, $0)) }),
-                      format: .number.precision(.fractionLength(0...1)))
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 110)
-                .textFieldStyle(.roundedBorder)
-            Text(unit).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+        if let step {
+            Stepper {
+                HStack {
+                    Text(label)
+                    Spacer()
+                    field(width: 84)
+                    Text(unit).foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
+                }
+            } onIncrement: {
+                value = min(maxValue, (value / step).rounded(.down) * step + step)
+            } onDecrement: {
+                value = max(minValue, (value / step).rounded(.up) * step - step)
+            }
+        } else {
+            HStack {
+                Text(label)
+                Spacer()
+                field(width: 110)
+                Text(unit).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+            }
         }
+    }
+
+    private func field(width: CGFloat) -> some View {
+        TextField(label, value: clamped, format: .number.precision(.fractionLength(0...1)))
+            .keyboardType(.decimalPad)
+            .multilineTextAlignment(.trailing)
+            .frame(width: width)
+            .textFieldStyle(.roundedBorder)
     }
 }
 
@@ -330,17 +354,17 @@ struct CargoEditor: View {
                         .pickerStyle(.segmented)
                     }
                     if cargo.shape == .box {
-                        NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM, maxValue: Limits.cargoSize)
-                        NumberField(label: tr("幅", "Width"), value: $cargo.widthMM, maxValue: Limits.cargoSize)
+                        NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM, maxValue: Limits.cargoSize, step: 10)
+                        NumberField(label: tr("幅", "Width"), value: $cargo.widthMM, maxValue: Limits.cargoSize, step: 10)
                     } else {
                         NumberField(label: tr("直径", "Diameter"), value: Binding(
-                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0 }), maxValue: Limits.cargoSize)
+                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0 }), maxValue: Limits.cargoSize, step: 10)
                     }
-                    NumberField(label: tr("高さ", "Height"), value: $cargo.heightMM, maxValue: Limits.cargoSize)
+                    NumberField(label: tr("高さ", "Height"), value: $cargo.heightMM, maxValue: Limits.cargoSize, step: 10)
                     ScaleButtons(cargo: $cargo)
                 }
                 Section {
-                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: "kg", minValue: 0, maxValue: Limits.cargoWeight)
+                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: "kg", minValue: 0, maxValue: Limits.cargoWeight, step: 1)
                     Stepper(value: $cargo.quantity, in: 1...Limits.cargoQuantity) {
                         HStack {
                             Text(tr("個数", "Quantity"))
