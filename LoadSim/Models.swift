@@ -156,6 +156,9 @@ struct CargoType: Codable, Identifiable, Equatable {
     /// 上に他の荷物を積んでよい
     var stackable = true
     var hue: Double = Double.random(in: 0...1)
+    /// 「四角柱（フリー）」「円柱（フリー）」から作った荷物。形（四角柱／円柱）を変えられるのはこれだけ
+    /// （以前のデータにはないので Optional）
+    var custom: Bool? = nil
 
     var diameterMM: Double { lengthMM }
     var color: Color { Color(hue: hue, saturation: 0.5, brightness: 0.9) }

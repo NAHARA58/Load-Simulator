@@ -241,11 +241,11 @@ struct CargoPresetPicker: View {
             List {
                 Section(tr("自分で作る", "Make your own")) {
                     Button {
-                        pick(CargoType(name: tr("四角柱", "Box"), lengthMM: 500, widthMM: 400, heightMM: 300, weightKg: 10, quantity: 10))
+                        pick(CargoType(name: tr("四角柱", "Box"), lengthMM: 500, widthMM: 400, heightMM: 300, weightKg: 10, quantity: 10, custom: true))
                     } label: { Label(tr("四角柱（フリー）", "Box (custom)"), systemImage: "cube") }
                     Button {
                         pick(CargoType(name: tr("円柱", "Cylinder"), shape: .cylinder, lengthMM: 400, widthMM: 400, heightMM: 600,
-                                       weightKg: 20, quantity: 4))
+                                       weightKg: 20, quantity: 4, custom: true))
                     } label: { Label(tr("円柱（フリー）", "Cylinder (custom)"), systemImage: "cylinder") }
                 }
                 let presets = Catalog.cargoPresets
@@ -322,10 +322,13 @@ struct CargoEditor: View {
                     TextField(tr("名前", "Name"), text: $cargo.name)
                 }
                 Section(tr("形と大きさ", "Shape & size")) {
-                    Picker(tr("形", "Shape"), selection: $cargo.shape) {
-                        ForEach(CargoShape.allCases) { Text($0.label).tag($0) }
+                    // 形を選べるのはフリーの荷物だけ（プリセットは形が決まっている）
+                    if cargo.custom == true {
+                        Picker(tr("形", "Shape"), selection: $cargo.shape) {
+                            ForEach(CargoShape.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
                     if cargo.shape == .box {
                         NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM, maxValue: Limits.cargoSize)
                         NumberField(label: tr("幅", "Width"), value: $cargo.widthMM, maxValue: Limits.cargoSize)
