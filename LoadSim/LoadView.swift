@@ -126,6 +126,8 @@ struct LoadView: View {
                     if !p.outside {
                         Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
                             .accessibilityLabel(tr("外に出す", "Take out"))
+                    } else {
+                        putBackButton
                     }
                     Button { rotateSelected() } label: { Image(systemName: "rotate.right") }
                         .accessibilityLabel(tr("水平に90°回す", "Turn 90°"))
@@ -146,8 +148,13 @@ struct LoadView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
-                        .accessibilityLabel(tr("外に出す", "Take out"))
+                    if store.placed.contains(where: { scene.selection.contains($0.id) && $0.outside }) {
+                        putBackButton
+                    }
+                    if store.placed.contains(where: { scene.selection.contains($0.id) && !$0.outside }) {
+                        Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
+                            .accessibilityLabel(tr("外に出す", "Take out"))
+                    }
                     Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
                 }
                 .buttonStyle(.bordered)
@@ -451,6 +458,27 @@ struct LoadView: View {
             }
         }
         scene.message = tr("ここでは向きを変えられません", "Can't change the direction here")
+    }
+
+    /// 外に出した荷物を輸送機器に戻すボタン（目立つように文字付き）
+    private var putBackButton: some View {
+        Button { putBackSelected() } label: {
+            Label(tr("戻す", "Put back"), systemImage: "arrow.down.left.square")
+        }
+        .buttonStyle(.borderedProminent)
+    }
+
+    private func putBackSelected() {
+        let ids = store.placed.filter { scene.selection.contains($0.id) && $0.outside }.map(\.id)
+        guard !ids.isEmpty else { return }
+        let n = store.putBack(ids)
+        if n == 0 {
+            scene.message = tr("戻せる場所がありません（重さか空きが足りません）", "No room to put it back (space or weight)")
+        } else if n < ids.count {
+            scene.message = tr("\(ids.count - n)個は戻せませんでした", "\(ids.count - n) couldn't be put back")
+        } else {
+            scene.message = nil
+        }
     }
 
     private func takeOutSelected() {

@@ -716,7 +716,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     func nearestValid(_ c: Placed, ignoring id: UUID) -> Placed? {
-        let maxR = max(c.dx, c.dy) * 0.6
+        let maxR = max(c.dx, c.dy) * 1.0
         var r = 20.0
         let dirs: [(Double, Double)] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
         while r <= maxR {

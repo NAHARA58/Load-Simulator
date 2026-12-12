@@ -205,6 +205,8 @@ struct Placed: Codable, Identifiable, Equatable {
     var dz: Double
     /// 輸送機器の外に出してある（積付には数えない）
     var outside = false
+    /// 外に出す前に積んであった位置（x, y, z, dx, dy, dz）。「戻す」で使う
+    var home: [Double]? = nil
 
     var maxX: Double { x + dx }
     var maxY: Double { y + dy }
@@ -218,7 +220,7 @@ struct Placed: Codable, Identifiable, Equatable {
 }
 
 extension Placed {
-    private enum Keys: String, CodingKey { case id, typeID, x, y, z, dx, dy, dz, outside }
+    private enum Keys: String, CodingKey { case id, typeID, x, y, z, dx, dy, dz, outside, home }
     // 以前に保存したデータ（outside がない）も読めるようにする
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -231,6 +233,7 @@ extension Placed {
         dy = try c.decode(Double.self, forKey: .dy)
         dz = try c.decode(Double.self, forKey: .dz)
         outside = try c.decodeIfPresent(Bool.self, forKey: .outside) ?? false
+        home = try c.decodeIfPresent([Double].self, forKey: .home)
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
@@ -238,6 +241,7 @@ extension Placed {
         try c.encode(x, forKey: .x); try c.encode(y, forKey: .y); try c.encode(z, forKey: .z)
         try c.encode(dx, forKey: .dx); try c.encode(dy, forKey: .dy); try c.encode(dz, forKey: .dz)
         try c.encode(outside, forKey: .outside)
+        try c.encodeIfPresent(home, forKey: .home)
     }
 }
 
@@ -402,7 +406,48 @@ final class PlanStore: ObservableObject {
             spot.id = id
             spot.y += stagingOffsetY
             spot.outside = true
+            let o = work[i]
+            spot.home = [o.x, o.y, o.z, o.dx, o.dy, o.dz]
             work[i] = spot
+            moved += 1
+        }
+        if moved > 0 {
+            record()
+            placed = work
+        }
+        return moved
+    }
+
+    /// 外に出した荷物を輸送機器に戻す。元の場所が空いていればそこへ、なければ空いている場所へ。
+    /// 戻せた個数を返す
+    @discardableResult
+    func putBack(_ ids: [UUID]) -> Int {
+        var work = placed
+        var moved = 0
+        var weight = placedWeight
+        let packer = Packer(container: container, types: typeMap)
+        for id in ids {
+            guard let i = work.firstIndex(where: { $0.id == id }), work[i].outside,
+                  let t = type(work[i].typeID) else { continue }
+            guard weight + t.weightKg <= container.maxLoadKg + 0.001 else { continue }
+            let inside = work.filter { !$0.outside }
+            var spot: Placed?
+            if let h = work[i].home, h.count == 6 {
+                var c = work[i]
+                c.x = h[0]; c.y = h[1]; c.z = h[2]; c.dx = h[3]; c.dy = h[4]; c.dz = h[5]
+                c.outside = false
+                c.z = packer.restingZ(for: c, placed: inside, ignoring: id)
+                if packer.fits(c, placed: inside, ignoring: id) { spot = c }
+            }
+            if spot == nil, var s = packer.placeOne(t, placed: inside) {
+                s.id = id
+                spot = s
+            }
+            guard var s = spot else { continue }
+            s.outside = false
+            s.home = nil
+            work[i] = s
+            weight += t.weightKg
             moved += 1
         }
         if moved > 0 {
