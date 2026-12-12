@@ -26,7 +26,6 @@ struct HomeView: View {
     @State private var page: TransportGroup = .truck
     @State private var pickerGroup: TransportGroup?
     @State private var path: [Route] = []
-    @State private var busy = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -40,7 +39,6 @@ struct HomeView: View {
                 .padding(.horizontal)
             }
             .background(Theme.background)
-            .safeAreaInset(edge: .bottom) { actionBar }
             .navigationTitle(tr("積付シミュレーター", "Load Simulator"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -136,52 +134,6 @@ struct HomeView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: 下：積むボタン
-
-    private var actionBar: some View {
-        HStack(spacing: 10) {
-            Button { path.append(.load) } label: {
-                Label(tr("3Dで見る", "3D view"), systemImage: "cube").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            Menu {
-                ForEach(PackMode.allCases) { m in
-                    Button { autoPackAndShow(m) } label: { Label(m.label, systemImage: m.icon) }
-                }
-            } label: {
-                HStack {
-                    if busy { ProgressView() }
-                    Label(tr("自動で積む", "Auto-load"), systemImage: "wand.and.stars")
-                    Image(systemName: "chevron.up").font(.caption2)
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderedProminent)
-            .disabled(store.cargo.isEmpty || busy)
-        }
-        .controlSize(.large)
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.bar)
-    }
-
-    private func autoPackAndShow(_ mode: PackMode) {
-        UserDefaults.standard.set(mode.rawValue, forKey: "packMode")
-        busy = true
-        let container = store.container
-        let cargo = store.cargo
-        let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
-        Task.detached(priority: .userInitiated) {
-            let r = Packer(container: container, types: types, mode: mode).pack(cargo)
-            await MainActor.run {
-                store.record()
-                store.placed = r.placed
-                busy = false
-                path.append(.load)
-            }
-        }
-    }
 }
 
 /// 輸送機器のカードを輪の上に立体的に並べ、左右のスワイプで回す
