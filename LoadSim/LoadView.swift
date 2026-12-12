@@ -245,11 +245,21 @@ struct LoadView: View {
         let inside = store.inside
         switch f {
         case .length:
-            return max(100, inside.map(\.maxX).max() ?? 0)...Limits.containerLength
+            // 手前側の外に置いた荷物にぶつからないところまで
+            let c = store.container
+            let block = store.outsideItems.filter { $0.x >= c.lengthMM - 0.5 && $0.y < c.widthMM && $0.maxY > 0 }
+                .map { $0.x - 100 }.min() ?? .infinity
+            let hi = max(c.lengthMM, min(Limits.containerLength, block))
+            let lo = max(100, inside.map(\.maxX).max() ?? 0)
+            return min(lo, hi)...hi
         case .width:
-            let outsideMin = store.outsideItems.map(\.y).min() ?? .infinity
-            let hi = min(Limits.containerWidth, outsideMin - 100)
-            return min(max(100, inside.map(\.maxY).max() ?? 0), hi)...hi
+            // 横の外に置いた荷物にぶつからないところまで
+            let c = store.container
+            let block = store.outsideItems.filter { $0.y >= c.widthMM - 0.5 && $0.x < c.lengthMM && $0.maxX > 0 }
+                .map { $0.y - 100 }.min() ?? .infinity
+            let hi = max(c.widthMM, min(Limits.containerWidth, block))
+            let lo = max(100, inside.map(\.maxY).max() ?? 0)
+            return min(lo, hi)...hi
         case .height:
             return max(100, inside.map(\.maxZ).max() ?? 0)...Limits.containerHeight
         }

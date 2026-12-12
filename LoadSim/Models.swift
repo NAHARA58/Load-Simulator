@@ -294,6 +294,17 @@ final class PlanStore: ObservableObject {
             customContainer = s.customContainer
             customContainer.openTop = false
             if container.id == Catalog.customDefault.id { container.openTop = false }
+            // 以前の不具合でマイナスや小さすぎる寸法になっていたら初期値に戻す
+            func fixed(_ c: ContainerSpec) -> ContainerSpec {
+                var c = c
+                let d = Catalog.customDefault
+                if !(c.lengthMM >= 100) { c.lengthMM = d.lengthMM }
+                if !(c.widthMM >= 100) { c.widthMM = d.widthMM }
+                if !(c.heightMM >= 100) { c.heightMM = d.heightMM }
+                return c
+            }
+            container = fixed(container)
+            customContainer = fixed(customContainer)
         } else {
             container = Catalog.containers.first { $0.id == "truck-4t-wing" } ?? Catalog.containers[0]
             cargo = [

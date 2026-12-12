@@ -477,8 +477,19 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         guard let base = resizeBase, let corner = resizeCorner else { return }
         let pt = g.location(in: view)
         let ext = extents(resizeBasePlaced.filter { !$0.outside }, base)
-        // 外に出した荷物にぶつからない幅まで
-        let outsideMinY = resizeBasePlaced.filter { $0.outside }.map(\.y).min() ?? .infinity
+        // 外に出した荷物にぶつからないところまで（輸送機器の横・前後にあるものだけ数える）
+        let outs = resizeBasePlaced.filter { $0.outside }
+        let eps = 0.5
+        let bL = base.lengthMM, bW = base.widthMM
+        let gap = 100.0
+        // 奥行きを +x（手前側）へ伸ばす上限
+        let limXPlus = outs.filter { $0.x >= bL - eps && $0.y < bW && $0.maxY > 0 }.map { $0.x - gap }.min() ?? .infinity
+        // 奥行きを −x（奥側）へ伸ばす上限（新しい長さ）
+        let limXMinus = outs.filter { $0.maxX <= eps && $0.y < bW && $0.maxY > 0 }.map { bL - ($0.maxX + gap) }.min() ?? .infinity
+        // 幅を +y へ伸ばす上限
+        let limYPlus = outs.filter { $0.y >= bW - eps && $0.x < bL && $0.maxX > 0 }.map { $0.y - gap }.min() ?? .infinity
+        // 幅を −y へ伸ばす上限（新しい幅）
+        let limYMinus = outs.filter { $0.maxY <= eps && $0.x < bL && $0.maxX > 0 }.map { bW - ($0.maxY + gap) }.min() ?? .infinity
         let minSize = 100.0
         var d = base
         var shiftX = 0.0, shiftY = 0.0
@@ -488,16 +499,16 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             let cx = snap((f.x - Double(resizeOrigin0.x)) * 1000)
             let cy = snap((f.z - Double(resizeOrigin0.z)) * 1000)
             if corner.x == 1 {
-                d.lengthMM = min(max(cx, max(minSize, ext.maxX)), Limits.containerLength)
+                d.lengthMM = max(minSize, ext.maxX, min(cx, Limits.containerLength, max(bL, limXPlus)))
             } else {
-                let newL = min(max(base.lengthMM - cx, max(minSize, base.lengthMM - ext.minX)), Limits.containerLength)
+                let newL = max(minSize, base.lengthMM - ext.minX, min(base.lengthMM - cx, Limits.containerLength, max(bL, limXMinus)))
                 shiftX = base.lengthMM - newL
                 d.lengthMM = newL
             }
             if corner.y == 1 {
-                d.widthMM = min(max(cy, max(minSize, ext.maxY)), Limits.containerWidth, outsideMinY - 100)
+                d.widthMM = max(minSize, ext.maxY, min(cy, Limits.containerWidth, max(bW, limYPlus)))
             } else {
-                let newW = min(max(base.widthMM - cy, max(minSize, base.widthMM - ext.minY)), Limits.containerWidth)
+                let newW = max(minSize, base.widthMM - ext.minY, min(base.widthMM - cy, Limits.containerWidth, max(bW, limYMinus)))
                 shiftY = base.widthMM - newW
                 d.widthMM = newW
             }
