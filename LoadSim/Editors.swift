@@ -181,8 +181,9 @@ struct ContainerPicker: View {
             NumberField(label: tr("幅", "Width"), value: $store.customContainer.widthMM, maxValue: Limits.containerWidth)
             NumberField(label: tr("高さ", "Height"), value: $store.customContainer.heightMM, maxValue: Limits.containerHeight)
             NumberField(label: tr("積載可能重量", "Max load"), value: $store.customContainer.maxLoadKg, unit: "kg", maxValue: Limits.containerLoad)
-            Toggle(tr("屋根・壁なし（平ボディ・パレット）", "No roof / walls (flatbed, pallet)"), isOn: $store.customContainer.openTop)
             Button(tr("この寸法を使う", "Use this size")) {
+                // フリーはいつも壁ありの表示（以前オンにしたデータも戻す）
+                store.customContainer.openTop = false
                 store.container = store.customContainer
                 dismiss()
                 onPicked?()

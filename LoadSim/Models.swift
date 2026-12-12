@@ -292,6 +292,8 @@ final class PlanStore: ObservableObject {
             cargo = s.cargo
             placed = s.placed
             customContainer = s.customContainer
+            customContainer.openTop = false
+            if container.id == Catalog.customDefault.id { container.openTop = false }
         } else {
             container = Catalog.containers.first { $0.id == "truck-4t-wing" } ?? Catalog.containers[0]
             cargo = [
