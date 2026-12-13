@@ -743,6 +743,26 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return nil
     }
 
+    /// 画面上で、選んだ荷物の見た目の範囲を少し広げた中に指があれば、その荷物（一番近いもの）
+    private func nearSelected(_ pt: CGPoint) -> UUID? {
+        guard let store, !selection.isEmpty else { return nil }
+        let margin: CGFloat = 36
+        var best: (UUID, CGFloat)?
+        for p in store.placed where selection.contains(p.id) {
+            var minX = CGFloat.infinity, maxX = -CGFloat.infinity, minY = CGFloat.infinity, maxY = -CGFloat.infinity
+            for cx in [p.x, p.maxX] { for cy in [p.y, p.maxY] { for cz in [p.z, p.maxZ] {
+                let w = SCNVector3(origin.x + Float(cx / 1000), origin.y + Float(cz / 1000), origin.z + Float(cy / 1000))
+                let s = view.projectPoint(w)
+                minX = min(minX, CGFloat(s.x)); maxX = max(maxX, CGFloat(s.x))
+                minY = min(minY, CGFloat(s.y)); maxY = max(maxY, CGFloat(s.y))
+            } } }
+            guard pt.x >= minX - margin, pt.x <= maxX + margin, pt.y >= minY - margin, pt.y <= maxY + margin else { continue }
+            let d = hypot(pt.x - (minX + maxX) / 2, pt.y - (minY + maxY) / 2)
+            if best == nil || d < best!.1 { best = (p.id, d) }
+        }
+        return best?.0
+    }
+
     // MARK: - 置く予定の影と吸い付き先
 
     /// 半透明の影を出す（置ける：水色、置けない：赤）
@@ -935,7 +955,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 return
             }
             // 選んでいる荷物をつかんだときだけ荷物を動かす。それ以外は全体を動かす
-            guard editMode, let id = hitCargo(at: pt), selection.contains(id),
+            // カメラを引いていて荷物が小さく見えても、選んだ荷物の近く（画面上で少し広めの範囲）なら荷物をつかむ
+            let grabbed: UUID? = {
+                if let id = hitCargo(at: pt), selection.contains(id) { return id }
+                return nearSelected(pt)
+            }()
+            guard editMode, let id = grabbed,
                   let p = store.placed.first(where: { $0.id == id }) else {
                 cameraPanning = true
                 lastPanPoint = pt
