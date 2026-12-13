@@ -96,7 +96,7 @@ struct LoadView: View {
         let c = store.container
         let wRatio = c.maxLoadKg > 0 ? store.placedWeight / c.maxLoadKg : 0
         let vRatio = c.volumeM3 > 0 ? store.placedVolume / c.volumeM3 : 0
-        let left = store.cargo.reduce(0) { $0 + store.remaining(of: $1) }
+        let left = store.cargo.reduce(0) { $0 + store.notLoaded(of: $1) }
         return HStack(spacing: 12) {
             stat(tr("個数", "Items"), "\(store.inside.count) / \(store.totalCount)", left > 0 ? .orange : .primary)
             stat(tr("重量", "Weight"), "\(Fmt.kg(store.placedWeight))\n\(Fmt.pct(wRatio))", wRatio > 1 ? .red : .primary)
@@ -321,7 +321,8 @@ struct LoadView: View {
     private var unplacedSheet: some View {
         NavigationStack {
             List {
-                let rows = store.cargo.filter { store.remaining(of: $0) > 0 }
+                // 外に出している荷物も「積めていない」に数える
+                let rows = store.cargo.filter { store.notLoaded(of: $0) > 0 }
                 if rows.isEmpty {
                     Text(tr("すべて積めています", "Everything is loaded")).foregroundStyle(.secondary)
                 }
@@ -330,7 +331,9 @@ struct LoadView: View {
                         Circle().fill(t.color).frame(width: 14, height: 14)
                         VStack(alignment: .leading) {
                             Text(t.name)
-                            Text("\(t.sizeText)・\(tr("残り", "left")) \(store.remaining(of: t))")
+                            let out = store.outsideCount(of: t.id)
+                            Text("\(t.sizeText)・\(tr("残り", "left")) \(store.notLoaded(of: t))"
+                                 + (out > 0 ? tr("（うち外に出している \(out)）", " (\(out) taken out)") : ""))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -430,6 +433,15 @@ struct LoadView: View {
     }
 
     private func addOne(_ t: CargoType) {
+        // 外に出しているものがあれば、それを1個戻す
+        if let o = store.placed.first(where: { $0.typeID == t.id && $0.outside }) {
+            if store.putBack([o.id]) == 0 {
+                scene.message = tr("戻せる場所がありません（重さか空きが足りません）", "No room to put it back (space or weight)")
+            } else {
+                scene.message = nil
+            }
+            return
+        }
         if store.placedWeight + t.weightKg > store.container.maxLoadKg {
             scene.message = tr("積載可能重量を超えます", "Exceeds the max load")
             return

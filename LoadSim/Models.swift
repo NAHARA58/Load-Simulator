@@ -494,6 +494,12 @@ final class PlanStore: ObservableObject {
     }
     func placedCount(of id: UUID) -> Int { placed.filter { $0.typeID == id }.count }
     func remaining(of t: CargoType) -> Int { max(0, t.quantity - placedCount(of: t.id)) }
+    /// 外に出している個数
+    func outsideCount(of id: UUID) -> Int { placed.filter { $0.typeID == id && $0.outside }.count }
+    /// 輸送機器に積めていない個数（外に出しているものも含む）
+    func notLoaded(of t: CargoType) -> Int {
+        max(0, t.quantity - placed.filter { $0.typeID == t.id && !$0.outside }.count)
+    }
 
     /// 個数を減らした・種類を消したときに、積んだ荷物のほうも合わせる
     func syncPlacedWithCargo() {
