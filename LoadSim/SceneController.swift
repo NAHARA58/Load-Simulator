@@ -366,7 +366,45 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return g
     }
 
+    /// パレットごと登録した荷物：中身の形を小さな箱の集まりで描く（向きが元のままか、水平に90°回した場合だけ）
+    private func partsNode(_ p: Placed, type t: CargoType) -> SCNNode? {
+        guard t.shape == .box, let parts = t.parts, !parts.isEmpty, abs(p.dz - t.heightMM) < 1 else { return nil }
+        let rotated: Bool
+        if abs(p.dx - t.lengthMM) < 1 && abs(p.dy - t.widthMM) < 1 { rotated = false }
+        else if abs(p.dx - t.widthMM) < 1 && abs(p.dy - t.lengthMM) < 1 { rotated = true }
+        else { return nil }
+        let root = SCNNode()
+        for part in parts {
+            // 置いた向きでの位置（90°回したときは x と y を入れ替える）
+            let x = rotated ? part.y : part.x
+            let y = rotated ? t.lengthMM - part.x - part.dx : part.y
+            let dx = rotated ? part.dy : part.dx
+            let dy = rotated ? part.dx : part.dy
+            let m = SCNMaterial()
+            m.diffuse.contents = part.deck
+                ? UIColor(red: 0.72, green: 0.55, blue: 0.36, alpha: 1)
+                : UIColor(hue: part.hue, saturation: 0.5, brightness: 0.9, alpha: 1)
+            m.lightingModel = .physicallyBased
+            m.roughness.contents = 0.8
+            let g = SCNBox(width: CGFloat(dx / 1000), height: CGFloat(part.dz / 1000), length: CGFloat(dy / 1000),
+                           chamferRadius: CGFloat(min(dx, dy, part.dz) / 1000 * 0.03))
+            g.materials = [m]
+            let c = SCNNode(geometry: g)
+            // 親（荷物の中心）からの位置
+            c.position = SCNVector3(Float((x + dx / 2 - p.dx / 2) / 1000),
+                                    Float((part.z + part.dz / 2 - p.dz / 2) / 1000),
+                                    Float((y + dy / 2 - p.dy / 2) / 1000))
+            root.addChildNode(c)
+        }
+        return root
+    }
+
     private func makeNode(_ p: Placed, type t: CargoType) -> SCNNode {
+        if let n = partsNode(p, type: t) {
+            n.name = p.id.uuidString
+            n.position = scenePos(p)
+            return n
+        }
         let n = SCNNode(geometry: geometry(for: p, type: t))
         n.name = p.id.uuidString
         n.position = scenePos(p)
@@ -392,6 +430,14 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private func updateHighlight() {
         for (id, n) in nodes {
             n.opacity = (selection.isEmpty || selection.contains(id)) ? 1 : 0.55
+            // パレットごとの荷物（中身の形つき）は、中の箱をまとめて光らせる
+            if n.geometry == nil {
+                for c in n.childNodes {
+                    c.geometry?.firstMaterial?.emission.contents =
+                        selection.contains(id) ? UIColor.systemYellow.withAlphaComponent(0.6) : UIColor.black
+                }
+                continue
+            }
             // 選択中だけ別の材質にして光らせる（共有ジオメトリの色は変えない）
             if selection.contains(id) {
                 if n.geometry?.name != "sel", let g = n.geometry?.copy() as? SCNGeometry {
@@ -780,15 +826,17 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             guard let t = store.type(p.typeID) else { continue }
             let n = makeNode(p, type: t)
             n.name = nil   // 荷物として当たり判定されないように
-            if let g = n.geometry?.copy() as? SCNGeometry {
-                let m = SCNMaterial()
-                m.diffuse.contents = color.withAlphaComponent(0.5)
-                m.emission.contents = color.withAlphaComponent(0.25)
-                m.lightingModel = .constant
-                m.writesToDepthBuffer = false
-                g.materials = [m]
-                n.geometry = g
-            }
+            let m = SCNMaterial()
+            m.diffuse.contents = color.withAlphaComponent(0.5)
+            m.emission.contents = color.withAlphaComponent(0.25)
+            m.lightingModel = .constant
+            m.writesToDepthBuffer = false
+            // 中身の形つきの荷物は外形の箱で影を出す
+            let g = (n.geometry?.copy() as? SCNGeometry)
+                ?? SCNBox(width: CGFloat(p.dx / 1000), height: CGFloat(p.dz / 1000), length: CGFloat(p.dy / 1000), chamferRadius: 0)
+            n.childNodes.forEach { $0.removeFromParentNode() }
+            g.materials = [m]
+            n.geometry = g
             n.renderingOrder = 10
             ghostRoot.addChildNode(n)
         }

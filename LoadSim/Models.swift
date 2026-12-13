@@ -140,6 +140,14 @@ struct ContainerSpec: Codable, Equatable, Identifiable {
 
 // MARK: - 荷物
 
+/// 荷物の中身の形の1かたまり（荷物の左奥下の角からの位置、mm）
+struct CargoPart: Codable, Equatable {
+    var x, y, z, dx, dy, dz: Double
+    var hue: Double
+    /// パレットの板（木の色で描く）
+    var deck = false
+}
+
 enum CargoShape: String, Codable, CaseIterable, Identifiable {
     case box, cylinder
     var id: String { rawValue }
@@ -165,6 +173,9 @@ struct CargoType: Codable, Identifiable, Equatable {
     /// 「四角柱（フリー）」「円柱（フリー）」から作った荷物。形（四角柱／円柱）を変えられるのはこれだけ
     /// （以前のデータにはないので Optional）
     var custom: Bool? = nil
+    /// パレットごと登録した荷物の中身の形（パレットの板と、上に積んだ荷物1個ずつ）。
+    /// 表示だけに使い、積む計算は外形の箱で行う
+    var parts: [CargoPart]? = nil
 
     var diameterMM: Double { lengthMM }
     var color: Color { Color(hue: hue, saturation: 0.5, brightness: 0.9) }

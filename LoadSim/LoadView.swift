@@ -158,10 +158,19 @@ struct LoadView: View {
         let l = max(c.lengthMM, inside.map(\.maxX).max() ?? 0)
         let w = max(c.widthMM, inside.map(\.maxY).max() ?? 0)
         let h = c.deckMM + (inside.map(\.maxZ).max() ?? 0)
+        // 中身の形：パレットの板と、積んだ荷物1個ずつ（色もそのまま）
+        var parts: [CargoPart] = []
+        if c.deckMM > 0 {
+            parts.append(CargoPart(x: 0, y: 0, z: 0, dx: c.lengthMM, dy: c.widthMM, dz: c.deckMM, hue: 0.08, deck: true))
+        }
+        for p in inside {
+            parts.append(CargoPart(x: p.x, y: p.y, z: p.z + c.deckMM, dx: p.dx, dy: p.dy, dz: p.dz,
+                                   hue: store.type(p.typeID)?.hue ?? 0.5))
+        }
         return CargoType(name: palletName.trimmingCharacters(in: .whitespaces),
                          lengthMM: l.rounded(), widthMM: w.rounded(), heightMM: h.rounded(),
                          weightKg: store.placedWeight, quantity: 1,
-                         allowTipping: false, stackable: false)
+                         allowTipping: false, stackable: false, parts: parts)
     }
 
     private var palletSummary: String {
