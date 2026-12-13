@@ -5,6 +5,7 @@ struct LoadView: View {
     @EnvironmentObject var store: PlanStore
     @StateObject private var scene = SceneController()
     @State private var showUnplaced = false
+    @State private var showTransportPicker = false
     @State private var busy = false
     /// 積みきれない荷物を運ぶのに、同じ輸送機器があと何台（基・枚）いるか
     @State private var extra: ExtraNeed?
@@ -52,6 +53,9 @@ struct LoadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                // 輸送機器を切り替える（トラック・コンテナ・パレット・フリーから選ぶ）
+                Button { scene.selected = nil; showTransportPicker = true } label: { Image(systemName: "box.truck") }
+                    .accessibilityLabel(tr("輸送機器を変更", "Change transport"))
                 Button { store.undo(); scene.selected = nil } label: { Image(systemName: "arrow.uturn.backward") }
                     .disabled(store.undoStack.isEmpty)
                     .accessibilityLabel(tr("戻す", "Undo"))
@@ -69,6 +73,10 @@ struct LoadView: View {
         .task(id: store.placed) { await computeExtra() }
         .onChange(of: store.container) { _, _ in scene.sync() }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
+        .sheet(isPresented: $showTransportPicker) {
+            ContainerPicker()
+                .environmentObject(store)
+        }
         .alert(tr("寸法を入力（mm）", "Enter size (mm)"),
                isPresented: Binding(get: { editingSize != nil }, set: { if !$0 { editingSize = nil } })) {
             TextField("mm", text: $sizeInput).keyboardType(.numberPad)
