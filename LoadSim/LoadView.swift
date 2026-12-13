@@ -6,6 +6,11 @@ struct LoadView: View {
     @StateObject private var scene = SceneController()
     @State private var showUnplaced = false
     @State private var showTransportPicker = false
+    // パレットごと荷物として登録
+    @State private var askPalletName = false
+    @State private var palletName = ""
+    @State private var confirmPalletOverwrite = false
+    @State private var palletSavedMessage: String?
     @State private var busy = false
     /// 積みきれない荷物を運ぶのに、同じ輸送機器があと何台（基・枚）いるか
     @State private var extra: ExtraNeed?
@@ -46,6 +51,17 @@ struct LoadView: View {
                             .foregroundStyle(scene.multiSelect ? .white : Theme.ink)
                     }
                     .buttonStyle(.plain)
+                    // パレットに積んだ状態を、名前をつけて「その他」の荷物に登録
+                    if store.container.category == .pallet && !store.inside.isEmpty {
+                        Button { palletName = ""; askPalletName = true } label: {
+                            Label(tr("荷物として登録", "Save as cargo"), systemImage: "square.and.arrow.down")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .background(Color.white.opacity(0.9), in: Capsule())
+                                .foregroundStyle(Theme.ink)
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Spacer()
                     HStack(spacing: 10) {
                         // 左右だけ・上下だけ・自由に（3D AR Paint と同じ3つ）
@@ -60,6 +76,22 @@ struct LoadView: View {
             .padding(.vertical, 8)
         }
         .navigationTitle(store.container.name)
+        .alert(tr("パレットごと荷物として登録", "Save the loaded pallet as cargo"), isPresented: $askPalletName) {
+            TextField(tr("例：A商品パレット", "e.g. Product A pallet"), text: $palletName)
+            Button(tr("登録", "Save")) { trySavePallet() }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(palletSummary)
+        }
+        .alert(tr("同じ名称があります。上書きしますか？", "A package with the same name exists. Overwrite it?"),
+               isPresented: $confirmPalletOverwrite) {
+            Button(tr("上書きする", "Overwrite"), role: .destructive) { savePallet(overwrite: true) }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        }
+        .alert(palletSavedMessage ?? "", isPresented: Binding(get: { palletSavedMessage != nil },
+                                                               set: { if !$0 { palletSavedMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -115,6 +147,48 @@ struct LoadView: View {
         .padding(8)
         .frame(maxWidth: .infinity)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: - パレットごと荷物として登録
+
+    /// 積んだパレットを1個の荷物にしたもの（パレットの大きさ × 板の厚み＋積んだ高さ、重さは積んだ荷物の合計）
+    private var palletAsCargo: CargoType {
+        let c = store.container
+        let inside = store.inside
+        let l = max(c.lengthMM, inside.map(\.maxX).max() ?? 0)
+        let w = max(c.widthMM, inside.map(\.maxY).max() ?? 0)
+        let h = c.deckMM + (inside.map(\.maxZ).max() ?? 0)
+        return CargoType(name: palletName.trimmingCharacters(in: .whitespaces),
+                         lengthMM: l.rounded(), widthMM: w.rounded(), heightMM: h.rounded(),
+                         weightKg: store.placedWeight, quantity: 1,
+                         allowTipping: false, stackable: false)
+    }
+
+    private var palletSummary: String {
+        let p = palletAsCargo
+        return tr("\(p.sizeText)・\(Fmt.kg(p.weightKg))（重さは積んだ荷物の合計。パレット自体の重さは含みません）を「その他」に登録します。",
+                  "Saves \(p.sizeText), \(Fmt.kg(p.weightKg)) (cargo only, without the pallet itself) to “Other”.")
+    }
+
+    private func trySavePallet() {
+        let name = palletName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else {
+            palletSavedMessage = tr("名前を入力してください", "Please enter a name")
+            return
+        }
+        if SavedCargo.load().contains(where: { $0.name == name }) {
+            confirmPalletOverwrite = true
+        } else {
+            savePallet(overwrite: false)
+        }
+    }
+
+    private func savePallet(overwrite: Bool) {
+        let p = palletAsCargo
+        SavedCargo.register(p)
+        palletSavedMessage = overwrite
+            ? tr("「\(p.name)」を上書き登録しました", "Updated “\(p.name)”")
+            : tr("「\(p.name)」を「その他」に登録しました", "Saved “\(p.name)” to Other")
     }
 
     private func stat(_ title: String, _ value: String, _ color: Color) -> some View {
