@@ -24,7 +24,6 @@ struct HomeView: View {
     @EnvironmentObject var store: PlanStore
     @AppStorage("lang") private var lang = "auto"
     @State private var page: TransportGroup = .truck
-    @State private var pickerGroup: TransportGroup?
     @State private var path: [Route] = []
 
     var body: some View {
@@ -54,15 +53,12 @@ struct HomeView: View {
             }
             .navigationDestination(for: Route.self) { r in
                 switch r {
+                case .picker(let g):
+                    // 輸送機器を選んだら、荷物の入力へ進む（戻るとこの選択画面に戻る）
+                    ContainerPicker(group: g, onPicked: { path.append(.cargo(.transportFirst)) }, pushed: true)
                 case .cargo(let flow): CargoListView(flow: flow, path: $path)
                 case .proposal: ProposalView(path: $path)
                 case .load: LoadView()
-                }
-            }
-            .sheet(item: $pickerGroup) { g in
-                // 輸送機器を選んだら、荷物の入力へ進む
-                ContainerPicker(group: g) {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { path.append(.cargo(.transportFirst)) }
                 }
             }
             .onAppear { page = TransportGroup.of(store.container.category) }
@@ -78,7 +74,7 @@ struct HomeView: View {
                 Spacer()
                 Text(tr("← スワイプで回転 →", "← swipe to rotate →")).font(.caption2).foregroundStyle(.secondary)
             }
-            TransportCarousel(page: $page) { g in pickerGroup = g } card: { g in transportCard(g) }
+            TransportCarousel(page: $page) { g in path.append(.picker(g)) } card: { g in transportCard(g) }
         }
     }
 
@@ -219,6 +215,8 @@ struct LineArt: View {
 
 /// 画面の移動先
 enum Route: Hashable {
+    /// 輸送機器の種類（トラック・コンテナ・パレット・フリー）から車種を選ぶ
+    case picker(TransportGroup)
     case cargo(CargoFlow)
     case proposal
     case load

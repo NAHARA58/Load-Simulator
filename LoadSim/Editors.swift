@@ -91,12 +91,21 @@ struct ContainerPicker: View {
     var group: TransportGroup? = nil
     /// 選んだあとに呼ぶ（ホームから開いたときは荷物の入力へ進む）
     var onPicked: (() -> Void)? = nil
+    /// true：ホームから画面遷移で開いた（戻るボタンでこの画面に戻れる）。false：シートで開いた
+    var pushed = false
     @State private var category: ContainerCategory = .truck
 
     private var categories: [ContainerCategory] { group?.categories ?? ContainerCategory.allCases }
 
     var body: some View {
-        NavigationStack {
+        if pushed {
+            content
+        } else {
+            NavigationStack { content }
+        }
+    }
+
+    private var content: some View {
             VStack(spacing: 0) {
                 if categories.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -122,8 +131,7 @@ struct ContainerPicker: View {
                             ForEach(Catalog.containers.filter { $0.category == category }) { c in
                                 Button {
                                     store.container = c
-                                    dismiss()
-                                    onPicked?()
+                                    finishPick()
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack {
@@ -150,12 +158,21 @@ struct ContainerPicker: View {
             }
             .navigationTitle(group?.label ?? tr("輸送機器を選ぶ", "Choose a container"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }
+            .toolbar {
+                if !pushed {
+                    ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } }
+                }
+            }
             .keyboardDone()
             .onAppear {
                 category = categories.contains(store.container.category) ? store.container.category : categories[0]
             }
-        }
+    }
+
+    /// 選んだあと：シートなら閉じてから、画面遷移ならそのまま次へ
+    private func finishPick() {
+        if !pushed { dismiss() }
+        onPicked?()
     }
 
     private var footer: String {
@@ -186,8 +203,7 @@ struct ContainerPicker: View {
                 // フリーはいつも壁ありの表示（以前オンにしたデータも戻す）
                 store.customContainer.openTop = false
                 store.container = store.customContainer
-                dismiss()
-                onPicked?()
+                finishPick()
             }
         } header: {
             Text(tr("内寸を入力", "Enter inner size"))
