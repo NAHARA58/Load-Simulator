@@ -59,11 +59,13 @@ struct Packer {
         for t in order {
             let already = existing.filter { $0.typeID == t.id }.count
             var left = max(0, t.quantity - already)
+            // この種類がもう入らないと分かった候補点（ぶつかる・はみ出す）。荷物は増える一方なので二度と試さない
+            var dead = Set<SIMD3<Double>>()
             while left > 0 {
                 if weight + t.weightKg > container.maxLoadKg + 0.001 { break }
                 let spot = mode == .flat
-                    ? findBalancedSpot(t, placed: placed, points: points, weight: weight, momentX: momentX, momentY: momentY)
-                    : findSpot(t, placed: placed, points: points)
+                    ? findBalancedSpot(t, placed: placed, points: points, weight: weight, momentX: momentX, momentY: momentY, dead: &dead)
+                    : findSpot(t, placed: placed, points: points, dead: &dead)
                 guard let p = spot else { break }
                 placed.append(p)
                 weight += t.weightKg
@@ -80,7 +82,8 @@ struct Packer {
 
     /// 1 個だけ空いている場所に置く（手動モードの「追加」用）
     func placeOne(_ t: CargoType, placed: [Placed]) -> Placed? {
-        findSpot(t, placed: placed, points: Self.initialPoints(placed))
+        var dead = Set<SIMD3<Double>>()
+        return findSpot(t, placed: placed, points: Self.initialPoints(placed), dead: &dead)
     }
 
     // MARK: - 候補点
@@ -127,7 +130,8 @@ struct Packer {
 
     /// 一番低い段の置ける場所の中から、全体の重心が真ん中に一番近づく場所を選ぶ
     private func findBalancedSpot(_ t: CargoType, placed: [Placed], points: [SIMD3<Double>],
-                                  weight: Double, momentX: Double, momentY: Double) -> Placed? {
+                                  weight: Double, momentX: Double, momentY: Double,
+                                  dead: inout Set<SIMD3<Double>>) -> Placed? {
         let sorted = points.sorted { a, b in
             if a.z != b.z { return a.z < b.z }
             if a.x != b.x { return a.x < b.x }
@@ -139,10 +143,12 @@ struct Packer {
         var best: Placed?
         var bestScore = Double.infinity
         var level: Double?
-        for pt in sorted {
+        for pt in sorted where !dead.contains(pt) {
             if let lv = level, pt.z > lv + 0.5 { break }   // 一段上の候補までは見ない
+            var allBlocked = true
             for d in dims {
                 let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                if !blocked(c, placed: placed) { allBlocked = false }
                 guard fits(c, placed: placed) else { continue }
                 if level == nil { level = pt.z }
                 let gx = total > 0 ? (momentX + t.weightKg * (c.x + c.dx / 2)) / total : c.x + c.dx / 2
@@ -151,6 +157,7 @@ struct Packer {
                 let sc = pow((gx - cx) / L, 2) + pow((gy - cy) / W, 2) + (c.x / L + c.y / W) * 0.0005
                 if sc < bestScore { bestScore = sc; best = c }
             }
+            if allBlocked { dead.insert(pt) }
         }
         return best
     }
@@ -166,7 +173,8 @@ struct Packer {
         return placed.map { var p = $0; p.x += max(0, sx); p.y += max(0, sy); return p }
     }
 
-    private func findSpot(_ t: CargoType, placed: [Placed], points: [SIMD3<Double>]) -> Placed? {
+    private func findSpot(_ t: CargoType, placed: [Placed], points: [SIMD3<Double>],
+                          dead: inout Set<SIMD3<Double>>) -> Placed? {
         let sorted = points.sorted { a, b in
             let sa = score(a), sb = score(b)
             if sa.0 != sb.0 { return sa.0 < sb.0 }
@@ -174,13 +182,27 @@ struct Packer {
             return sa.2 < sb.2
         }
         let dims = t.orientations
-        for pt in sorted {
+        for pt in sorted where !dead.contains(pt) {
+            var allBlocked = true
             for d in dims {
                 let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
-                if fits(c, placed: placed) { return c }
+                if blocked(c, placed: placed) { continue }
+                allBlocked = false
+                if supported(c, placed: placed) { return c }
             }
+            // どの向きでもぶつかる・はみ出す点は、この種類では二度と試さない（支えが足りないだけの点は残す）
+            if allBlocked { dead.insert(pt) }
         }
         return nil
+    }
+
+    /// はみ出す、またはほかの荷物とぶつかる
+    private func blocked(_ c: Placed, placed: [Placed]) -> Bool {
+        let eps = 0.5
+        guard c.x >= -eps, c.y >= -eps, c.z >= -eps,
+              c.maxX <= L + eps, c.maxY <= W + eps, c.maxZ <= H + eps else { return true }
+        for p in placed where c.overlaps(p) { return true }
+        return false
     }
 
     func fits(_ c: Placed, placed: [Placed], ignoring: UUID? = nil) -> Bool {

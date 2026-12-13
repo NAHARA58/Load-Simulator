@@ -428,13 +428,26 @@ struct ProposalView: View {
         let cargo = store.cargo
         let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
         let mode = PackMode.saved
-        for c in candidates.sorted(by: { $0.volumeM3 < $1.volumeM3 }) {
-            if Task.isCancelled { return }
-            let n = await Task.detached(priority: .userInitiated) {
-                Packer(container: c, types: types, mode: mode).pack(cargo).placed.count
-            }.value
-            results[c.id] = n
+        // 小さい輸送機器から、CPU の数だけ同時に計算する（終わったものから表示）
+        let list = candidates.sorted(by: { $0.volumeM3 < $1.volumeM3 })
+        let width = max(2, ProcessInfo.processInfo.activeProcessorCount - 1)
+        await withTaskGroup(of: (String, Int).self) { group in
+            var next = 0
+            func add() {
+                guard next < list.count else { return }
+                let c = list[next]; next += 1
+                group.addTask(priority: .userInitiated) {
+                    (c.id, Packer(container: c, types: types, mode: mode).pack(cargo).placed.count)
+                }
+            }
+            for _ in 0..<width { add() }
+            for await (id, n) in group {
+                if Task.isCancelled { group.cancelAll(); return }
+                results[id] = n
+                add()
+            }
         }
+        if Task.isCancelled { return }
         done = true
     }
 }
