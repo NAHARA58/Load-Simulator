@@ -50,6 +50,9 @@ struct Packer {
         var momentY = existing.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.y + $1.dy / 2) }
         var points = Self.initialPoints(placed)
         var unplaced: [UUID: Int] = [:]
+        // 近くの荷物だけを調べるための升目（荷物が多いときの計算を速くする）
+        let grid = SpatialGrid(cell: max(100, min(L, W) / 12))
+        for p in placed { grid.add(p) }
 
         // 大きい（体積→底面積）順
         let order = cargo.sorted {
@@ -64,15 +67,16 @@ struct Packer {
             while left > 0 {
                 if weight + t.weightKg > container.maxLoadKg + 0.001 { break }
                 let spot = mode == .flat
-                    ? findBalancedSpot(t, placed: placed, points: points, weight: weight, momentX: momentX, momentY: momentY, dead: &dead)
-                    : findSpot(t, placed: placed, points: points, dead: &dead)
+                    ? findBalancedSpot(t, grid: grid, points: points, weight: weight, momentX: momentX, momentY: momentY, dead: &dead)
+                    : findSpot(t, grid: grid, points: points, dead: &dead)
                 guard let p = spot else { break }
                 placed.append(p)
+                grid.add(p)
                 weight += t.weightKg
                 momentX += t.weightKg * (p.x + p.dx / 2)
                 momentY += t.weightKg * (p.y + p.dy / 2)
                 left -= 1
-                addPoints(after: p, to: &points, placed: placed)
+                addPoints(after: p, to: &points, grid: grid)
             }
             if left > 0 { unplaced[t.id] = left }
         }
@@ -83,7 +87,9 @@ struct Packer {
     /// 1 個だけ空いている場所に置く（手動モードの「追加」用）
     func placeOne(_ t: CargoType, placed: [Placed]) -> Placed? {
         var dead = Set<SIMD3<Double>>()
-        return findSpot(t, placed: placed, points: Self.initialPoints(placed), dead: &dead)
+        let grid = SpatialGrid(cell: max(100, min(L, W) / 12))
+        for p in placed { grid.add(p) }
+        return findSpot(t, grid: grid, points: Self.initialPoints(placed), dead: &dead)
     }
 
     // MARK: - 候補点
@@ -96,18 +102,18 @@ struct Packer {
         return pts
     }
 
-    private func addPoints(after p: Placed, to points: inout [SIMD3<Double>], placed: [Placed]) {
+    private func addPoints(after p: Placed, to points: inout [SIMD3<Double>], grid: SpatialGrid) {
         var new: [SIMD3<Double>] = [[p.maxX, p.y, p.z], [p.x, p.maxY, p.z]]
         if types[p.typeID]?.stackable ?? true { new.append([p.x, p.y, p.maxZ]) }
         // 床や下の荷物の上に「落とした」位置も候補にする（浮いた角を減らす）
         for q in new where q.z > 0 {
-            let drop = dropZ(x: q.x, y: q.y, placed: placed)
+            let drop = dropZ(x: q.x, y: q.y, placed: grid.near(q.x - 1, q.y - 1, q.x + 1, q.y + 1))
             if drop < q.z { new.append([q.x, q.y, drop]) }
         }
         points.removeAll { pt in pt == [p.x, p.y, p.z] }
         for q in new where q.x < L - 1 && q.y < W - 1 && q.z < H - 1 {
             // すでに荷物の中に入っている点は捨てる
-            if placed.contains(where: { $0.x - 0.5 < q.x && q.x < $0.maxX - 0.5 && $0.y - 0.5 < q.y && q.y < $0.maxY - 0.5 && $0.z - 0.5 < q.z && q.z < $0.maxZ - 0.5 }) { continue }
+            if grid.near(q.x - 1, q.y - 1, q.x + 1, q.y + 1).contains(where: { $0.x - 0.5 < q.x && q.x < $0.maxX - 0.5 && $0.y - 0.5 < q.y && q.y < $0.maxY - 0.5 && $0.z - 0.5 < q.z && q.z < $0.maxZ - 0.5 }) { continue }
             if !points.contains(q) { points.append(q) }
         }
     }
@@ -129,7 +135,7 @@ struct Packer {
     }
 
     /// 一番低い段の置ける場所の中から、全体の重心が真ん中に一番近づく場所を選ぶ
-    private func findBalancedSpot(_ t: CargoType, placed: [Placed], points: [SIMD3<Double>],
+    private func findBalancedSpot(_ t: CargoType, grid: SpatialGrid, points: [SIMD3<Double>],
                                   weight: Double, momentX: Double, momentY: Double,
                                   dead: inout Set<SIMD3<Double>>) -> Placed? {
         let sorted = points.sorted { a, b in
@@ -148,8 +154,10 @@ struct Packer {
             var allBlocked = true
             for d in dims {
                 let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
-                if !blocked(c, placed: placed) { allBlocked = false }
-                guard fits(c, placed: placed) else { continue }
+                let local = grid.near(c.x, c.y, c.maxX, c.maxY)
+                if blocked(c, placed: local) { continue }
+                allBlocked = false
+                guard supported(c, placed: local) else { continue }
                 if level == nil { level = pt.z }
                 let gx = total > 0 ? (momentX + t.weightKg * (c.x + c.dx / 2)) / total : c.x + c.dx / 2
                 let gy = total > 0 ? (momentY + t.weightKg * (c.y + c.dy / 2)) / total : c.y + c.dy / 2
@@ -173,7 +181,7 @@ struct Packer {
         return placed.map { var p = $0; p.x += max(0, sx); p.y += max(0, sy); return p }
     }
 
-    private func findSpot(_ t: CargoType, placed: [Placed], points: [SIMD3<Double>],
+    private func findSpot(_ t: CargoType, grid: SpatialGrid, points: [SIMD3<Double>],
                           dead: inout Set<SIMD3<Double>>) -> Placed? {
         let sorted = points.sorted { a, b in
             let sa = score(a), sb = score(b)
@@ -186,9 +194,10 @@ struct Packer {
             var allBlocked = true
             for d in dims {
                 let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
-                if blocked(c, placed: placed) { continue }
+                let local = grid.near(c.x, c.y, c.maxX, c.maxY)
+                if blocked(c, placed: local) { continue }
                 allBlocked = false
-                if supported(c, placed: placed) { return c }
+                if supported(c, placed: local) { return c }
             }
             // どの向きでもぶつかる・はみ出す点は、この種類では二度と試さない（支えが足りないだけの点は残す）
             if allBlocked { dead.insert(pt) }
@@ -238,5 +247,45 @@ struct Packer {
             if ox > 0.5 && oy > 0.5 { z = max(z, p.maxZ) }
         }
         return z
+    }
+}
+
+/// 床を升目に分けて、各升目にかかっている荷物を覚えておく。指定した範囲の近くの荷物だけを素早く取り出せる
+final class SpatialGrid {
+    let cell: Double
+    private var buckets: [Int: [Int]] = [:]
+    private(set) var items: [Placed] = []
+    private var mark: [Int] = []
+    private var stamp = 0
+
+    init(cell: Double) { self.cell = cell }
+
+    private func key(_ i: Int, _ j: Int) -> Int { i &* 73_856_093 ^ j &* 19_349_663 }
+    private func range(_ a: Double, _ b: Double) -> ClosedRange<Int> {
+        let lo = Int((a / cell).rounded(.down)), hi = Int((b / cell).rounded(.down))
+        return lo...max(lo, hi)
+    }
+
+    func add(_ p: Placed) {
+        let idx = items.count
+        items.append(p)
+        mark.append(0)
+        for i in range(p.x, p.maxX) { for j in range(p.y, p.maxY) { buckets[key(i, j), default: []].append(idx) } }
+    }
+
+    /// (x0, y0)–(x1, y1) の範囲にかかる升目にある荷物（重複なし）
+    func near(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> [Placed] {
+        stamp += 1
+        var out: [Placed] = []
+        for i in range(x0, x1) {
+            for j in range(y0, y1) {
+                guard let b = buckets[key(i, j)] else { continue }
+                for idx in b where mark[idx] != stamp {
+                    mark[idx] = stamp
+                    out.append(items[idx])
+                }
+            }
+        }
+        return out
     }
 }
