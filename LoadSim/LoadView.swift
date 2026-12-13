@@ -35,7 +35,17 @@ struct LoadView: View {
                 Spacer()
                 if busy { ProgressView(tr("計算中…", "Calculating…")).padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) }
                 Spacer()
-                HStack {
+                HStack(alignment: .bottom) {
+                    // 複数選択のオン・オフ
+                    Button { scene.multiSelect.toggle() } label: {
+                        Label(scene.multiSelect ? tr("複数選択 ON", "Multi ON") : tr("複数選択 OFF", "Multi OFF"),
+                              systemImage: scene.multiSelect ? "checkmark.circle.fill" : "circle")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(scene.multiSelect ? Theme.accent : Color.white.opacity(0.9), in: Capsule())
+                            .foregroundStyle(scene.multiSelect ? .white : Theme.ink)
+                    }
+                    .buttonStyle(.plain)
                     Spacer()
                     HStack(spacing: 10) {
                         // 左右だけ・上下だけ・自由に（3D AR Paint と同じ3つ）
@@ -194,8 +204,8 @@ struct LoadView: View {
             .padding(8)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             if scene.selected == nil && !scene.containerSelected {
-                Text(tr("荷物をタップして選ぶと、ドラッグで動かせます（続けてタップすると複数選べます）。輸送機器をタップすると角の白い丸でサイズを変えられます。それ以外は1本指で移動、2本指で角度・拡大縮小。",
-                        "Tap a package to select it, then drag it (tap more to select several). Tap the container to resize it with the white dots. Otherwise: one finger moves the view, two fingers change angle and zoom."))
+                Text(tr("荷物をタップして選ぶと、ドラッグで動かせます（離すと水色の影の場所に置きます。複数選択ONなら続けてタップで複数選べます）。輸送機器をタップすると角の白い丸でサイズを変えられます。それ以外は1本指で移動、2本指で角度・拡大縮小。",
+                        "Tap a package to select it, then drag it (it lands where the blue preview is; with Multi ON, tap more to select several). Tap the container to resize it with the white dots. Otherwise: one finger moves the view, two fingers change angle and zoom."))
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }

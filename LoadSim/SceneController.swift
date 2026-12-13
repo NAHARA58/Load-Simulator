@@ -13,6 +13,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         set { selection = newValue.map { [$0] } ?? [] }
     }
     @Published var message: String?
+    /// 複数選択：オンなら続けてタップした荷物を選びたす。オフなら1個だけ選ぶ
+    @Published var multiSelect = UserDefaults.standard.bool(forKey: "multiSelect") {
+        didSet {
+            UserDefaults.standard.set(multiSelect, forKey: "multiSelect")
+            if !multiSelect, selection.count > 1 { selection = [] }
+        }
+    }
     /// 入れ物を選んでいる（角に白い丸を出してサイズ変更できる）
     @Published var containerSelected = false { didSet { updateHandles() } }
     /// サイズ変更中の入れ物（表示用）
@@ -24,6 +31,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private let scene = SCNScene()
     private let containerRoot = SCNNode()
     private let cargoRoot = SCNNode()
+    /// ドラッグ中に「離したらここに置かれる」場所を見せる半透明の影
+    private let ghostRoot = SCNNode()
+    /// ドラッグ中の吸い付き先の候補（荷物の左手前の角の x, y）
+    private var slots: [SIMD2<Double>] = []
     private let handleRoot = SCNNode()
     /// 背景（格闘ゲームのトレーニングステージのような白いマス目の部屋）
     private let stageRoot = SCNNode()
@@ -77,6 +88,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         buildStage()
         scene.rootNode.addChildNode(containerRoot)
         scene.rootNode.addChildNode(cargoRoot)
+        scene.rootNode.addChildNode(ghostRoot)
         scene.rootNode.addChildNode(handleRoot)
         let amb = SCNNode()
         amb.light = SCNLight()
@@ -574,8 +586,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         let pt = g.location(in: view)
         if let id = hitCargo(at: pt) {
-            // 選んでいる荷物をタップすると外し、ほかの荷物をタップすると追加する（複数選べる）
-            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            if multiSelect {
+                // 複数選択オン：選んでいる荷物をタップすると外し、ほかの荷物をタップすると追加する
+                if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            } else {
+                // 複数選択オフ：1個だけ選ぶ（同じ荷物をもう一度タップすると外す）
+                selection = selection == [id] ? [] : [id]
+            }
             containerSelected = false
         } else if editMode, hitHandle(at: pt) != nil || hitContainer(at: pt) {
             // 輸送機器をタップ：角に白い丸を出す
@@ -726,6 +743,81 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return nil
     }
 
+    // MARK: - 置く予定の影と吸い付き先
+
+    /// 半透明の影を出す（置ける：水色、置けない：赤）
+    private func showGhost(_ items: [Placed], valid: Bool) {
+        ghostRoot.childNodes.forEach { $0.removeFromParentNode() }
+        guard let store else { return }
+        let color = valid ? Theme.accentUI : UIColor.systemRed
+        for p in items {
+            guard let t = store.type(p.typeID) else { continue }
+            let n = makeNode(p, type: t)
+            n.name = nil   // 荷物として当たり判定されないように
+            if let g = n.geometry?.copy() as? SCNGeometry {
+                let m = SCNMaterial()
+                m.diffuse.contents = color.withAlphaComponent(0.5)
+                m.emission.contents = color.withAlphaComponent(0.25)
+                m.lightingModel = .constant
+                m.writesToDepthBuffer = false
+                g.materials = [m]
+                n.geometry = g
+            }
+            n.renderingOrder = 10
+            ghostRoot.addChildNode(n)
+        }
+    }
+
+    private func clearGhost() {
+        ghostRoot.childNodes.forEach { $0.removeFromParentNode() }
+    }
+
+    /// 吸い付き先の候補：輸送機器の四隅と、ほかの荷物の角にぴったり付く位置・真上に重ねる位置
+    private func buildSlots(dx: Double, dy: Double, excluding ids: Set<UUID>) -> [SIMD2<Double>] {
+        guard let store else { return [] }
+        var s: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(L - dx, 0), SIMD2(0, W - dy), SIMD2(L - dx, W - dy)]
+        for q in store.placed where !ids.contains(q.id) {
+            s += [SIMD2(q.x, q.y),                         // 真上にそろえて重ねる
+                  SIMD2(q.maxX - dx, q.maxY - dy),         // 真上（反対の角でそろえる）
+                  SIMD2(q.maxX, q.y), SIMD2(q.x - dx, q.y),  // 前後にくっつける
+                  SIMD2(q.x, q.maxY), SIMD2(q.x, q.y - dy),  // 左右にくっつける
+                  SIMD2(q.maxX, q.maxY - dy), SIMD2(q.x - dx, q.maxY - dy),
+                  SIMD2(q.maxX - dx, q.maxY), SIMD2(q.maxX - dx, q.y - dy)]
+            if !q.outside {
+                s += [SIMD2(q.maxX, 0), SIMD2(q.maxX, W - dy), SIMD2(0, q.maxY), SIMD2(L - dx, q.maxY)]
+            }
+        }
+        var seen = Set<String>()
+        return s.filter { seen.insert("\(Int($0.x.rounded())),\(Int($0.y.rounded()))").inserted }
+    }
+
+    /// 指の位置の近くにある吸い付き先のうち、置けるもので一番近いもの
+    private func slotPick(_ c: Placed, ignoring id: UUID) -> Placed? {
+        let r = max(150, max(c.dx, c.dy) * 0.5)
+        let near = slots.map { ($0, hypot($0.x - c.x, $0.y - c.y)) }
+            .filter { $0.1 <= r }
+            .sorted { $0.1 < $1.1 }
+            .prefix(16)
+        for (s, _) in near {
+            var t = c
+            t.x = s.x; t.y = s.y
+            if let ok = settle(t, ignoring: id) { return ok }
+        }
+        return nil
+    }
+
+    private func slotPickGroup(_ leader: Placed, _ lx: Double, _ ly: Double) -> [Placed]? {
+        let r = max(150, max(leader.dx, leader.dy) * 0.5)
+        let near = slots.map { ($0, hypot($0.x - lx, $0.y - ly)) }
+            .filter { $0.1 <= r }
+            .sorted { $0.1 < $1.1 }
+            .prefix(16)
+        for (s, _) in near {
+            if let m = movedGroup(s.x - leader.x, s.y - leader.y) { return m }
+        }
+        return nil
+    }
+
     func nearestValid(_ c: Placed, ignoring id: UUID) -> Placed? {
         let maxR = max(c.dx, c.dy) * 1.0
         var r = 20.0
@@ -861,6 +953,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 groupLeader = p
                 let f = surfacePoint(pt, excluding: selection)
                 dragGrabOffset = SIMD2(p.x + p.dx / 2 - f.x, p.y + p.dy / 2 - f.y)
+                slots = buildSlots(dx: p.dx, dy: p.dy, excluding: selection)
+                for q in groupOriginal { nodes[q.id]?.opacity = 0.35 }
+                showGhost(groupOriginal, valid: true)
                 return
             }
             dragOriginal = p
@@ -868,6 +963,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             dragStartPoint = floorPoint(pt, planeY: Float(p.z / 1000))
             let f = surfacePoint(pt, excluding: [id])
             dragGrabOffset = SIMD2(p.x + p.dx / 2 - f.x, p.y + p.dy / 2 - f.y)
+            slots = buildSlots(dx: p.dx, dy: p.dy, excluding: [id])
+            // 本物はその場で薄くし、動かすのは影だけ（離したら影の場所に置く）
+            nodes[id]?.opacity = 0.35
+            showGhost([p], valid: true)
         case .changed:
             if cameraPanning {
                 panCamera(by: CGPoint(x: pt.x - lastPanPoint.x, y: pt.y - lastPanPoint.y))
@@ -881,11 +980,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 l.x = f.x + dragGrabOffset.x - l.dx / 2
                 l.y = f.y + dragGrabOffset.y - l.dy / 2
                 let tx = l.x - leader.x, ty = l.y - leader.y
-                if let moved = movedGroup(tx, ty) ?? nearestGroup(tx, ty) {
+                if let moved = slotPickGroup(leader, l.x, l.y) ?? movedGroup(tx, ty) ?? nearestGroup(tx, ty) {
                     groupCurrent = moved
-                    for q in moved { nodes[q.id]?.position = scenePos(q) }
+                    showGhost(moved, valid: true)
                     message = nil
                 } else {
+                    groupCurrent = groupOriginal   // 置けない場所で離したら動かさない
+                    showGhost(groupOriginal.map { var q = $0; q.x += tx; q.y += ty; return q }, valid: false)
                     message = tr("そこには置けません", "Can't place it there")
                 }
                 return
@@ -896,16 +997,23 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             var c = orig
             c.x = f.x + dragGrabOffset.x - c.dx / 2
             c.y = f.y + dragGrabOffset.y - c.dy / 2
-            c = snapped(c)
-            if let ok = settle(c, ignoring: orig.id) ?? nearestValid(c, ignoring: orig.id) {
+            // 近くの吸い付き先 → 指の位置そのまま → 近くの置ける場所 の順に探す
+            if let ok = slotPick(c, ignoring: orig.id) ?? settle(snapped(c), ignoring: orig.id)
+                ?? nearestValid(snapped(c), ignoring: orig.id) {
                 dragCurrent = ok
-                nodes[orig.id]?.position = scenePos(ok)
+                showGhost([ok], valid: true)
                 message = nil
             } else {
+                dragCurrent = nil   // 置けない場所で離したら動かさない
+                var bad = c
+                bad.z = max(0, f.z)
+                showGhost([bad], valid: false)
                 message = tr("そこには置けません", "Can't place it there")
             }
         case .ended, .cancelled, .failed:
             if cameraPanning { cameraPanning = false; return }
+            clearGhost()
+            slots = []
             if groupLeader != nil {
                 if groupCurrent != groupOriginal {
                     store.record()
@@ -917,9 +1025,11 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 groupOriginal = []
                 groupCurrent = []
                 message = nil
+                updateHighlight()   // 薄くした本物を元に戻す（位置は store の変更で作り直される）
                 return
             }
             if resizeCorner != nil { resizeEnded(); return }
+            let wasDragging = dragOriginal != nil
             if let c = dragCurrent, let i = store.placed.firstIndex(where: { $0.id == c.id }), store.placed[i] != c {
                 store.record()
                 store.placed[i] = c
@@ -928,6 +1038,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             dragCurrent = nil
             dragStartPoint = nil
             message = nil
+            if wasDragging { updateHighlight() }
         default:
             break
         }
