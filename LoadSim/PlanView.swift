@@ -106,8 +106,8 @@ struct HomeView: View {
                     Spacer()
                 }
                 Spacer(minLength: 0)
-                LineArt(name: "IconBox")
-                    .frame(maxWidth: 150, maxHeight: 120)
+                LineArt(name: "IconCargo")
+                    .frame(maxWidth: 170, maxHeight: 130)
                 Text(store.cargo.isEmpty ? tr("タップして荷物を追加", "Tap to add cargo")
                      : tr("\(store.cargo.count)種類・合計\(store.totalCount)個", "\(store.cargo.count) types · \(store.totalCount) items"))
                     .font(.title3).bold()
@@ -119,12 +119,8 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Theme.card)
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1))
-                    .shadow(color: Theme.accent.opacity(0.12), radius: 6, y: 2)
-            )
+            // 輸送機器と同じく枠なし。くりぬいたアイコンだけを置く
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
