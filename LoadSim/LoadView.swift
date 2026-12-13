@@ -40,13 +40,15 @@ struct LoadView: View {
                 Spacer()
                 if busy { ProgressView(tr("計算中…", "Calculating…")).padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) }
                 Spacer()
-                HStack(alignment: .bottom) {
+                HStack(alignment: .center) {
                     // 複数選択のオン・オフ
                     Button { scene.multiSelect.toggle() } label: {
                         Label(scene.multiSelect ? tr("複数選択 ON", "Multi ON") : tr("複数選択 OFF", "Multi OFF"),
                               systemImage: scene.multiSelect ? "checkmark.circle.fill" : "circle")
                             .font(.caption.bold())
-                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .padding(.horizontal, 10)
+                            .frame(height: 36)
                             .background(scene.multiSelect ? Theme.accent : Color.white.opacity(0.9), in: Capsule())
                             .foregroundStyle(scene.multiSelect ? .white : Theme.ink)
                     }
@@ -56,7 +58,9 @@ struct LoadView: View {
                         Button { palletName = ""; askPalletName = true } label: {
                             Label(tr("荷物として登録", "Save as cargo"), systemImage: "square.and.arrow.down")
                                 .font(.caption.bold())
-                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
                                 .background(Color.white.opacity(0.9), in: Capsule())
                                 .foregroundStyle(Theme.ink)
                         }
@@ -266,11 +270,15 @@ struct LoadView: View {
                 Spacer()
                 Button { store.takeAllOut(); scene.selected = nil } label: {
                     Label(tr("全部出す", "All out"), systemImage: "tray.and.arrow.up")
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(height: 30)
                 }
                 .buttonStyle(.bordered)
                 .disabled(store.inside.isEmpty)
                 Button { showUnplaced = true } label: {
                     Label(tr("未積載", "Not loaded"), systemImage: "tray")
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(height: 30)
                 }
                 .buttonStyle(.bordered)
                 Menu {
@@ -278,7 +286,9 @@ struct LoadView: View {
                         Button { autoPack(m) } label: { Label(m.label, systemImage: m.icon) }
                     }
                 } label: {
-                    Label(tr("自動積込", "Auto-load"), systemImage: "wand.and.stars").lineLimit(1)
+                    Label(tr("自動積込", "Auto-load"), systemImage: "wand.and.stars")
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(height: 30)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.borderedProminent)
@@ -666,19 +676,19 @@ struct RotateButton: View {
     @ViewBuilder private var icon: some View {
         if kind == .free {
             Image(systemName: "rotate.3d")
-                .font(.system(size: 24, weight: .bold))
+                .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(Color(white: 0.3))
         } else {
             OrbitArrows(vertical: kind == .vertical)
-                .stroke(Color(white: 0.3), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                .stroke(Color(white: 0.3), style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
         }
     }
 
     var body: some View {
         icon
-            .frame(width: 58, height: 58)
+            .frame(width: 48, height: 48)
             .background(Circle().fill(.white))
-            .overlay(Circle().stroke(Color(white: 0.35), lineWidth: 4))
+            .overlay(Circle().stroke(Color(white: 0.35), lineWidth: 3.5))
             .scaleEffect(active ? 1.12 : 1)
             .shadow(radius: 3)
             .gesture(
