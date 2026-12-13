@@ -4,7 +4,7 @@ import Foundation
 /// 段ごとに並びを変えて上下の継ぎ目をずらし、荷崩れしにくくする。
 /// ・レンガ積み（交互列積み）：向きの違う2つのかたまりに分け、1段ごとに左右を入れ替える
 /// ・風車積み（ピンホイール）：4つのかたまりを風車のように回して並べ、1段ごとに回る向きを逆にする
-/// 両方できるときは、段ごとに交互に使う。片方しかできないときはそれだけを使う。
+/// 両方できるときは、たくさん積める方を使う（同じ数なら風車積み）。1段ごとに反転して継ぎ目をずらす。
 /// どちらもできない（または置ける数が減って積みきれなくなる）ときは nil を返し、普通の自動積込に任せる。
 struct PalletPattern {
     struct R { var x, y, dx, dy: Double }
@@ -156,7 +156,7 @@ extension Packer {
         let want = min(t.quantity, byWeight)
         let blockCapacity = pp.blockCount * layers
 
-        // 段ごとの並び（両方できれば交互、片方ならその並びと反転を交互）
+        // 段ごとの並び（その並びと反転を交互）
         func plan(_ base: [[PalletPattern.R]]) -> [[PalletPattern.R]] {
             (0..<layers).map { k in
                 let p = base[k % base.count]
@@ -168,12 +168,11 @@ extension Packer {
             let cap = ls.reduce(0) { $0 + $1.count }
             return cap >= want || cap >= blockCapacity
         }
+        // 風車積みとレンガ積みのうち、たくさん積める（積載効率がいい）方を使う。同じ数なら風車積み
+        let candidates = [pin, brick].compactMap { $0 }.map { plan([$0]) }.filter(acceptable)
         var chosen: [[PalletPattern.R]]? = nil
-        if let br = brick, let pw = pin, acceptable(plan([pw, br])) {
-            chosen = plan([pw, br])
-        } else {
-            let singles = [pin, brick].compactMap { $0 }.map { plan([$0]) }.filter(acceptable)
-            chosen = singles.max { $0.reduce(0) { $0 + $1.count } < $1.reduce(0) { $0 + $1.count } }
+        for c in candidates where c.reduce(0, { $0 + $1.count }) > (chosen?.reduce(0, { $0 + $1.count }) ?? -1) {
+            chosen = c
         }
         guard let ls = chosen else { return nil }
 
