@@ -94,6 +94,12 @@ struct ContainerPicker: View {
     /// true：ホームから画面遷移で開いた（戻るボタンでこの画面に戻れる）。false：シートで開いた
     var pushed = false
     @State private var category: ContainerCategory = .truck
+    // フリーの登録
+    @State private var savedTransports = SavedTransport.load()
+    @State private var askName = false
+    @State private var nameInput = ""
+    @State private var confirmOverwrite = false
+    @State private var savedMessage: String?
 
     private var categories: [ContainerCategory] { group?.categories ?? ContainerCategory.allCases }
 
@@ -193,6 +199,7 @@ struct ContainerPicker: View {
         }
     }
 
+    @ViewBuilder
     private var customForm: some View {
         Section {
             NumberField(label: tr("奥行き（長さ）", "Length"), value: $store.customContainer.lengthMM)
@@ -202,14 +209,95 @@ struct ContainerPicker: View {
             Button(tr("この寸法を使う", "Use this size")) {
                 // フリーはいつも壁ありの表示（以前オンにしたデータも戻す）
                 store.customContainer.openTop = false
+                store.customContainer.nameJa = Catalog.customDefault.nameJa
+                store.customContainer.nameEn = Catalog.customDefault.nameEn
                 store.container = store.customContainer
                 finishPick()
+            }
+            Button {
+                nameInput = ""
+                askName = true
+            } label: {
+                Label(tr("この寸法を登録", "Save this size"), systemImage: "square.and.arrow.down")
             }
         } header: {
             Text(tr("内寸を入力", "Enter inner size"))
         } footer: {
             Text(Limits.note)
         }
+        .alert(tr("名前をつけて登録", "Save with a name"), isPresented: $askName) {
+            TextField(tr("例：4t 冷凍車", "e.g. 4t reefer"), text: $nameInput)
+            Button(tr("登録", "Save")) { trySave() }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        }
+        .alert(tr("同じ名称があります。上書きしますか？", "A transport with the same name exists. Overwrite it?"),
+               isPresented: $confirmOverwrite) {
+            Button(tr("上書きする", "Overwrite"), role: .destructive) { doSave(overwrite: true) }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        }
+        .alert(savedMessage ?? "", isPresented: Binding(get: { savedMessage != nil }, set: { if !$0 { savedMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+
+        Section {
+            if savedTransports.isEmpty {
+                Text(tr("まだありません。上の「この寸法を登録」で追加できます。", "None yet. Add one with “Save this size” above."))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(savedTransports) { t in
+                Button {
+                    // 登録した輸送機器を使う
+                    var c = t
+                    c.id = Catalog.customDefault.id
+                    c.category = .custom
+                    c.openTop = false
+                    store.customContainer = c
+                    store.container = c
+                    finishPick()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(t.name).foregroundStyle(.primary)
+                        Text("\(t.sizeText)・\(Fmt.kg(t.maxLoadKg))")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onDelete { idx in
+                savedTransports.remove(atOffsets: idx)
+                SavedTransport.save(savedTransports)
+            }
+        } header: {
+            Text(tr("登録した輸送機器", "Saved transports"))
+        } footer: {
+            if !savedTransports.isEmpty {
+                Text(tr("タップで使う・左にスワイプで削除", "Tap to use · swipe left to delete"))
+            }
+        }
+    }
+
+    private var trimmedName: String { nameInput.trimmingCharacters(in: .whitespaces) }
+
+    private func trySave() {
+        guard !trimmedName.isEmpty else {
+            savedMessage = tr("名前を入力してください", "Please enter a name")
+            return
+        }
+        if savedTransports.contains(where: { $0.name == trimmedName }) {
+            confirmOverwrite = true
+        } else {
+            doSave(overwrite: false)
+        }
+    }
+
+    private func doSave(overwrite: Bool) {
+        var c = store.customContainer
+        c.nameJa = trimmedName
+        c.nameEn = trimmedName
+        c.openTop = false
+        SavedTransport.register(c)
+        savedTransports = SavedTransport.load()
+        savedMessage = overwrite ? tr("「\(trimmedName)」を上書き登録しました", "Updated “\(trimmedName)”")
+                                 : tr("「\(trimmedName)」を登録しました", "Saved “\(trimmedName)”")
     }
 }
 
@@ -523,5 +611,29 @@ struct HuePalette: View {
                     .tint(color(hue))
             }
         }
+    }
+}
+
+/// 登録したフリーの輸送機器（名前つき）
+enum SavedTransport {
+    private static let key = "savedTransports"
+
+    static func load() -> [ContainerSpec] {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let a = try? JSONDecoder().decode([ContainerSpec].self, from: d) else { return [] }
+        return a
+    }
+
+    static func save(_ a: [ContainerSpec]) {
+        if let d = try? JSONEncoder().encode(a) { UserDefaults.standard.set(d, forKey: key) }
+    }
+
+    /// 登録する。同じ名前があれば上書き。一覧では id を名前ごとに分ける
+    static func register(_ c: ContainerSpec) {
+        var a = load()
+        var n = c
+        n.id = "saved-" + UUID().uuidString
+        if let i = a.firstIndex(where: { $0.name == c.name }) { a[i] = n } else { a.append(n) }
+        save(a)
     }
 }
