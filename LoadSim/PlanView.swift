@@ -92,13 +92,8 @@ struct HomeView: View {
                 .font(.caption).foregroundStyle(isCurrent ? Color.accentColor : .secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Theme.card)
-                .overlay(RoundedRectangle(cornerRadius: 16)
-                    .stroke(isCurrent ? Theme.accent : Theme.line, lineWidth: isCurrent ? 2 : 1))
-                .shadow(color: Theme.accent.opacity(0.12), radius: 6, y: 2)
-        )
+        // カードの枠はなし。くりぬいたアイコンと名前だけが輪の上を回る
+        .contentShape(Rectangle())
     }
 
     // MARK: 下半分：荷物
@@ -199,7 +194,7 @@ struct TransportCarousel<Card: View>: View {
     }
 }
 
-/// 輸送機器の絵（線画。暗い画面でも見えるよう白い下地の上に描く）
+/// 輸送機器の絵（背景を透明にくりぬいた線画）
 struct TransportIcon: View {
     let group: TransportGroup
     var body: some View {
@@ -221,7 +216,6 @@ struct LineArt: View {
             .resizable()
             .scaledToFit()
             .padding(6)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
