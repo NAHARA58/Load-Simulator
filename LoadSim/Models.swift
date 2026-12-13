@@ -221,6 +221,26 @@ struct Placed: Codable, Identifiable, Equatable {
     var maxY: Double { y + dy }
     var maxZ: Double { z + dz }
 
+    /// 外に出した荷物を重力どおりに落とす（下に何もなければ床、あればその上に載る）
+    static func dropOutside(_ items: [Placed]) -> [Placed] {
+        var out = items
+        let order = out.indices.filter { out[$0].outside }.sorted { out[$0].z < out[$1].z }
+        var done: [Placed] = []
+        for i in order {
+            var c = out[i]
+            var z = 0.0
+            for p in done {
+                let ox = min(c.maxX, p.maxX) - max(c.x, p.x)
+                let oy = min(c.maxY, p.maxY) - max(c.y, p.y)
+                if ox > 0.5 && oy > 0.5 { z = max(z, p.maxZ) }
+            }
+            c.z = z
+            out[i] = c
+            done.append(c)
+        }
+        return out
+    }
+
     func overlaps(_ o: Placed, eps: Double = 0.5) -> Bool {
         x < o.maxX - eps && o.x < maxX - eps &&
         y < o.maxY - eps && o.y < maxY - eps &&
@@ -310,6 +330,8 @@ final class PlanStore: ObservableObject {
                 return c
             }
             container = fixed(container)
+            // 以前の不具合で外に浮いたままの荷物を床（または下の荷物の上）に下ろす
+            placed = Placed.dropOutside(placed)
             customContainer = fixed(customContainer)
         } else {
             container = Catalog.containers.first { $0.id == "truck-4t-wing" } ?? Catalog.containers[0]

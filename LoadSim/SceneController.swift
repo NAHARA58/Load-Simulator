@@ -717,6 +717,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             moved[i].z = newBase + (groupOriginal[i].z - base)
             moved[i].outside = allOutside
         }
+        if allOutside {
+            // 外では下に支えがないと浮いてしまうので、1個ずつ重力どおりに下ろす
+            let dropped = Placed.dropOutside(pool + moved)
+            let ids2 = Set(moved.map(\.id))
+            moved = moved.map { m in dropped.first { $0.id == m.id && ids2.contains($0.id) } ?? m }
+        }
         for q in moved where pool.contains(where: { q.overlaps($0) }) { return nil }
         if allInside {
             if moved.contains(where: { $0.maxZ > H + eps }) { return nil }
