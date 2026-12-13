@@ -124,6 +124,12 @@ struct ContainerSpec: Codable, Equatable, Identifiable {
     /// プリセットの数値を自分で変えた
     var edited = false
 
+    /// 規定値（カタログの値）と寸法・積載重量が違うか
+    func differs(from c: ContainerSpec) -> Bool {
+        abs(lengthMM - c.lengthMM) > 0.5 || abs(widthMM - c.widthMM) > 0.5
+            || abs(heightMM - c.heightMM) > 0.5 || abs(maxLoadKg - c.maxLoadKg) > 0.5
+    }
+
     var name: String { tr(nameJa, nameEn) }
     var note: String { tr(noteJa, noteEn) }
     var volumeM3: Double { lengthMM * widthMM * heightMM / 1e9 }

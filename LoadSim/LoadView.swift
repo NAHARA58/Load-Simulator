@@ -210,6 +210,15 @@ struct LoadView: View {
             HStack {
                 Text(c.name).font(.subheadline).bold().lineLimit(1)
                 Spacer()
+                // 規定値がある輸送機器で、サイズ（または積載重量）を変えていたら「規定値に戻す」
+                if !dragging, let preset = presetOf(c), preset.differs(from: c) {
+                    Button { resetToPreset(preset) } label: {
+                        Label(tr("規定値に戻す", "Reset"), systemImage: "arrow.counterclockwise")
+                            .font(.caption.bold())
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
                 Button { scene.containerSelected = false } label: { Image(systemName: "xmark.circle.fill") }
                     .foregroundStyle(.secondary)
             }
@@ -224,6 +233,22 @@ struct LoadView: View {
         }
         .padding(10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// カタログにある輸送機器なら、その規定値
+    private func presetOf(_ c: ContainerSpec) -> ContainerSpec? {
+        guard c.category != .custom else { return nil }
+        return Catalog.containers.first { $0.id == c.id }
+    }
+
+    private func resetToPreset(_ preset: ContainerSpec) {
+        let before = store.inside.count
+        store.record()
+        store.container = preset
+        let removed = before - store.inside.count
+        scene.message = removed > 0
+            ? tr("規定値に戻しました（はみ出した\(removed)個を外しました）", "Reset to standard size (\(removed) removed)")
+            : tr("規定値に戻しました", "Reset to standard size")
     }
 
     enum SizeField: String, Identifiable {
