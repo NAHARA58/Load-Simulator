@@ -406,6 +406,17 @@ final class PlanStore: ObservableObject {
         undoStack.append(Snapshot(placed: placed, container: container))
         apply(s)
     }
+    /// 保存した積付状態を開く（元に戻す履歴は消す）
+    func open(_ p: SavedPlan) {
+        cargo = p.cargo
+        if p.container.category == .custom { customContainer = p.container }
+        container = p.container
+        placed = p.placed
+        syncPlacedWithCargo()
+        undoStack.removeAll()
+        redoStack.removeAll()
+    }
+
     private func apply(_ s: Snapshot) {
         container = s.container
         placed = s.placed

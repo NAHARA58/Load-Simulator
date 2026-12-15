@@ -25,6 +25,7 @@ struct HomeView: View {
     @AppStorage("lang") private var lang = "auto"
     @State private var page: TransportGroup = .truck
     @State private var path: [Route] = []
+    @State private var showSavedPlans = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -33,11 +34,24 @@ struct HomeView: View {
                     transportHalf
                         .frame(height: (geo.size.height - 12) / 2)
                     cargoHalf
-                        .frame(height: (geo.size.height - 12) / 2)
+                        .frame(height: max(0, (geo.size.height - 12) / 2 - 56))
+                    // 保存した積付状態を開く
+                    Button { showSavedPlans = true } label: {
+                        Label(tr("保存した状態を開く", "Open a saved plan"), systemImage: "folder")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.accent)
                 }
                 .padding(.horizontal)
             }
             .background(Theme.background)
+            .sheet(isPresented: $showSavedPlans) {
+                SavedPlansView { path = [.load] }
+                    .environmentObject(store)
+            }
             .navigationTitle(tr("積付シミュレーター", "Load Simulator"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

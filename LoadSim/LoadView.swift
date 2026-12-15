@@ -6,6 +6,11 @@ struct LoadView: View {
     @StateObject private var scene = SceneController()
     @State private var showUnplaced = false
     @State private var showPackOptions = false
+    // 積付状態の保存
+    @State private var askPlanName = false
+    @State private var planName = ""
+    @State private var confirmPlanOverwrite = false
+    @State private var planSavedMessage: String?
     @State private var showTransportPicker = false
     // パレットごと荷物として登録
     @State private var askPalletName = false
@@ -81,6 +86,23 @@ struct LoadView: View {
             .padding(.vertical, 8)
         }
         .navigationTitle(store.container.name)
+        .alert(tr("積付状態を保存", "Save this plan"), isPresented: $askPlanName) {
+            TextField(tr("名前", "Name"), text: $planName)
+            Button(tr("保存", "Save")) { trySavePlan() }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(tr("輸送機器・荷物・積んだ位置をまとめて保存します。最初の画面の「保存した状態を開く」から開けます。",
+                    "Saves the transport, cargo and positions. Open it from “Open a saved plan” on the first screen."))
+        }
+        .alert(tr("同じ名称があります。上書きしますか？", "A plan with the same name exists. Overwrite it?"),
+               isPresented: $confirmPlanOverwrite) {
+            Button(tr("上書きする", "Overwrite"), role: .destructive) { savePlan(overwrite: true) }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        }
+        .alert(planSavedMessage ?? "", isPresented: Binding(get: { planSavedMessage != nil },
+                                                             set: { if !$0 { planSavedMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
         .alert(tr("パレットごと荷物として登録", "Save the loaded pallet as cargo"), isPresented: $askPalletName) {
             TextField(tr("例：A商品パレット", "e.g. Product A pallet"), text: $palletName)
             Button(tr("登録", "Save")) { trySavePallet() }
@@ -99,6 +121,14 @@ struct LoadView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                // 積付状態を保存
+                Button {
+                    planName = store.container.name + " " + Date().formatted(date: .numeric, time: .shortened)
+                    askPlanName = true
+                } label: { Image(systemName: "square.and.arrow.down") }
+                    .accessibilityLabel(tr("積付状態を保存", "Save this plan"))
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 // 輸送機器を切り替える（トラック・コンテナ・パレット・フリーから選ぶ）
                 Button { scene.selected = nil; showTransportPicker = true } label: { Image(systemName: "box.truck") }
@@ -153,6 +183,29 @@ struct LoadView: View {
         .padding(8)
         .frame(maxWidth: .infinity)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: - 積付状態の保存
+
+    private func trySavePlan() {
+        let name = planName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else {
+            planSavedMessage = tr("名前を入力してください", "Please enter a name")
+            return
+        }
+        if PlanArchive.load().contains(where: { $0.name == name }) {
+            confirmPlanOverwrite = true
+        } else {
+            savePlan(overwrite: false)
+        }
+    }
+
+    private func savePlan(overwrite: Bool) {
+        let name = planName.trimmingCharacters(in: .whitespaces)
+        PlanArchive.register(SavedPlan(name: name, date: Date(), container: store.container,
+                                       cargo: store.cargo, placed: store.placed))
+        planSavedMessage = overwrite ? tr("「\(name)」を上書き保存しました", "Updated “\(name)”")
+                                     : tr("「\(name)」を保存しました", "Saved “\(name)”")
     }
 
     // MARK: - パレットごと荷物として登録
