@@ -8,8 +8,24 @@ struct PackOptions: Codable, Equatable {
     var volumeDesc = true
     var byQuantity = false
     var quantityDesc = true
+    /// 種類ごとにまとめて積む（ほかの種類の隙間に入れない）
+    var groupByType = false
 
-    var isDefault: Bool { !byWeight && !byVolume && !byQuantity }
+    var isDefault: Bool { !byWeight && !byVolume && !byQuantity && !groupByType }
+
+    init() {}
+
+    // 以前保存した設定（新しい項目がない）も読めるようにする
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        byWeight = try c.decodeIfPresent(Bool.self, forKey: .byWeight) ?? false
+        weightDesc = try c.decodeIfPresent(Bool.self, forKey: .weightDesc) ?? true
+        byVolume = try c.decodeIfPresent(Bool.self, forKey: .byVolume) ?? false
+        volumeDesc = try c.decodeIfPresent(Bool.self, forKey: .volumeDesc) ?? true
+        byQuantity = try c.decodeIfPresent(Bool.self, forKey: .byQuantity) ?? false
+        quantityDesc = try c.decodeIfPresent(Bool.self, forKey: .quantityDesc) ?? true
+        groupByType = try c.decodeIfPresent(Bool.self, forKey: .groupByType) ?? false
+    }
 
     private static let key = "packOptions"
     static var saved: PackOptions {
@@ -57,6 +73,14 @@ struct PackOptionsView: View {
                     Text(tr("チェックした条件を上から順に優先します（重量 → 容積 → 数量）。どれもチェックしないときは、いつもの順番（「平らにバランスよく」は重い順、「奥から詰める」は大きい順）で積みます。",
                             "Checked conditions apply top to bottom (weight → volume → quantity). With none checked, the usual order is used (Flat: heavy first, Fill from the back: large first)."))
                 }
+                Section {
+                    checkbox(tr("種類ごとに積む", "Keep each type together"), on: $o.groupByType)
+                } header: {
+                    Text(tr("まとめ方", "Grouping"))
+                } footer: {
+                    Text(tr("同じ種類の荷物をひとかたまりにして、奥から種類ごとに順番に積みます。ほかの種類の隙間には入れないので、荷下ろしや検品はしやすくなりますが、積める数は減ることがあります。",
+                            "Each type is loaded as one block, type by type from the back. Other types don't fill the gaps, so unloading is easier but fewer packages may fit."))
+                }
             }
             .themedList()
             .navigationTitle(tr("積み方の条件", "Loading rules"))
@@ -70,6 +94,20 @@ struct PackOptionsView: View {
                 }
             }
         }
+    }
+
+    private func checkbox(_ title: String, on: Binding<Bool>) -> some View {
+        Button { on.wrappedValue.toggle() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on.wrappedValue ? "checkmark.square.fill" : "square")
+                    .font(.title3)
+                    .foregroundStyle(on.wrappedValue ? Theme.accent : .secondary)
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 4)
     }
 
     private func row(_ title: String, on: Binding<Bool>, desc: Binding<Bool>, descLabel: String, ascLabel: String) -> some View {

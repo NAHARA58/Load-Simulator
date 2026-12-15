@@ -65,15 +65,25 @@ struct Packer {
             return a != b ? a > b : $0.weightKg > $1.weightKg
         }
         for t in order {
+            // 種類ごとに積む：前の種類より手前（x が大きい側）だけに置く
+            var frontier = 0.0
+            if options.groupByType {
+                frontier = placed.map(\.maxX).max() ?? 0
+                for z0 in [0.0] where !points.contains(SIMD3(frontier, 0, z0)) {
+                    points.append(SIMD3(frontier, 0, z0))
+                }
+            }
             let already = existing.filter { $0.typeID == t.id }.count
             var left = max(0, t.quantity - already)
             // この種類がもう入らないと分かった候補点（ぶつかる・はみ出す）。荷物は増える一方なので二度と試さない
             var dead = Set<SIMD3<Double>>()
             while left > 0 {
                 if weight + t.weightKg > container.maxLoadKg + 0.001 { break }
-                let spot = mode == .flat
-                    ? findBalancedSpot(t, grid: grid, points: points, weight: weight, momentX: momentX, momentY: momentY, dead: &dead)
-                    : findSpot(t, grid: grid, points: points, dead: &dead)
+                // 種類ごとに積むときは、奥から詰める置き方でかたまりを作る（平らに広げると次の種類の場所がなくなるため）
+                let spot = mode == .flat && !options.groupByType
+                    ? findBalancedSpot(t, grid: grid, points: points.filter { $0.x >= frontier - 0.5 },
+                                       weight: weight, momentX: momentX, momentY: momentY, dead: &dead)
+                    : findSpot(t, grid: grid, points: points.filter { $0.x >= frontier - 0.5 }, dead: &dead)
                 guard let p = spot else { break }
                 placed.append(p)
                 grid.add(p)
