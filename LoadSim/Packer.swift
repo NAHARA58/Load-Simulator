@@ -75,14 +75,16 @@ struct Packer {
                 if weight + t.weightKg > container.maxLoadKg + 0.001 { break }
                 // 種類ごとに積むときは、奥から詰める置き方でかたまりを作る（平らに広げると次の種類の場所がなくなるため）
                 var spot: Placed?
-                if options.groupByType, !same.isEmpty {
-                    spot = clusterSpot(t, grid: grid, points: points, same: same)
-                }
-                if spot == nil {
-                    spot = mode == .flat && !options.groupByType
-                        ? findBalancedSpot(t, grid: grid, points: points,
-                                           weight: weight, momentX: momentX, momentY: momentY, dead: &dead)
-                        : findSpot(t, grid: grid, points: points, dead: &dead)
+                if mode == .flat {
+                    // 平らに積む：高さをそろえるのが最優先。そのうえで種類ごとにまとめる
+                    spot = findBalancedSpot(t, grid: grid, points: points,
+                                            weight: weight, momentX: momentX, momentY: momentY, dead: &dead,
+                                            same: options.groupByType ? same : nil)
+                } else {
+                    if options.groupByType, !same.isEmpty {
+                        spot = clusterSpot(t, grid: grid, points: points, same: same)
+                    }
+                    if spot == nil { spot = findSpot(t, grid: grid, points: points, dead: &dead) }
                 }
                 guard let p = spot else { break }
                 same.append(p)
@@ -153,7 +155,7 @@ struct Packer {
     /// 一番低い段の置ける場所の中から、全体の重心が真ん中に一番近づく場所を選ぶ
     private func findBalancedSpot(_ t: CargoType, grid: SpatialGrid, points: [SIMD3<Double>],
                                   weight: Double, momentX: Double, momentY: Double,
-                                  dead: inout Set<SIMD3<Double>>) -> Placed? {
+                                  dead: inout Set<SIMD3<Double>>, same: [Placed]? = nil) -> Placed? {
         let sorted = points.sorted { a, b in
             if a.z != b.z { return a.z < b.z }
             if a.x != b.x { return a.x < b.x }
@@ -162,8 +164,8 @@ struct Packer {
         let dims = t.orientations
         let cx = L / 2, cy = W / 2
         let total = weight + t.weightKg
-        // 候補（置き方, 重心のずれ, 周りとの接し具合）
-        var cands: [(Placed, Double, Double)] = []
+        // 候補（置き方, 重心のずれ, 周りとの接し具合, 同じ種類と接する面積）
+        var cands: [(Placed, Double, Double, Double)] = []
         var level: Double?
         for pt in sorted where !dead.contains(pt) {
             if let lv = level, pt.z > lv + 0.5 { break }   // 一段上の候補までは見ない
@@ -179,14 +181,24 @@ struct Packer {
                 let gy = total > 0 ? (momentY + t.weightKg * (c.y + c.dy / 2)) / total : c.y + c.dy / 2
                 // 重心のずれ（入れ物の大きさで割ってそろえる）
                 let dev = ((gx - cx) / L * (gx - cx) / L + (gy - cy) / W * (gy - cy) / W).squareRoot()
-                cands.append((c, dev, contact(c, grid: grid)))
+                let sameArea = same.map { s in
+                    sameFaceArea(c, grid.near(c.x - 1, c.y - 1, c.maxX + 1, c.maxY + 1).filter { $0.typeID == t.id })
+                        + (s.isEmpty ? 0 : 0)
+                } ?? 0
+                cands.append((c, dev, contact(c, grid: grid), sameArea))
             }
             if allBlocked { dead.insert(pt) }
         }
-        guard let bestDev = cands.map(\.1).min() else { return nil }
-        // 重心のずれがほぼ同じ（差が大きさの2%以内）なら、壁や周りの荷物によく接する（隙間を作らない）場所を選ぶ
-        let ok = cands.filter { $0.1 <= bestDev + 0.02 }
+        guard !cands.isEmpty else { return nil }
+        // ① 高さをそろえるのが最優先：上の面がいちばん低くなる置き方だけを残す
+        let lowTop = cands.map { $0.0.maxZ }.min()!
+        let flat = cands.filter { $0.0.maxZ <= lowTop + 1 }
+        // ② 重心のずれがほぼ同じ（種類ごとにまとめるときは大きさの5%以内、ふだんは2%以内）
+        let bestDev = flat.map(\.1).min()!
+        let ok = flat.filter { $0.1 <= bestDev + (same == nil ? 0.02 : 0.05) }
+        // ③ 種類ごとにまとめるときは同じ種類と接する面積 → ④ 壁や周りの荷物によく接する（隙間を作らない）
         return ok.max { a, b in
+            if abs(a.3 - b.3) > 1 { return a.3 < b.3 }
             if abs(a.2 - b.2) > 0.001 { return a.2 < b.2 }
             if abs(a.1 - b.1) > 1e-9 { return a.1 > b.1 }
             return (a.0.x + a.0.y) > (b.0.x + b.0.y)

@@ -135,15 +135,13 @@ struct LoadView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                // 積付状態を保存
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                // 積付状態を保存（ほかのボタンと一列に並べる）
                 Button {
                     planName = store.container.name + " " + Date().formatted(date: .numeric, time: .shortened)
                     askPlanName = true
                 } label: { Image(systemName: "square.and.arrow.down") }
                     .accessibilityLabel(tr("積付状態を保存", "Save this plan"))
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
                 // 輸送機器を切り替える（トラック・コンテナ・パレット・フリーから選ぶ）
                 Button { scene.selected = nil; showTransportPicker = true } label: { Image(systemName: "box.truck") }
                     .accessibilityLabel(tr("輸送機器を変更", "Change transport"))
