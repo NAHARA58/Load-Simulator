@@ -78,8 +78,8 @@ struct PackOptionsView: View {
                 } header: {
                     Text(tr("まとめ方", "Grouping"))
                 } footer: {
-                    Text(tr("同じ種類の荷物をひとかたまりにして、奥から種類ごとに順番に積みます。ほかの種類の隙間には入れないので、荷下ろしや検品はしやすくなりますが、積める数は減ることがあります。",
-                            "Each type is loaded as one block, type by type from the back. Other types don't fill the gaps, so unloading is easier but fewer packages may fit."))
+                    Text(tr("同じ種類の荷物どうしが面で接してひとかたまりになる場所を優先して積みます。空いている隙間も埋めます。",
+                            "Packages of the same type are placed touching each other face to face as one block, while still filling gaps."))
                 }
             }
             .themedList()

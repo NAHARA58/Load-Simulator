@@ -65,14 +65,8 @@ struct Packer {
             return a != b ? a > b : $0.weightKg > $1.weightKg
         }
         for t in order {
-            // 種類ごとに積む：前の種類より手前（x が大きい側）だけに置く
-            var frontier = 0.0
-            if options.groupByType {
-                frontier = placed.map(\.maxX).max() ?? 0
-                for z0 in [0.0] where !points.contains(SIMD3(frontier, 0, z0)) {
-                    points.append(SIMD3(frontier, 0, z0))
-                }
-            }
+            // 種類ごとに積む：同じ種類どうしが面で接してひとかたまりになる場所を優先する
+            var same: [Placed] = placed.filter { $0.typeID == t.id }
             let already = existing.filter { $0.typeID == t.id }.count
             var left = max(0, t.quantity - already)
             // この種類がもう入らないと分かった候補点（ぶつかる・はみ出す）。荷物は増える一方なので二度と試さない
@@ -80,11 +74,18 @@ struct Packer {
             while left > 0 {
                 if weight + t.weightKg > container.maxLoadKg + 0.001 { break }
                 // 種類ごとに積むときは、奥から詰める置き方でかたまりを作る（平らに広げると次の種類の場所がなくなるため）
-                let spot = mode == .flat && !options.groupByType
-                    ? findBalancedSpot(t, grid: grid, points: points.filter { $0.x >= frontier - 0.5 },
-                                       weight: weight, momentX: momentX, momentY: momentY, dead: &dead)
-                    : findSpot(t, grid: grid, points: points.filter { $0.x >= frontier - 0.5 }, dead: &dead)
+                var spot: Placed?
+                if options.groupByType, !same.isEmpty {
+                    spot = clusterSpot(t, grid: grid, points: points, same: same)
+                }
+                if spot == nil {
+                    spot = mode == .flat && !options.groupByType
+                        ? findBalancedSpot(t, grid: grid, points: points,
+                                           weight: weight, momentX: momentX, momentY: momentY, dead: &dead)
+                        : findSpot(t, grid: grid, points: points, dead: &dead)
+                }
                 guard let p = spot else { break }
+                same.append(p)
                 placed.append(p)
                 grid.add(p)
                 weight += t.weightKg
@@ -254,6 +255,48 @@ struct Packer {
             if allBlocked { dead.insert(pt) }
         }
         return nil
+    }
+
+    /// 種類ごとに積む：同じ種類の荷物と接する面積がいちばん大きい置き場所（隙間も埋める）。
+    /// 同じ種類に接する場所がなければ nil（いつもの置き方に任せる）
+    private func clusterSpot(_ t: CargoType, grid: SpatialGrid, points: [SIMD3<Double>], same: [Placed]) -> Placed? {
+        let dims = t.orientations
+        let reach = dims.map { max($0.x, $0.y, $0.z) }.max() ?? 0
+        // 同じ種類のかたまりのまわりの候補点だけを見る
+        let minX = same.map(\.x).min()! - reach, maxX = same.map(\.maxX).max()! + reach
+        let minY = same.map(\.y).min()! - reach, maxY = same.map(\.maxY).max()! + reach
+        let minZ = same.map(\.z).min()! - reach, maxZ = same.map(\.maxZ).max()! + reach
+        let near = points.filter { $0.x >= minX && $0.x <= maxX && $0.y >= minY && $0.y <= maxY && $0.z >= minZ && $0.z <= maxZ }
+        var best: Placed?
+        var bestArea = 0.0
+        var bestKey = (Double.infinity, Double.infinity, Double.infinity)
+        for pt in near {
+            for d in dims {
+                let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                let local = grid.near(c.x - 1, c.y - 1, c.maxX + 1, c.maxY + 1)
+                if blocked(c, placed: local) || !supported(c, placed: local) { continue }
+                let area = sameFaceArea(c, local.filter { $0.typeID == t.id })
+                guard area > 0 else { continue }
+                // 接する面積が大きい順。同じなら低い・奥・左を優先（隙間を下から埋める）
+                let key = (c.z, c.x, c.y)
+                if area > bestArea + 1 || (abs(area - bestArea) <= 1 && key < bestKey) {
+                    best = c; bestArea = area; bestKey = key
+                }
+            }
+        }
+        return best
+    }
+
+    /// 同じ種類の荷物と面で接している面積（mm²）
+    private func sameFaceArea(_ c: Placed, _ others: [Placed]) -> Double {
+        func ov(_ a0: Double, _ a1: Double, _ b0: Double, _ b1: Double) -> Double { max(0, min(a1, b1) - max(a0, b0)) }
+        var a = 0.0
+        for o in others {
+            if abs(o.maxX - c.x) < 0.5 || abs(c.maxX - o.x) < 0.5 { a += ov(c.y, c.maxY, o.y, o.maxY) * ov(c.z, c.maxZ, o.z, o.maxZ) }
+            if abs(o.maxY - c.y) < 0.5 || abs(c.maxY - o.y) < 0.5 { a += ov(c.x, c.maxX, o.x, o.maxX) * ov(c.z, c.maxZ, o.z, o.maxZ) }
+            if abs(o.maxZ - c.z) < 0.5 || abs(c.maxZ - o.z) < 0.5 { a += ov(c.x, c.maxX, o.x, o.maxX) * ov(c.y, c.maxY, o.y, o.maxY) }
+        }
+        return a
     }
 
     /// はみ出す、またはほかの荷物とぶつかる
