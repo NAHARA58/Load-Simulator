@@ -55,8 +55,10 @@ struct Packer {
         for p in placed { grid.add(p) }
 
         // 大きい（体積→底面積）順
+        // 「平らにバランスよく」は重い荷物から（下の段に重いものが来る）。それ以外は大きい（体積）順
         let order = cargo.sorted {
             let a = $0.lengthMM * $0.widthMM * $0.heightMM, b = $1.lengthMM * $1.widthMM * $1.heightMM
+            if mode == .flat && $0.weightKg != $1.weightKg { return $0.weightKg > $1.weightKg }
             return a != b ? a > b : $0.weightKg > $1.weightKg
         }
         for t in order {
@@ -146,8 +148,8 @@ struct Packer {
         let dims = t.orientations
         let cx = L / 2, cy = W / 2
         let total = weight + t.weightKg
-        var best: Placed?
-        var bestScore = Double.infinity
+        // 候補（置き方, 重心のずれ, 周りとの接し具合）
+        var cands: [(Placed, Double, Double)] = []
         var level: Double?
         for pt in sorted where !dead.contains(pt) {
             if let lv = level, pt.z > lv + 0.5 { break }   // 一段上の候補までは見ない
@@ -161,24 +163,60 @@ struct Packer {
                 if level == nil { level = pt.z }
                 let gx = total > 0 ? (momentX + t.weightKg * (c.x + c.dx / 2)) / total : c.x + c.dx / 2
                 let gy = total > 0 ? (momentY + t.weightKg * (c.y + c.dy / 2)) / total : c.y + c.dy / 2
-                // 重心のずれ（入れ物の大きさで割ってそろえる）＋ 少しだけ奥・左を優先して隙間を作りにくくする
-                let sc = pow((gx - cx) / L, 2) + pow((gy - cy) / W, 2) + (c.x / L + c.y / W) * 0.0005
-                if sc < bestScore { bestScore = sc; best = c }
+                // 重心のずれ（入れ物の大きさで割ってそろえる）
+                let dev = ((gx - cx) / L * (gx - cx) / L + (gy - cy) / W * (gy - cy) / W).squareRoot()
+                cands.append((c, dev, contact(c, grid: grid)))
             }
             if allBlocked { dead.insert(pt) }
         }
-        return best
+        guard let bestDev = cands.map(\.1).min() else { return nil }
+        // 重心のずれがほぼ同じ（差が大きさの2%以内）なら、壁や周りの荷物によく接する（隙間を作らない）場所を選ぶ
+        let ok = cands.filter { $0.1 <= bestDev + 0.02 }
+        return ok.max { a, b in
+            if abs(a.2 - b.2) > 0.001 { return a.2 < b.2 }
+            if abs(a.1 - b.1) > 1e-9 { return a.1 > b.1 }
+            return (a.0.x + a.0.y) > (b.0.x + b.0.y)
+        }?.0
     }
 
-    /// 荷物全体を、入れ物の床の真ん中に寄せる（並びは変えずにまとめて動かす）
+    /// 荷物の4つの側面のうち、壁やほかの荷物に接している長さの割合（0〜1）
+    private func contact(_ c: Placed, grid: SpatialGrid) -> Double {
+        let near = grid.near(c.x - 1, c.y - 1, c.maxX + 1, c.maxY + 1)
+            .filter { $0.z < c.maxZ - 0.5 && c.z < $0.maxZ - 0.5 }
+        func span(_ a0: Double, _ a1: Double, _ b0: Double, _ b1: Double) -> Double { max(0, min(a1, b1) - max(a0, b0)) }
+        var touched = 0.0
+        // 奥（x の小さい側）と手前
+        for (face, isMin) in [(c.x, true), (c.maxX, false)] {
+            if (isMin && face < 0.5) || (!isMin && face > L - 0.5) { touched += c.dy; continue }
+            let s = near.filter { abs((isMin ? $0.maxX : $0.x) - face) < 0.5 }.reduce(0) { $0 + span(c.y, c.maxY, $1.y, $1.maxY) }
+            touched += min(c.dy, s)
+        }
+        // 左右（y）
+        for (face, isMin) in [(c.y, true), (c.maxY, false)] {
+            if (isMin && face < 0.5) || (!isMin && face > W - 0.5) { touched += c.dx; continue }
+            let s = near.filter { abs((isMin ? $0.maxY : $0.y) - face) < 0.5 }.reduce(0) { $0 + span(c.x, c.maxX, $1.x, $1.maxX) }
+            touched += min(c.dx, s)
+        }
+        return touched / (2 * (c.dx + c.dy))
+    }
+
+    /// 荷物全体をまとめて動かし、重さの重心が入れ物の床の真ん中に一番近づくようにする（はみ出さない範囲で）
     private func centered(_ placed: [Placed]) -> [Placed] {
         guard !placed.isEmpty else { return placed }
         let minX = placed.map(\.x).min()!, maxX = placed.map(\.maxX).max()!
         let minY = placed.map(\.y).min()!, maxY = placed.map(\.maxY).max()!
-        let sx = ((L - (maxX - minX)) / 2 - minX).rounded(.down)
-        let sy = ((W - (maxY - minY)) / 2 - minY).rounded(.down)
-        guard sx > 0.5 || sy > 0.5 else { return placed }
-        return placed.map { var p = $0; p.x += max(0, sx); p.y += max(0, sy); return p }
+        let total = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
+        let gx: Double, gy: Double
+        if total > 0 {
+            gx = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.x + $1.dx / 2) } / total
+            gy = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.y + $1.dy / 2) } / total
+        } else {
+            gx = (minX + maxX) / 2; gy = (minY + maxY) / 2
+        }
+        let sx = min(max(L / 2 - gx, -minX), L - maxX).rounded(.towardZero)
+        let sy = min(max(W / 2 - gy, -minY), W - maxY).rounded(.towardZero)
+        guard abs(sx) > 0.5 || abs(sy) > 0.5 else { return placed }
+        return placed.map { var p = $0; p.x += sx; p.y += sy; return p }
     }
 
     private func findSpot(_ t: CargoType, grid: SpatialGrid, points: [SIMD3<Double>],
