@@ -237,13 +237,29 @@ struct CargoListView: View {
     @State private var showPresets = false
     @State private var editingID: UUID?
     @State private var busy = false
+    @State private var showContainerDetail = false
 
     var body: some View {
         List {
             if flow == .transportFirst {
-                Section(tr("選んだ輸送機器", "Selected transport")) {
-                    Label(store.container.name, systemImage: store.container.category.icon)
-                    ContainerInfoRows(spec: store.container)
+                Section {
+                    // タップで内寸・積載可能重量を修正
+                    Button { showContainerDetail = true } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Label(store.container.name, systemImage: store.container.category.icon)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                            }
+                            ContainerInfoRows(spec: store.container)
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                } header: {
+                    Text(tr("選んだ輸送機器", "Selected transport"))
+                } footer: {
+                    Text(tr("タップすると内寸・積載可能重量を修正できます", "Tap to adjust inner size and max load"))
                 }
             }
             Section {
@@ -276,6 +292,9 @@ struct CargoListView: View {
             }
         }
         .themedList()
+        .sheet(isPresented: $showContainerDetail) {
+            ContainerDetailSheet().environmentObject(store)
+        }
         .navigationTitle(tr("荷物の入力", "Cargo"))
         .toolbar { EditButton() }
         .safeAreaInset(edge: .bottom) {
