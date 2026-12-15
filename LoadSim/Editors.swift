@@ -16,18 +16,17 @@ struct NumberField: View {
 
     var body: some View {
         if let step {
-            Stepper {
-                HStack {
-                    Text(label)
-                    Spacer()
-                    field(width: 76)
-                    Text(unit).foregroundStyle(.secondary)
-                        .lineLimit(1).fixedSize()   // 「mm」を縦に折り返さない
+            HStack {
+                Text(label)
+                Spacer()
+                field(width: 76)
+                Text(unit).foregroundStyle(.secondary)
+                    .lineLimit(1).fixedSize()   // 「mm」を縦に折り返さない
+                FastStepper {
+                    value = min(maxValue, (value / step).rounded(.down) * step + step)
+                } onDecrement: {
+                    value = max(minValue, (value / step).rounded(.up) * step - step)
                 }
-            } onIncrement: {
-                value = min(maxValue, (value / step).rounded(.down) * step + step)
-            } onDecrement: {
-                value = max(minValue, (value / step).rounded(.up) * step - step)
             }
         } else {
             HStack {
@@ -482,15 +481,18 @@ struct CargoEditor: View {
                 }
                 Section {
                     NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: "kg", minValue: 0, maxValue: Limits.cargoWeight, step: 1)
-                    Stepper(value: $cargo.quantity, in: 1...Limits.cargoQuantity) {
-                        HStack {
-                            Text(tr("個数", "Quantity"))
-                            Spacer()
-                            TextField("", value: Binding(get: { cargo.quantity },
-                                                         set: { cargo.quantity = min(Limits.cargoQuantity, max(1, $0)) }),
-                                      format: .number)
-                                .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
-                                .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Text(tr("個数", "Quantity"))
+                        Spacer()
+                        TextField("", value: Binding(get: { cargo.quantity },
+                                                     set: { cargo.quantity = min(Limits.cargoQuantity, max(1, $0)) }),
+                                  format: .number)
+                            .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
+                            .textFieldStyle(.roundedBorder)
+                        FastStepper {
+                            cargo.quantity = min(Limits.cargoQuantity, cargo.quantity + 1)
+                        } onDecrement: {
+                            cargo.quantity = max(1, cargo.quantity - 1)
                         }
                     }
                 } header: {
@@ -645,5 +647,67 @@ enum SavedTransport {
         n.id = "saved-" + UUID().uuidString
         if let i = a.firstIndex(where: { $0.name == c.name }) { a[i] = n } else { a.append(n) }
         save(a)
+    }
+}
+
+/// −／＋ボタン。押し続けると、すぐに連続で変わり、短い時間でどんどん速くなる
+/// （iPhone 標準のものより早く加速する）
+struct FastStepper: View {
+    var onIncrement: () -> Void
+    var onDecrement: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            RepeatButton(systemImage: "minus", action: onDecrement)
+            Divider().frame(height: 18)
+            RepeatButton(systemImage: "plus", action: onIncrement)
+        }
+        .background(Color(.tertiarySystemFill), in: Capsule())
+        .fixedSize()
+    }
+}
+
+private struct RepeatButton: View {
+    let systemImage: String
+    let action: () -> Void
+    @State private var timer: Timer?
+    @State private var start = Date()
+    @State private var pressed = false
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: 46, height: 32)
+            .contentShape(Rectangle())
+            .opacity(pressed ? 0.4 : 1)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if !pressed { begin() } }
+                    .onEnded { _ in end() }
+            )
+            .accessibilityElement()
+            .accessibilityLabel(systemImage == "plus" ? tr("増やす", "Increase") : tr("減らす", "Decrease"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
+    }
+
+    private func begin() {
+        pressed = true
+        start = Date()
+        action()   // 押した瞬間に1回
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
+            let held = Date().timeIntervalSince(start)
+            guard held > 0.35 else { return }          // 0.35秒押し続けたら連続で変わり始める
+            let times = held > 1.6 ? 10 : held > 0.9 ? 3 : 1   // 0.9秒で3倍、1.6秒で10倍の速さ
+            for _ in 0..<times { action() }
+        }
+    }
+
+    private func end() {
+        pressed = false
+        timer?.invalidate()
+        timer = nil
     }
 }
