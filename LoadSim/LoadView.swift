@@ -6,6 +6,9 @@ struct LoadView: View {
     @StateObject private var scene = SceneController()
     @State private var showUnplaced = false
     @State private var showPackOptions = false
+    // 追加積込み
+    @State private var askAddLoad = false
+    @State private var pickExtraTransport = false
     // 積付状態の保存
     @State private var askPlanName = false
     @State private var planName = ""
@@ -30,6 +33,14 @@ struct LoadView: View {
         var impossible: Bool
     }
 
+    /// 積みきれない数の計算をやり直すきっかけ
+    private var extraKey: [Int] {
+        let qty: Int = store.cargo.reduce(0) { $0 + $1.quantity }
+        let c = store.container
+        return [store.placed.count, store.inside.count, store.extrasTotal, qty,
+                Int(c.lengthMM), Int(c.widthMM), Int(c.heightMM), Int(c.maxLoadKg)]
+    }
+
     private var types: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }) }
 
     var body: some View {
@@ -39,6 +50,7 @@ struct LoadView: View {
             VStack(spacing: 8) {
                 statsBar
                 if let e = extra { extraBanner(e) }
+                if extra != nil || !store.extras.isEmpty { addLoadBar }
                 if let m = scene.message {
                     Text(m).font(.footnote).padding(6)
                         .background(.red.opacity(0.85), in: Capsule()).foregroundStyle(.white)
@@ -147,7 +159,26 @@ struct LoadView: View {
             scene.sync(force: true)
         }
         .onChange(of: store.placed) { _, _ in scene.sync() }
-        .task(id: store.placed) { await computeExtra() }
+        .onChange(of: store.extras) { _, _ in scene.sync() }
+        .task(id: extraKey) { await computeExtra() }
+        .confirmationDialog(tr("追加積込み", "Load the rest"), isPresented: $askAddLoad, titleVisibility: .visible) {
+            if let e = extra, !e.impossible {
+                Button(tr("同じ輸送機器に入れて積む（あと\(unitWord(e.units))）", "Same transport (\(unitWord(e.units)))")) { addSameUnits() }
+            }
+            if extra != nil {
+                Button(tr("別の輸送機器に入れて積む", "Another transport")) { pickExtraTransport = true }
+            }
+            if !store.extras.isEmpty {
+                Button(tr("追加した輸送機器を外す", "Remove added transports"), role: .destructive) { store.extras = [] }
+            }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(tr("積みきれない荷物を、別の輸送機器に入れて横に並べます。", "Put the remaining cargo into more transports shown side by side."))
+        }
+        .sheet(isPresented: $pickExtraTransport) {
+            ContainerPicker(onSelect: { c in addUnit(c) })
+                .environmentObject(store)
+        }
         .onChange(of: store.container) { _, _ in scene.sync() }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
         .sheet(isPresented: $showPackOptions) { PackOptionsView() }
@@ -203,7 +234,7 @@ struct LoadView: View {
     private func savePlan(overwrite: Bool) {
         let name = planName.trimmingCharacters(in: .whitespaces)
         PlanArchive.register(SavedPlan(name: name, date: Date(), container: store.container,
-                                       cargo: store.cargo, placed: store.placed))
+                                       cargo: store.cargo, placed: store.placed, extras: store.extras))
         planSavedMessage = overwrite ? tr("「\(name)」を上書き保存しました", "Updated “\(name)”")
                                      : tr("「\(name)」を保存しました", "Saved “\(name)”")
     }
@@ -544,11 +575,90 @@ struct LoadView: View {
         .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
     }
 
+    /// 青い「追加積込み」の帯：タップで、同じ／別の輸送機器に残りを積む
+    private var addLoadBar: some View {
+        Button { askAddLoad = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "plus.rectangle.on.rectangle")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("追加積込み", "Load the rest")).font(.subheadline).bold()
+                    if !store.extras.isEmpty {
+                        Text(tr("追加：\(store.extras.count)（\(store.extrasTotal)個）を横に表示中",
+                                "Added: \(store.extras.count) (\(store.extrasTotal) items) shown alongside"))
+                            .font(.caption)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold())
+            }
+            .foregroundStyle(.white)
+            .padding(10)
+            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+    }
+
+    /// 残っている荷物（輸送機器ごとの積み込み用に個数を減らした一覧）
+    private func leftoverCargo() -> [CargoType] {
+        store.cargo.compactMap { t in
+            let n = store.notLoaded(of: t)
+            guard n > 0 else { return nil }
+            var c = t; c.quantity = n; return c
+        }
+    }
+
+    /// 同じ輸送機器を、全部積めるまで足していく
+    private func addSameUnits() {
+        let spec = store.container
+        let types = self.types
+        let left = leftoverCargo()
+        busy = true
+        Task.detached(priority: .userInitiated) {
+            var remaining = left
+            var units: [LoadUnit] = []
+            while !remaining.isEmpty && units.count < 50 {
+                let placed = Packer(container: spec, types: types, mode: PackMode.saved).pack(remaining).placed
+                if placed.isEmpty { break }
+                units.append(LoadUnit(container: spec, placed: placed))
+                var used: [UUID: Int] = [:]
+                for p in placed { used[p.typeID, default: 0] += 1 }
+                remaining = remaining.compactMap { t in
+                    var c = t; c.quantity -= used[t.id] ?? 0
+                    return c.quantity > 0 ? c : nil
+                }
+            }
+            let done = units
+            await MainActor.run {
+                store.extras.append(contentsOf: done)
+                busy = false
+            }
+        }
+    }
+
+    /// 選んだ輸送機器を1つ足して、残りを積む
+    private func addUnit(_ spec: ContainerSpec) {
+        let types = self.types
+        let left = leftoverCargo()
+        busy = true
+        Task.detached(priority: .userInitiated) {
+            let placed = Packer(container: spec, types: types, mode: PackMode.saved).pack(left).placed
+            await MainActor.run {
+                if placed.isEmpty {
+                    scene.message = tr("その輸送機器には入りませんでした", "Nothing fits that transport")
+                } else {
+                    store.extras.append(LoadUnit(container: spec, placed: placed))
+                }
+                busy = false
+            }
+        }
+    }
+
     /// 残った荷物を同じ輸送機器に何台分積めば全部運べるかを数える
     private func computeExtra() async {
         var left: [UUID: Int] = [:]
         for t in store.cargo {
-            let n = t.quantity - store.inside.filter { $0.typeID == t.id }.count
+            let n = t.quantity - store.inside.filter { $0.typeID == t.id }.count - store.extrasCount(of: t.id)
             if n > 0 { left[t.id] = n }
         }
         let total = left.values.reduce(0, +)
@@ -589,6 +699,7 @@ struct LoadView: View {
             let result = Packer(container: container, types: types, mode: mode).pack(cargo)
             await MainActor.run {
                 store.record()
+                store.extras = []   // 積み直したら追加積込みもやり直し
                 store.placed = result.placed
                 scene.selected = nil
                 busy = false

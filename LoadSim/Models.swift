@@ -301,14 +301,33 @@ enum Fmt {
     static func pct(_ v: Double) -> String { String(format: "%.1f%%", v * 100) }
 }
 
+// MARK: - 追加積込み（積みきれない荷物を入れた2台目以降）
+
+struct LoadUnit: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var container: ContainerSpec
+    var placed: [Placed]
+}
+
 // MARK: - 積付計画（保存する単位）
 
 @MainActor
 final class PlanStore: ObservableObject {
     @Published var container: ContainerSpec {
-        didSet { if container != oldValue { clearIfNeeded(old: oldValue); save() } }
+        didSet { if container != oldValue { clearIfNeeded(old: oldValue); extras = []; save() } }
     }
-    @Published var cargo: [CargoType] { didSet { save() } }
+    @Published var cargo: [CargoType] {
+        didSet {
+            // 荷物の数や大きさが変わったら、追加積込みはやり直し
+            if cargo.map({ [$0.id.uuidString, "\($0.quantity)", "\($0.lengthMM)", "\($0.widthMM)", "\($0.heightMM)", "\($0.weightKg)"] })
+                != oldValue.map({ [$0.id.uuidString, "\($0.quantity)", "\($0.lengthMM)", "\($0.widthMM)", "\($0.heightMM)", "\($0.weightKg)"] }) {
+                extras = []
+            }
+            save()
+        }
+    }
+    /// 追加積込み：積みきれない荷物を入れた2台目以降（3D画面で横に並べる）
+    @Published var extras: [LoadUnit] = [] { didSet { save() } }
     @Published var placed: [Placed] { didSet { save() } }
     @Published var customContainer: ContainerSpec { didSet { save() } }
 
@@ -317,6 +336,7 @@ final class PlanStore: ObservableObject {
         var cargo: [CargoType]
         var placed: [Placed]
         var customContainer: ContainerSpec
+        var extras: [LoadUnit]?
     }
 
     private static var url: URL {
@@ -329,6 +349,7 @@ final class PlanStore: ObservableObject {
             cargo = s.cargo
             placed = s.placed
             customContainer = s.customContainer
+            extras = s.extras ?? []
             customContainer.openTop = false
             if container.id == Catalog.customDefault.id { container.openTop = false }
             // 以前の不具合でマイナスや小さすぎる寸法になっていたら初期値に戻す
@@ -370,7 +391,7 @@ final class PlanStore: ObservableObject {
     }
 
     private func save() {
-        let s = SaveData(container: container, cargo: cargo, placed: placed, customContainer: customContainer)
+        let s = SaveData(container: container, cargo: cargo, placed: placed, customContainer: customContainer, extras: extras)
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: Self.url, options: .atomic) }
     }
 
@@ -412,6 +433,7 @@ final class PlanStore: ObservableObject {
         if p.container.category == .custom { customContainer = p.container }
         container = p.container
         placed = p.placed
+        extras = p.extras ?? []
         syncPlacedWithCargo()
         undoStack.removeAll()
         redoStack.removeAll()
@@ -542,8 +564,14 @@ final class PlanStore: ObservableObject {
     func outsideCount(of id: UUID) -> Int { placed.filter { $0.typeID == id && $0.outside }.count }
     /// 輸送機器に積めていない個数（外に出しているものも含む）
     func notLoaded(of t: CargoType) -> Int {
-        max(0, t.quantity - placed.filter { $0.typeID == t.id && !$0.outside }.count)
+        max(0, t.quantity - placed.filter { $0.typeID == t.id && !$0.outside }.count - extrasCount(of: t.id))
     }
+
+    /// 追加積込みに入れた個数
+    func extrasCount(of id: UUID) -> Int {
+        extras.reduce(0) { $0 + $1.placed.filter { $0.typeID == id }.count }
+    }
+    var extrasTotal: Int { extras.reduce(0) { $0 + $1.placed.count } }
 
     /// 個数を減らした・種類を消したときに、積んだ荷物のほうも合わせる
     func syncPlacedWithCargo() {

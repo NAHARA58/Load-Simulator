@@ -8,6 +8,8 @@ struct SavedPlan: Codable, Identifiable {
     var container: ContainerSpec
     var cargo: [CargoType]
     var placed: [Placed]
+    /// 追加積込み（2台目以降）
+    var extras: [LoadUnit]? = nil
 
     var insideCount: Int { placed.filter { !$0.outside }.count }
     var totalCount: Int { cargo.reduce(0) { $0 + $1.quantity } }
@@ -57,7 +59,7 @@ struct SavedPlansView: View {
                     Button { pending = p } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(p.name).foregroundStyle(.primary)
-                            Text("\(p.container.name)・\(tr("積載", "loaded")) \(p.insideCount)/\(p.totalCount)")
+                            Text("\(p.container.name)\((p.extras ?? []).isEmpty ? "" : tr(" ほか\((p.extras ?? []).count)", " +\((p.extras ?? []).count)"))・\(tr("積載", "loaded")) \(p.insideCount + (p.extras ?? []).reduce(0) { $0 + $1.placed.count })/\(p.totalCount)")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(p.date.formatted(date: .abbreviated, time: .shortened))
                                 .font(.caption2).foregroundStyle(.secondary)

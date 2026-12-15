@@ -91,6 +91,8 @@ struct ContainerPicker: View {
     var group: TransportGroup? = nil
     /// 選んだあとに呼ぶ（ホームから開いたときは荷物の入力へ進む）
     var onPicked: (() -> Void)? = nil
+    /// 指定すると、今の輸送機器は変えずに、選んだものをこれに渡す（追加積込み用）
+    var onSelect: ((ContainerSpec) -> Void)? = nil
     /// true：ホームから画面遷移で開いた（戻るボタンでこの画面に戻れる）。false：シートで開いた
     var pushed = false
     @State private var category: ContainerCategory = .truck
@@ -136,8 +138,7 @@ struct ContainerPicker: View {
                         Section {
                             ForEach(Catalog.containers.filter { $0.category == category }) { c in
                                 Button {
-                                    store.container = c
-                                    finishPick()
+                                    use(c)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack {
@@ -176,6 +177,17 @@ struct ContainerPicker: View {
     }
 
     /// 選んだあと：シートなら閉じてから、画面遷移ならそのまま次へ
+    /// 選んだ輸送機器を使う（追加積込みのときは渡すだけ）
+    private func use(_ c: ContainerSpec) {
+        if let onSelect {
+            dismiss()
+            onSelect(c)
+            return
+        }
+        store.container = c
+        finishPick()
+    }
+
     private func finishPick() {
         if !pushed { dismiss() }
         onPicked?()
@@ -211,8 +223,7 @@ struct ContainerPicker: View {
                 store.customContainer.openTop = false
                 store.customContainer.nameJa = Catalog.customDefault.nameJa
                 store.customContainer.nameEn = Catalog.customDefault.nameEn
-                store.container = store.customContainer
-                finishPick()
+                use(store.customContainer)
             }
             Button {
                 nameInput = ""
@@ -251,9 +262,8 @@ struct ContainerPicker: View {
                     c.id = Catalog.customDefault.id
                     c.category = .custom
                     c.openTop = false
-                    store.customContainer = c
-                    store.container = c
-                    finishPick()
+                    if onSelect == nil { store.customContainer = c }
+                    use(c)
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(t.name).foregroundStyle(.primary)

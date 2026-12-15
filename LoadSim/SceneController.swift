@@ -144,7 +144,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     func sync(force: Bool = false) {
         disableDefaultPinch()
         guard let store else { return }
+        var containerChanged = false
         if force || store.container != lastContainer {
+            containerChanged = true
             let firstTime = lastContainer == nil
             if keepOrigin {
                 // 角をドラッグして変えたときは、見た目の位置を保つ
@@ -156,6 +158,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if force || firstTime || lastContainer?.id != store.container.id { resetCamera() }
             lastContainer = store.container
             updateHandles()
+        }
+        if force || containerChanged || store.extras != lastExtras || store.cargo != lastCargo {
+            buildExtras(store)
+            lastExtras = store.extras
         }
         if force || store.placed != lastPlaced || store.cargo != lastCargo {
             if store.cargo != lastCargo { geometryCache.removeAll() }
@@ -279,9 +285,55 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         containerRoot.childNodes.forEach { $0.removeFromParentNode() }
         // ステージの床は輸送機器の床（パレットは板）のすぐ下
         stageRoot.position = SCNVector3(0, -Float(max(c.deckMM, 20) / 1000) - 0.005, 0)
-        let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000), h = Float(c.heightMM / 1000)
+        let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000)
         // 入れ物の形は中心を原点に作り、ノードごと角の位置へ動かす
         containerRoot.simdPosition = origin + SIMD3<Float>(l / 2, 0, w / 2)
+        containerShape(c, into: containerRoot)
+    }
+
+    // MARK: - 追加積込み（2台目以降を横に並べる。見るだけ）
+
+    private let extrasRoot = SCNNode()
+    private var lastExtras: [LoadUnit]?
+
+    private func buildExtras(_ store: PlanStore) {
+        if extrasRoot.parent == nil { scene.rootNode.addChildNode(extrasRoot) }
+        extrasRoot.childNodes.forEach { $0.removeFromParentNode() }
+        // 輸送機器の奥側（外に出した荷物の置き場の反対側）に、1mずつ空けて並べる
+        var offset: Float = 0
+        for (i, u) in store.extras.enumerated() {
+            let c = u.container
+            let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000)
+            offset += w + 1.0
+            let group = SCNNode()
+            group.simdPosition = SIMD3<Float>(0, 0, -offset)
+            let shape = SCNNode()
+            shape.simdPosition = origin + SIMD3<Float>(l / 2, 0, w / 2)
+            containerShape(c, into: shape)
+            group.addChildNode(shape)
+            for p in u.placed {
+                guard let t = store.type(p.typeID) else { continue }
+                group.addChildNode(makeNode(p, type: t))
+            }
+            // 「2台目」などの名前
+            let label = SCNText(string: tr("\(i + 2)台目：\(c.name)", "#\(i + 2): \(c.name)"), extrusionDepth: 0.01)
+            label.font = .systemFont(ofSize: 0.3, weight: .bold)
+            label.firstMaterial?.diffuse.contents = Theme.accentUI
+            label.flatness = 0.05
+            let ln = SCNNode(geometry: label)
+            ln.simdPosition = origin + SIMD3<Float>(0, 0.02, w + 0.45)
+            ln.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
+            group.addChildNode(ln)
+            // 触っても荷物・床として扱わない（見るだけ）
+            group.enumerateHierarchy { n, _ in n.name = nil }
+            extrasRoot.addChildNode(group)
+        }
+    }
+
+    /// 輸送機器の形（床・壁・外枠・扉側の印）を root の中に作る。root の原点が床の中心
+    private func containerShape(_ c: ContainerSpec, into root: SCNNode) {
+        let containerRoot = root
+        let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000), h = Float(c.heightMM / 1000)
 
         // 床（パレットは板の厚みも表示）
         if c.deckMM > 0 {
