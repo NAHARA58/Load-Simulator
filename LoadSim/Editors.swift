@@ -697,12 +697,15 @@ private struct RepeatButton: View {
         action()   // 押した瞬間に1回
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
+        let t = Timer(timeInterval: 0.08, repeats: true) { _ in
             let held = Date().timeIntervalSince(start)
             guard held > 0.35 else { return }          // 0.35秒押し続けたら連続で変わり始める
             let times = held > 1.6 ? 10 : held > 0.9 ? 3 : 1   // 0.9秒で3倍、1.6秒で10倍の速さ
             for _ in 0..<times { action() }
         }
+        // 指で押している間（スクロールの追跡中）も止まらないように
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     private func end() {
