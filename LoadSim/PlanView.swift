@@ -70,7 +70,7 @@ struct HomeView: View {
     private var transportHalf: some View {
         VStack(spacing: 6) {
             HStack {
-                Text(tr("輸送機器", "Transport")).font(.headline).foregroundStyle(Theme.ink)
+                Text(tr("輸送機器から選ぶ", "Start from transport")).font(.headline).foregroundStyle(Theme.ink)
                 Spacer()
                 Text(tr("← スワイプで回転 →", "← swipe to rotate →")).font(.caption2).foregroundStyle(.secondary)
             }
@@ -98,7 +98,7 @@ struct HomeView: View {
         Button { path.append(.cargo(.cargoFirst)) } label: {
             VStack(spacing: 10) {
                 HStack {
-                    Text(tr("荷物", "Cargo")).font(.headline).foregroundStyle(Theme.ink)
+                    Text(tr("荷物から選ぶ", "Start from cargo")).font(.headline).foregroundStyle(Theme.ink)
                     Spacer()
                 }
                 Spacer(minLength: 0)
