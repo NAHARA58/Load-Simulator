@@ -6,6 +6,8 @@ struct LoadView: View {
     @StateObject private var scene = SceneController()
     @State private var showUnplaced = false
     @State private var showPackOptions = false
+    /// 積み方の条件を開く前の設定（変わっていたら閉じたときに積み直す）
+    @State private var optionsBefore = PackOptions.saved
     // 追加積込み
     @State private var askAddLoad = false
     @State private var pickExtraTransport = false
@@ -181,7 +183,10 @@ struct LoadView: View {
         }
         .onChange(of: store.container) { _, _ in scene.sync() }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
-        .sheet(isPresented: $showPackOptions) { PackOptionsView() }
+        .sheet(isPresented: $showPackOptions, onDismiss: {
+            // 条件を変えて「完了」したら、確認画面に戻った時点で積み直す
+            if PackOptions.saved != optionsBefore { autoPack(PackMode.saved) }
+        }) { PackOptionsView() }
         .sheet(isPresented: $showTransportPicker) {
             ContainerPicker()
                 .environmentObject(store)
@@ -372,7 +377,7 @@ struct LoadView: View {
                         Button { autoPack(m) } label: { Label(m.label, systemImage: m.icon) }
                     }
                     Divider()
-                    Button { showPackOptions = true } label: {
+                    Button { optionsBefore = PackOptions.saved; showPackOptions = true } label: {
                         Label(PackOptions.saved.isDefault ? tr("積み方の条件…", "Loading rules…")
                                                           : tr("積み方の条件…（設定中）", "Loading rules… (on)"),
                               systemImage: "slider.horizontal.3")
