@@ -5,6 +5,7 @@ struct LoadView: View {
     @EnvironmentObject var store: PlanStore
     @StateObject private var scene = SceneController()
     @State private var showUnplaced = false
+    @State private var showPackOptions = false
     @State private var showTransportPicker = false
     // パレットごと荷物として登録
     @State private var askPalletName = false
@@ -119,6 +120,7 @@ struct LoadView: View {
         .task(id: store.placed) { await computeExtra() }
         .onChange(of: store.container) { _, _ in scene.sync() }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
+        .sheet(isPresented: $showPackOptions) { PackOptionsView() }
         .sheet(isPresented: $showTransportPicker) {
             ContainerPicker()
                 .environmentObject(store)
@@ -284,6 +286,12 @@ struct LoadView: View {
                 Menu {
                     ForEach(PackMode.allCases) { m in
                         Button { autoPack(m) } label: { Label(m.label, systemImage: m.icon) }
+                    }
+                    Divider()
+                    Button { showPackOptions = true } label: {
+                        Label(PackOptions.saved.isDefault ? tr("積み方の条件…", "Loading rules…")
+                                                          : tr("積み方の条件…（設定中）", "Loading rules… (on)"),
+                              systemImage: "slider.horizontal.3")
                     }
                 } label: {
                     Label(tr("自動積込", "Auto-load"), systemImage: "wand.and.stars")

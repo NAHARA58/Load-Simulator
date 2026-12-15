@@ -27,6 +27,8 @@ struct Packer {
     let container: ContainerSpec
     let types: [UUID: CargoType]
     var mode: PackMode = .wall
+    /// 積む順番の条件（「積み方の条件」で選んだもの）
+    var options: PackOptions = .saved
     /// 荷物の下に、底面積のこの割合以上の支えが必要
     var minSupport = 0.7
 
@@ -57,6 +59,7 @@ struct Packer {
         // 大きい（体積→底面積）順
         // 「平らにバランスよく」は重い荷物から（下の段に重いものが来る）。それ以外は大きい（体積）順
         let order = cargo.sorted {
+            if let r = options.before($0, $1) { return r }   // 選んだ条件があればそれを優先
             let a = $0.lengthMM * $0.widthMM * $0.heightMM, b = $1.lengthMM * $1.widthMM * $1.heightMM
             if mode == .flat && $0.weightKg != $1.weightKg { return $0.weightKg > $1.weightKg }
             return a != b ? a > b : $0.weightKg > $1.weightKg
