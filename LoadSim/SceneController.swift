@@ -1072,8 +1072,17 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             }
             // 選んでいる荷物をつかんだときだけ荷物を動かす。それ以外は全体を動かす
             // カメラを引いていて荷物が小さく見えても、選んだ荷物の近く（画面上で少し広めの範囲）なら荷物をつかむ
+            // 複数選択オフのときは、選んでいない荷物でも触ったらそのまま選んで動かす（タップで選ぶ手間をなくす）
+            let start = CGPoint(x: pt.x - g.translation(in: view).x, y: pt.y - g.translation(in: view).y)
             let grabbed: UUID? = {
-                if let id = hitCargo(at: pt), selection.contains(id) { return id }
+                if let id = hitCargo(at: start) ?? hitCargo(at: pt) {
+                    if selection.contains(id) { return id }
+                    if editMode && !multiSelect {
+                        selection = [id]
+                        containerSelected = false
+                        return id
+                    }
+                }
                 return nearSelected(pt)
             }()
             guard editMode, let id = grabbed,
