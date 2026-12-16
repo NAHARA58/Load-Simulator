@@ -75,7 +75,8 @@ struct Packer {
                 if weight + t.weightKg > container.maxLoadKg + 0.001 { break }
                 // 種類ごとに積むときは、奥から詰める置き方でかたまりを作る（平らに広げると次の種類の場所がなくなるため）
                 var spot: Placed?
-                if mode == .flat {
+                if mode == .flat || container.category == .pallet {
+                    // パレットはどちらの積み方でも、同じ段で隙間なく（周りの荷物やパレットの端にぴったり）並べる
                     // 平らに積む：高さをそろえるのが最優先。そのうえで種類ごとにまとめる
                     spot = findBalancedSpot(t, grid: grid, points: points,
                                             weight: weight, momentX: momentX, momentY: momentY, dead: &dead,
@@ -98,7 +99,7 @@ struct Packer {
             }
             if left > 0 { unplaced[t.id] = left }
         }
-        if mode == .flat && existing.isEmpty { placed = centered(placed) }
+        if (mode == .flat || container.category == .pallet) && existing.isEmpty { placed = centered(placed) }
         return Result(placed: placed, unplaced: unplaced)
     }
 
@@ -195,7 +196,8 @@ struct Packer {
         let flat = cands.filter { $0.0.maxZ <= lowTop + 1 }
         // ② 重心のずれがほぼ同じ（種類ごとにまとめるときは大きさの5%以内、ふだんは2%以内）
         let bestDev = flat.map(\.1).min()!
-        let ok = flat.filter { $0.1 <= bestDev + (same == nil ? 0.02 : 0.05) }
+        // パレットは隙間を作らないのを重心より優先（重心は最後にまとめて真ん中へ寄せる）
+        let ok = container.category == .pallet ? flat : flat.filter { $0.1 <= bestDev + (same == nil ? 0.02 : 0.05) }
         // ③ 種類ごとにまとめるときは同じ種類と接する面積 → ④ 壁や周りの荷物によく接する（隙間を作らない）
         return ok.max { a, b in
             if abs(a.3 - b.3) > 1 { return a.3 < b.3 }
