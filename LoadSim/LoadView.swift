@@ -25,6 +25,7 @@ struct LoadView: View {
     @State private var busy = false
     /// 積みきれない荷物を運ぶのに、同じ輸送機器があと何台（基・枚）いるか
     @State private var extra: ExtraNeed?
+    @State private var lastAutoLoad: PlanStore.Snapshot?
     @State private var editingSize: SizeField?
     @State private var sizeInput = ""
 
@@ -33,14 +34,7 @@ struct LoadView: View {
         var units: Int
         /// 1台に1個も入らない荷物がある
         var impossible: Bool
-    }
-
-    /// 積みきれない数の計算をやり直すきっかけ
-    private var extraKey: [Int] {
-        let qty: Int = store.cargo.reduce(0) { $0 + $1.quantity }
-        let c = store.container
-        return [store.placed.count, store.inside.count, store.extrasTotal, qty,
-                Int(c.lengthMM), Int(c.widthMM), Int(c.heightMM), Int(c.maxLoadKg)]
+        var weightLimited = false
     }
 
     private var types: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }) }
@@ -99,6 +93,7 @@ struct LoadView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
+        .allowsHitTesting(!busy)
         .navigationTitle(store.container.name)
         .alert(tr("積付状態を保存", "Save this plan"), isPresented: $askPlanName) {
             TextField(tr("名前", "Name"), text: $planName)
@@ -141,15 +136,17 @@ struct LoadView: View {
                     planName = store.container.name + " " + Date().formatted(date: .numeric, time: .shortened)
                     askPlanName = true
                 } label: { Image(systemName: "square.and.arrow.down") }
+                    .disabled(busy)
                     .accessibilityLabel(tr("積付状態を保存", "Save this plan"))
                 // 輸送機器を切り替える（トラック・コンテナ・パレット・フリーから選ぶ）
                 Button { scene.selected = nil; showTransportPicker = true } label: { Image(systemName: "box.truck") }
+                    .disabled(busy)
                     .accessibilityLabel(tr("輸送機器を変更", "Change transport"))
                 Button { store.undo(); scene.selected = nil } label: { Image(systemName: "arrow.uturn.backward") }
-                    .disabled(store.undoStack.isEmpty)
+                    .disabled(busy || store.undoStack.isEmpty)
                     .accessibilityLabel(tr("戻す", "Undo"))
                 Button { store.redo(); scene.selected = nil } label: { Image(systemName: "arrow.uturn.forward") }
-                    .disabled(store.redoStack.isEmpty)
+                    .disabled(busy || store.redoStack.isEmpty)
                     .accessibilityLabel(tr("進む", "Redo"))
                 Button { scene.resetCamera() } label: { Image(systemName: "camera.metering.center.weighted") }
             }
@@ -160,7 +157,7 @@ struct LoadView: View {
         }
         .onChange(of: store.placed) { _, _ in scene.sync() }
         .onChange(of: store.extras) { _, _ in scene.sync() }
-        .task(id: extraKey) { await computeExtra() }
+        .task(id: busy ? nil : store.snapshot) { await computeExtra() }
         .confirmationDialog(tr("追加積込み", "Load the rest"), isPresented: $askAddLoad, titleVisibility: .visible) {
             if let e = extra, !e.impossible {
                 Button(tr("同じ輸送機器に入れて積む（あと\(unitWord(e.units))）", "Same transport (\(unitWord(e.units)))")) { addSameUnits() }
@@ -186,7 +183,10 @@ struct LoadView: View {
             if PackOptions.saved != optionsBefore { autoPack(PackMode.saved) }
         }) { PackOptionsView() }
         .sheet(isPresented: $showTransportPicker) {
-            ContainerPicker()
+            ContainerPicker(onSelect: { spec in
+                guard spec != store.container else { return }
+                autoPack(PackMode.saved, into: spec)
+            })
                 .environmentObject(store)
         }
         .alert(tr("寸法を入力（mm）", "Enter size (mm)"),
@@ -566,9 +566,15 @@ struct LoadView: View {
                     Text(tr("この輸送機器には入らない大きさ・重さの荷物があります。",
                             "Some items can't fit this transport at all."))
                         .font(.caption)
+                } else if e.weightLimited {
+                    let capacity = Fmt.kg(store.container.maxLoadKg)
+                    let remaining = Fmt.kg(max(0, store.container.maxLoadKg - store.placedWeight))
+                    Text(tr("重量制限：上限\(capacity)・残り\(remaining)",
+                            "Weight limit: \(capacity) · \(remaining) available"))
+                        .font(.caption)
                 } else {
-                    Text(tr("同じ「\(store.container.name)」があと\(unitWord(e.units))必要です",
-                            "You need \(unitWord(e.units)) \(store.container.name)"))
+                    Text(tr("同じ「\(store.container.name)」での追加目安：\(unitWord(e.units))",
+                            "Estimated: \(unitWord(e.units)) \(store.container.name)"))
                         .font(.caption)
                 }
             }
@@ -657,55 +663,93 @@ struct LoadView: View {
         }
     }
 
-    /// 残った荷物を同じ輸送機器に何台分積めば全部運べるかを数える
+    /// 追加車両に割り当てた荷物を除き、今の輸送機器で運ぶ分だけを判定する。
     private func computeExtra() async {
-        var left: [UUID: Int] = [:]
-        for t in store.cargo {
-            let n = t.quantity - store.inside.filter { $0.typeID == t.id }.count - store.extrasCount(of: t.id)
-            if n > 0 { left[t.id] = n }
-        }
-        let total = left.values.reduce(0, +)
-        guard total > 0 else { extra = nil; return }
+        extra = nil
+        guard !busy else { return }
+        let plan = store.snapshot
+        let inside = store.inside
+        let count = store.totalCount - inside.count - store.extrasTotal
+        guard count > 0 else { return }
         try? await Task.sleep(nanoseconds: 300_000_000)
-        if Task.isCancelled { return }
-        let container = store.container, cargo = store.cargo
-        let types = self.types
-        let mode = PackMode.saved
-        let result = await Task.detached(priority: .utility) { () -> ExtraNeed in
-            var remaining = left
-            var units = 0
-            while remaining.values.reduce(0, +) > 0 && units < 99 {
-                let list = cargo.compactMap { t -> CargoType? in
-                    guard let n = remaining[t.id], n > 0 else { return nil }
+        guard !Task.isCancelled, !busy, plan == store.snapshot else { return }
+
+        let packer = Packer(container: plan.container, types: types, mode: PackMode.saved)
+        let justPacked = plan == lastAutoLoad
+        let task = Task.detached(priority: .utility) { () -> ExtraNeed? in
+            var counts = Dictionary(uniqueKeysWithValues: plan.cargo.map { ($0.id, $0.quantity) })
+            for unit in plan.extras {
+                for p in unit.placed { counts[p.typeID, default: 0] -= 1 }
+            }
+            func pending(_ counts: [UUID: Int]) -> [CargoType] {
+                plan.cargo.compactMap { t in
+                    guard let n = counts[t.id], n > 0 else { return nil }
                     var c = t; c.quantity = n; return c
                 }
-                let placed = Packer(container: container, types: types, mode: mode).pack(list).placed
-                if placed.isEmpty { return ExtraNeed(leftover: total, units: units, impossible: true) }
-                for p in placed { remaining[p.typeID, default: 0] -= 1 }
+            }
+            let primary = pending(counts)
+            let totalWeight = primary.reduce(0.0) { $0 + $1.weightKg * Double($1.quantity) }
+            let overweight = totalWeight > plan.container.maxLoadKg + 0.001
+
+            // 手で降ろした場合や寸法変更後は、未積載でも積み直せば収まることがある。
+            // 自動積込の直後や、重量・容積だけで超過が分かる場合は再計算しない。
+            if !justPacked && !overweight {
+                let volume = primary.reduce(0.0) { $0 + $1.unitVolumeM3 * Double($1.quantity) }
+                if volume <= plan.container.volumeM3 + 1e-9,
+                   packer.pack(primary).unplaced.isEmpty { return nil }
+            }
+
+            for p in inside { counts[p.typeID, default: 0] -= 1 }
+            var remaining = pending(counts)
+            guard !remaining.isEmpty else { return nil }
+            var units = 0
+            while !remaining.isEmpty && units < 99 {
+                if Task.isCancelled { return nil }
+                let placed = packer.pack(remaining).placed
+                if placed.isEmpty { break }
+                for p in placed { counts[p.typeID, default: 0] -= 1 }
+                remaining = pending(counts)
                 units += 1
             }
-            return ExtraNeed(leftover: total, units: units, impossible: remaining.values.reduce(0, +) > 0)
-        }.value
-        if Task.isCancelled { return }
+            return ExtraNeed(leftover: count, units: units, impossible: !remaining.isEmpty,
+                             weightLimited: overweight)
+        }
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        guard !Task.isCancelled, !busy, plan == store.snapshot else { return }
         extra = result
     }
 
     // MARK: - 処理
 
-    private func autoPack(_ mode: PackMode) {
+    private func autoPack(_ mode: PackMode, into target: ContainerSpec? = nil) {
+        guard !busy else { return }
         UserDefaults.standard.set(mode.rawValue, forKey: "packMode")
+        let before = store.snapshot
+        let container = target ?? before.container
+        let packer = Packer(container: container, types: types, mode: mode)
         busy = true
-        let container = store.container
-        let cargo = store.cargo
-        let types = self.types
+        extra = nil
         Task.detached(priority: .userInitiated) {
-            let result = Packer(container: container, types: types, mode: mode).pack(cargo)
+            // 追加車両と外に出した分を含め、元の荷物一覧から一度だけ積み直す。
+            let result = packer.pack(before.cargo)
             await MainActor.run {
+                defer { busy = false }
+                guard before == store.snapshot else { return }
                 store.record()
-                store.extras = []   // 積み直したら追加積込みもやり直し
+                if let target {
+                    if target.category == .custom { store.customContainer = target }
+                    store.container = target
+                    scene.containerSelected = false
+                }
+                if !store.extras.isEmpty { store.extras = [] }
                 store.placed = result.placed
+                lastAutoLoad = store.snapshot
                 scene.selected = nil
-                busy = false
+                scene.message = nil
             }
         }
     }

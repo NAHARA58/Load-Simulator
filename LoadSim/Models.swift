@@ -407,24 +407,32 @@ final class PlanStore: ObservableObject {
 
     // MARK: 戻す・進む
 
-    struct Snapshot { var placed: [Placed]; var container: ContainerSpec }
+    struct Snapshot: Equatable {
+        let container: ContainerSpec
+        let cargo: [CargoType]
+        let placed: [Placed]
+        let extras: [LoadUnit]
+    }
+    var snapshot: Snapshot {
+        Snapshot(container: container, cargo: cargo, placed: placed, extras: extras)
+    }
     @Published private(set) var undoStack: [Snapshot] = []
     @Published private(set) var redoStack: [Snapshot] = []
 
     /// 変更の直前に呼ぶ（その時点の状態を「戻す」で戻れるように残す）
     func record() {
-        undoStack.append(Snapshot(placed: placed, container: container))
+        undoStack.append(snapshot)
         if undoStack.count > 50 { undoStack.removeFirst() }
         redoStack.removeAll()
     }
     func undo() {
         guard let s = undoStack.popLast() else { return }
-        redoStack.append(Snapshot(placed: placed, container: container))
+        redoStack.append(snapshot)
         apply(s)
     }
     func redo() {
         guard let s = redoStack.popLast() else { return }
-        undoStack.append(Snapshot(placed: placed, container: container))
+        undoStack.append(snapshot)
         apply(s)
     }
     /// 保存した積付状態を開く（元に戻す履歴は消す）
@@ -442,6 +450,8 @@ final class PlanStore: ObservableObject {
     private func apply(_ s: Snapshot) {
         container = s.container
         placed = s.placed
+        // 切り替え前の追加車両も復元する。荷物の編集後は古い割当を使わない。
+        extras = cargo == s.cargo ? s.extras : []
         syncPlacedWithCargo()
     }
 
