@@ -58,12 +58,13 @@ struct SavedPlansView: View {
                 ForEach(plans) { p in
                     Button { pending = p } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(p.name).foregroundStyle(.primary)
+                            Label(p.name, systemImage: "folder.fill").font(.headline).foregroundStyle(Theme.ink)
                             Text("\(p.container.name)\((p.extras ?? []).isEmpty ? "" : tr(" ほか\((p.extras ?? []).count)", " +\((p.extras ?? []).count)"))・\(tr("積載", "loaded")) \(p.insideCount + (p.extras ?? []).reduce(0) { $0 + $1.placed.count })/\(p.totalCount)")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(p.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption2).foregroundStyle(.secondary)
+                                .font(.caption2.monospacedDigit()).foregroundStyle(Theme.muted)
                         }
+                        .padding(.vertical, 4)
                     }
                 }
                 .onDelete { idx in

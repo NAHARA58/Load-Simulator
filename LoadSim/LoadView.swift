@@ -58,7 +58,7 @@ struct LoadView: View {
                         .background(.red.opacity(0.85), in: Capsule()).foregroundStyle(.white)
                 }
                 Spacer()
-                if busy { ProgressView(tr("計算中…", "Calculating…")).padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) }
+                if busy { ProgressView(tr("計算中…", "Calculating…")).padding().surfacePanel() }
                 Spacer()
                 HStack(alignment: .center) {
                     // 複数選択のオン・オフ
@@ -69,7 +69,7 @@ struct LoadView: View {
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .padding(.horizontal, 10)
                             .frame(height: 36)
-                            .background(scene.multiSelect ? Theme.accent : Color.white.opacity(0.9), in: Capsule())
+                            .background(scene.multiSelect ? Theme.accent : Theme.card, in: Capsule())
                             .foregroundStyle(scene.multiSelect ? .white : Theme.ink)
                     }
                     .buttonStyle(.plain)
@@ -81,7 +81,7 @@ struct LoadView: View {
                                 .lineLimit(1).minimumScaleFactor(0.7)
                                 .padding(.horizontal, 10)
                                 .frame(height: 36)
-                                .background(Color.white.opacity(0.9), in: Capsule())
+                                .background(Theme.card, in: Capsule())
                                 .foregroundStyle(Theme.ink)
                         }
                         .buttonStyle(.plain)
@@ -210,13 +210,13 @@ struct LoadView: View {
         let vRatio = c.volumeM3 > 0 ? store.placedVolume / c.volumeM3 : 0
         let left = store.cargo.reduce(0) { $0 + store.notLoaded(of: $1) }
         return HStack(spacing: 12) {
-            stat(tr("個数", "Items"), "\(store.inside.count) / \(store.totalCount)", left > 0 ? .orange : .primary)
-            stat(tr("重量", "Weight"), "\(Fmt.kg(store.placedWeight))\n\(Fmt.pct(wRatio))", wRatio > 1 ? .red : .primary)
-            stat(tr("容積率", "Volume"), Fmt.pct(vRatio), .primary)
+            stat(tr("個数", "Items"), "\(store.inside.count) / \(store.totalCount)", left > 0 ? .orange : .white)
+            stat(tr("重量", "Weight"), "\(Fmt.kg(store.placedWeight))\n\(Fmt.pct(wRatio))", wRatio > 1 ? Color(red: 1, green: 0.51, blue: 0.48) : .white)
+            stat(tr("容積率", "Volume"), Fmt.pct(vRatio), .white)
         }
         .padding(8)
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(Theme.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // MARK: - 積付状態の保存
@@ -295,7 +295,7 @@ struct LoadView: View {
 
     private func stat(_ title: String, _ value: String, _ color: Color) -> some View {
         VStack(spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(title).font(.caption2.weight(.medium)).foregroundStyle(Theme.chip)
             Text(value).font(.callout.monospacedDigit()).bold().foregroundStyle(color).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -331,7 +331,7 @@ struct LoadView: View {
                 }
                 .buttonStyle(.bordered)
                 .padding(10)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .surfacePanel()
             } else if scene.selection.count > 1 {
                 // 複数選んでいるとき
                 HStack {
@@ -353,7 +353,7 @@ struct LoadView: View {
                 }
                 .buttonStyle(.bordered)
                 .padding(10)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .surfacePanel()
             }
             HStack(spacing: 8) {
                 Spacer()
@@ -390,12 +390,12 @@ struct LoadView: View {
                 .disabled(busy)
             }
             .padding(8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .surfacePanel()
             if scene.selected == nil && !scene.containerSelected {
                 Text(tr("荷物をタップして選ぶと、ドラッグで動かせます（離すと水色の影の場所に置きます。複数選択ONなら続けてタップで複数選べます）。輸送機器をタップすると角の白い丸でサイズを変えられます。それ以外は1本指で移動、2本指で角度・拡大縮小。",
                         "Tap a package to select it, then drag it (it lands where the blue preview is; with Multi ON, tap more to select several). Tap the container to resize it with the white dots. Otherwise: one finger moves the view, two fingers change angle and zoom."))
                     .font(.caption).foregroundStyle(.secondary)
-                    .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .padding(6).surfacePanel(radius: 8)
             }
         }
     }
@@ -430,7 +430,7 @@ struct LoadView: View {
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .surfacePanel()
     }
 
     /// カタログにある輸送機器なら、その規定値
@@ -463,7 +463,7 @@ struct LoadView: View {
             VStack(spacing: 2) {
                 Text(title).font(.caption2).foregroundStyle(.secondary)
                 Text("\(Fmt.mm(v)) mm").font(.callout.monospacedDigit()).bold()
-                    .foregroundStyle(active ? Color.accentColor : .primary)
+                    .foregroundStyle(active ? Theme.accent : Theme.ink)
                     .underline(true, color: .secondary.opacity(0.5))
             }
             .frame(maxWidth: .infinity)
@@ -863,9 +863,8 @@ struct RotateButton: View {
         icon
             .frame(width: 48, height: 48)
             .background(Circle().fill(.white))
-            .overlay(Circle().stroke(Color(white: 0.35), lineWidth: 3.5))
+            .overlay(Circle().strokeBorder(active ? Theme.accent : Theme.line, lineWidth: 1.5))
             .scaleEffect(active ? 1.12 : 1)
-            .shadow(radius: 3)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in

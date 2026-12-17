@@ -101,8 +101,8 @@ struct PackOptionsView: View {
             HStack(spacing: 10) {
                 Image(systemName: on.wrappedValue ? "checkmark.square.fill" : "square")
                     .font(.title3)
-                    .foregroundStyle(on.wrappedValue ? Theme.accent : .secondary)
-                Text(title).foregroundStyle(.primary)
+                    .foregroundStyle(on.wrappedValue ? Theme.accent : Theme.muted)
+                Text(title).fontWeight(on.wrappedValue ? .semibold : .regular).foregroundStyle(Theme.ink)
                 Spacer()
             }
         }
@@ -116,8 +116,8 @@ struct PackOptionsView: View {
                 HStack(spacing: 10) {
                     Image(systemName: on.wrappedValue ? "checkmark.square.fill" : "square")
                         .font(.title3)
-                        .foregroundStyle(on.wrappedValue ? Theme.accent : .secondary)
-                    Text(title).foregroundStyle(.primary)
+                        .foregroundStyle(on.wrappedValue ? Theme.accent : Theme.muted)
+                    Text(title).fontWeight(on.wrappedValue ? .semibold : .regular).foregroundStyle(Theme.ink)
                     Spacer()
                 }
             }

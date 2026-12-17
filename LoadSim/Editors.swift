@@ -120,10 +120,10 @@ struct ContainerPicker: View {
                         ForEach(categories) { c in
                             Button { category = c } label: {
                                 Label(c.label, systemImage: c.icon)
-                                    .font(.subheadline)
+                                    .font(.subheadline.weight(.semibold))
                                     .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(category == c ? Color.accentColor : Theme.chip, in: Capsule())
-                                    .foregroundStyle(category == c ? .white : .primary)
+                                    .background(category == c ? Theme.accent : Theme.chip, in: Capsule())
+                                    .foregroundStyle(category == c ? Color.white : Theme.ink)
                             }
                         }
                     }
@@ -141,9 +141,9 @@ struct ContainerPicker: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack {
-                                            Text(c.name).foregroundStyle(.primary)
+                                            Text(c.name).font(.headline).foregroundStyle(Theme.ink)
                                             Spacer()
-                                            if store.container.id == c.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                                            if store.container.id == c.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
                                         }
                                         HStack {
                                             Text(c.sizeText).font(.caption.monospacedDigit())
@@ -265,7 +265,7 @@ struct ContainerPicker: View {
                     use(c)
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(t.name).foregroundStyle(.primary)
+                        Text(t.name).font(.headline).foregroundStyle(Theme.ink)
                         Text("\(t.sizeText)・\(Fmt.kg(t.maxLoadKg))")
                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
@@ -428,11 +428,11 @@ struct CargoPresetPicker: View {
         Button { pick(c) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(c.name).foregroundStyle(.primary)
+                    Text(c.name).font(.headline).foregroundStyle(Theme.ink)
                     if mine {
                         Text(tr("登録", "Saved")).font(.caption2.bold())
                             .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                            .background(Capsule().fill(Theme.accent.opacity(0.2)))
                     }
                 }
                 Text("\(c.sizeText)・\(Fmt.kg(c.weightKg))").font(.caption).foregroundStyle(.secondary)

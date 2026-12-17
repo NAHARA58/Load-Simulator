@@ -30,22 +30,36 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             GeometryReader { geo in
-                VStack(spacing: 12) {
-                    transportHalf
-                        .frame(height: (geo.size.height - 12) / 2)
-                    cargoHalf
-                        .frame(height: max(0, (geo.size.height - 12) / 2 - 56))
-                    // 保存した積付状態を開く
-                    Button { showSavedPlans = true } label: {
-                        Label(tr("保存した状態を開く", "Open a saved plan"), systemImage: "folder")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
+                let wide = geo.size.width > geo.size.height
+                let layout = wide ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 14))
+                let available = geo.size.height - 94
+                ScrollView(.vertical) {
+                    VStack(spacing: 14) {
+                        layout {
+                            transportHalf
+                                .frame(maxWidth: .infinity)
+                                .frame(height: wide ? max(220, available) : max(284, available * 0.56))
+                                .surfacePanel(radius: 20)
+                            cargoHalf
+                                .frame(maxWidth: .infinity)
+                                .frame(height: wide ? max(220, available) : max(220, available * 0.44))
+                        }
+                        Button { showSavedPlans = true } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "folder.fill").foregroundStyle(Theme.chip)
+                                Text(tr("保存した状態を開く", "Open a saved plan"))
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.bold())
+                            }
+                            .font(.headline).foregroundStyle(.white)
+                            .padding(.horizontal, 18).frame(minHeight: 54)
+                            .background(Theme.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(Theme.accent)
+                    .padding(.horizontal, 16).padding(.vertical, 6)
                 }
-                .padding(.horizontal)
+                .scrollBounceBehavior(.basedOnSize)
             }
             .background(Theme.background)
             .sheet(isPresented: $showSavedPlans) {
@@ -86,20 +100,30 @@ struct HomeView: View {
             HStack {
                 Text(tr("輸送機器から選ぶ", "Start from transport")).font(.headline).foregroundStyle(Theme.ink)
                 Spacer()
-                Text(tr("← スワイプで回転 →", "← swipe to rotate →")).font(.caption2).foregroundStyle(.secondary)
+                Label(tr("スワイプ", "Swipe"), systemImage: "arrow.left.and.right").font(.caption).foregroundStyle(Theme.muted)
             }
+            .padding(.horizontal, 16).padding(.top, 16)
             TransportCarousel(page: $page) { g in path.append(.picker(g)) } card: { g in transportCard(g) }
+                .clipped()
+            HStack(spacing: 5) {
+                ForEach(TransportGroup.allCases, id: \.self) { group in
+                    Capsule().fill(group == page ? Theme.accent : Theme.line)
+                        .frame(width: group == page ? 18 : 6, height: 6)
+                }
+            }
+            .accessibilityHidden(true)
+            .padding(.bottom, 14)
         }
     }
 
     private func transportCard(_ g: TransportGroup) -> some View {
         let isCurrent = TransportGroup.of(store.container.category) == g
-        return VStack(spacing: 10) {
+        return VStack(spacing: 5) {
             TransportIcon(group: g)
                 .frame(maxWidth: 220, maxHeight: 120)
-            Text(g.label).font(.title2).bold()
+            Text(g.label).font(.title3.bold()).foregroundStyle(Theme.ink)
             Text(isCurrent ? tr("選択中・タップで変更", "Selected · tap to change") : tr("タップして選ぶ", "Tap to choose"))
-                .font(.caption).foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                .font(.caption).foregroundStyle(isCurrent ? Theme.accent : Theme.muted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // カードの枠はなし。くりぬいたアイコンと名前だけが輪の上を回る
@@ -114,13 +138,14 @@ struct HomeView: View {
                 HStack {
                     Text(tr("荷物から選ぶ", "Start from cargo")).font(.headline).foregroundStyle(Theme.ink)
                     Spacer()
+                    Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(Theme.accent)
                 }
                 Spacer(minLength: 0)
                 LineArt(name: "IconCargo")
-                    .frame(maxWidth: 170, maxHeight: 130)
+                    .frame(maxWidth: 160, maxHeight: 125)
                 Text(store.cargo.isEmpty ? tr("タップして荷物を追加", "Tap to add cargo")
                      : tr("\(store.cargo.count)種類・合計\(store.totalCount)個", "\(store.cargo.count) types · \(store.totalCount) items"))
-                    .font(.title3).bold()
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
                 if !store.cargo.isEmpty {
                     Text(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -128,8 +153,8 @@ struct HomeView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(12)
-            // 輸送機器と同じく枠なし。くりぬいたアイコンだけを置く
+            .padding(16)
+            .surfacePanel(radius: 20)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -283,11 +308,12 @@ struct CargoListView: View {
                             Image(systemName: t.shape == .box ? "shippingbox.fill" : "cylinder.fill")
                                 .foregroundStyle(t.color).font(.title3).frame(width: 30)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(t.name).foregroundStyle(.primary)
+                                Text(t.name).font(.headline).foregroundStyle(Theme.ink)
                                 Text("\(t.sizeText)・\(Fmt.kg(t.weightKg))").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("× \(t.quantity)").font(.callout.monospacedDigit()).foregroundStyle(.primary)
+                            Text("× \(t.quantity)").font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(Theme.accent)
+                                .padding(.horizontal, 9).padding(.vertical, 5).background(Theme.chip, in: Capsule())
                         }
                     }
                 }
@@ -325,10 +351,11 @@ struct CargoListView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .font(.headline).buttonBorderShape(.roundedRectangle(radius: 14))
             .disabled(store.cargo.isEmpty || busy)
             .padding(.horizontal)
             .padding(.vertical, 8)
-            .background(.bar)
+            .background(Theme.background)
         }
         .sheet(isPresented: $showPresets) {
             CargoPresetPicker { c in
@@ -430,7 +457,7 @@ struct ProposalView: View {
             TransportIcon(group: TransportGroup.of(c.category)).frame(width: 40, height: 32)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(c.name).foregroundStyle(.primary).lineLimit(1)
+                    Text(c.name).font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
                     if recommended {
                         Text(tr("おすすめ", "Best")).font(.caption2).bold()
                             .padding(.horizontal, 6).padding(.vertical, 2)
