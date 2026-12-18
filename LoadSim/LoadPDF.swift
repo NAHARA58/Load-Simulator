@@ -1,0 +1,150 @@
+import SwiftUI
+import SceneKit
+import UniformTypeIdentifiers
+
+struct PlanSaveMenu: View {
+    @EnvironmentObject private var store: PlanStore
+    let scene: SceneController
+    let save: () -> Void
+    @State private var document: LoadPDF?
+    @State private var exporting = false
+    @State private var failed = false
+
+    var body: some View {
+        Menu {
+            Button(action: save) {
+                Label(tr("積付状態を保存", "Save this plan"), systemImage: "tray.and.arrow.down")
+            }
+            Button {
+                guard !scene.view.bounds.isEmpty else { failed = true; return }
+                document = LoadPDF(store: store, image: scene.view.snapshot())
+                exporting = true
+            } label: {
+                Label(tr("PDFを書き出す", "Export PDF"), systemImage: "doc.richtext")
+            }
+        } label: {
+            Image(systemName: "square.and.arrow.down")
+        }
+        .accessibilityLabel(tr("保存・PDF出力", "Save or export PDF"))
+        .fileExporter(isPresented: $exporting, document: document, contentType: .pdf,
+                      defaultFilename: tr("積付図", "Load plan")) { result in
+            if case .failure = result { failed = true }
+            document = nil
+        }
+        .alert(tr("PDFを保存できませんでした", "Could not save PDF"), isPresented: $failed) {
+            Button("OK") {}
+        }
+    }
+}
+
+private struct LoadPDF: FileDocument {
+    static var readableContentTypes: [UTType] { [.pdf] }
+    let data: Data
+
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        data = bytes
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+
+    @MainActor
+    init(store: PlanStore, image: UIImage) {
+        let paper = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let ink = UIColor(red: 0.06, green: 0.19, blue: 0.31, alpha: 1)
+        let tint = UIColor(red: 0.89, green: 0.96, blue: 1, alpha: 1)
+        let date = Date().formatted(date: .abbreviated, time: .shortened)
+        let cargo = store.cargo
+        let units = [LoadUnit(container: store.container, placed: store.inside)] + store.extras
+        data = UIGraphicsPDFRenderer(bounds: paper).pdfData { context in
+            var page = 0
+            var y: CGFloat = 0
+            func line(_ value: String, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat,
+                      _ size: CGFloat = 11, bold: Bool = false) {
+                let style = NSMutableParagraphStyle()
+                style.lineBreakMode = .byTruncatingTail
+                (value as NSString).draw(in: CGRect(x: x, y: top, width: width, height: size * 1.5),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular),
+                                     .foregroundColor: ink, .paragraphStyle: style])
+            }
+            func begin() {
+                context.beginPage()
+                page += 1
+                line(tr("積付図", "Load plan"), 32, 25, 260, 20, bold: true)
+                line(date, 340, 32, 223)
+                line("Load Simulator    /    \(page)", 32, 808, 530, 10)
+                y = 68
+            }
+            begin()
+            let scale = min(531 / image.size.width, 354 / image.size.height)
+            let w = image.size.width * scale
+            let h = image.size.height * scale
+            image.draw(in: CGRect(x: (595 - w) / 2, y: y, width: w, height: h))
+            y += h + 16
+            let loaded = units.reduce(0) { $0 + $1.placed.count }
+            line(tr("積載 \(loaded) / \(store.totalCount) 個　未積載 \(store.totalCount - loaded) 個",
+                    "Loaded \(loaded) / \(store.totalCount)    Unloaded \(store.totalCount - loaded)"),
+                 32, y, 531, 14, bold: true)
+            y += 34
+
+            func table(_ title: String, _ detail: String, _ rows: [(CargoType, Int)]) {
+                func header() {
+                    line(title, 32, y, 531, 14, bold: true)
+                    line(detail, 32, y + 22, 531)
+                    y += 44
+                    tint.setFill()
+                    UIRectFill(CGRect(x: 32, y: y, width: 531, height: 25))
+                    line(tr("荷物", "Cargo"), 52, y + 5, 133, bold: true)
+                    line(tr("寸法", "Dimensions"), 187, y + 5, 155, bold: true)
+                    line(tr("単重", "Unit weight"), 345, y + 5, 85, bold: true)
+                    line(tr("個数", "Qty"), 431, y + 5, 45, bold: true)
+                    line(tr("合計重量", "Weight"), 479, y + 5, 83, bold: true)
+                    y += 26
+                }
+                if y + 98 > 794 { begin() }
+                header()
+                for (item, count) in rows {
+                    if y + 26 > 794 { begin(); header() }
+                    item.uiColor.setFill()
+                    UIRectFill(CGRect(x: 35, y: y + 7, width: 11, height: 11))
+                    line(item.name, 52, y + 5, 132)
+                    line(item.sizeText, 187, y + 5, 155, 10)
+                    line(Fmt.kg(item.weightKg), 345, y + 5, 83)
+                    line(String(count), 431, y + 5, 46)
+                    line(Fmt.kg(item.weightKg * Double(count)), 479, y + 5, 84)
+                    y += 26
+                }
+                y += 18
+            }
+
+            for (index, unit) in units.enumerated() {
+                let c = unit.container
+                var counts: [UUID: Int] = [:]
+                for p in unit.placed { counts[p.typeID, default: 0] += 1 }
+                var rows: [(CargoType, Int)] = []
+                var weight = 0.0
+                var volume = 0.0
+                for item in cargo {
+                    guard let count = counts[item.id] else { continue }
+                    rows.append((item, count))
+                    weight += item.weightKg * Double(count)
+                    volume += item.unitVolumeM3 * Double(count)
+                }
+                let ratio = Fmt.pct(c.volumeM3 > 0 ? volume / c.volumeM3 : 0)
+                let load = "\(Fmt.kg(weight)) / \(Fmt.kg(c.maxLoadKg))"
+                let count = unit.placed.count
+                table("\(index + 1)   \(c.name)   ·   \(c.sizeText)",
+                      tr("積載 \(count) 個　重量 / 最大積載量  \(load)　容積率 \(ratio)",
+                         "Loaded \(count)    Weight / Capacity  \(load)    Volume \(ratio)"), rows)
+            }
+            let remaining = cargo.map { ($0, store.notLoaded(of: $0)) }.filter { $0.1 > 0 }
+            if !remaining.isEmpty {
+                table(tr("未積載", "Unloaded"), tr("外に出した荷物を含む", "Includes items moved outside"), remaining)
+            }
+        }
+    }
+}
