@@ -364,7 +364,7 @@ enum SavedCargo {
         var a = load()
         var n = c
         n.id = UUID()
-        if let i = a.firstIndex(where: { $0.name == c.name }) {
+        if let i = a.firstIndex(where: { $0.displayName == c.displayName }) {
             a[i] = n; save(a); return true
         }
         a.append(n); save(a); return false
@@ -394,10 +394,10 @@ struct CargoPresetPicker: View {
                 }
                 Section(tr("自分で作る", "Make your own")) {
                     Button {
-                        pick(CargoType(name: tr("四角柱", "Box"), lengthMM: 500, widthMM: 400, heightMM: 300, weightKg: 10, quantity: 10, custom: true))
+                        pick(CargoType(name: CargoLabel.box.localized, lengthMM: 500, widthMM: 400, heightMM: 300, weightKg: 10, quantity: 10, custom: true))
                     } label: { Label(tr("四角柱（フリー）", "Box (custom)"), systemImage: "cube") }
                     Button {
-                        pick(CargoType(name: tr("円柱", "Cylinder"), shape: .cylinder, lengthMM: 400, widthMM: 400, heightMM: 600,
+                        pick(CargoType(name: CargoLabel.cylinder.localized, shape: .cylinder, lengthMM: 400, widthMM: 400, heightMM: 600,
                                        weightKg: 20, quantity: 4, custom: true))
                     } label: { Label(tr("円柱（フリー）", "Cylinder (custom)"), systemImage: "cylinder") }
                 }
@@ -450,7 +450,7 @@ struct CargoPresetPicker: View {
         Button { pick(c) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(c.name).font(.headline).foregroundStyle(Theme.ink)
+                    Text(c.displayName).font(.headline).foregroundStyle(Theme.ink)
                     if mine {
                         Text(tr("登録", "Saved")).font(.caption2.bold())
                             .padding(.horizontal, 6).padding(.vertical, 1)
@@ -530,7 +530,7 @@ struct CargoEditor: View {
         NavigationStack {
             Form {
                 Section(tr("名前", "Name")) {
-                    TextField(tr("名前", "Name"), text: $cargo.name)
+                    TextField(tr("名前", "Name"), text: $cargo.displayName)
                 }
                 Section(tr("形と大きさ", "Shape & size")) {
                     // 形を選べるのはフリーの荷物だけ（プリセットは形が決まっている）
@@ -588,16 +588,16 @@ struct CargoEditor: View {
                 Section {
                     Button {
                         // 同じ名前があれば、上書きしてよいか先に聞く
-                        if SavedCargo.load().contains(where: { $0.name == cargo.name }) {
+                        if SavedCargo.load().contains(where: { $0.displayName == cargo.displayName }) {
                             confirmOverwrite = true
                         } else {
                             SavedCargo.register(cargo)
-                            registeredMessage = tr("「\(cargo.name)」を「その他」に登録しました", "Saved “\(cargo.name)” to Other")
+                            registeredMessage = tr("「\(cargo.displayName)」を「その他」に登録しました", "Saved “\(cargo.displayName)” to Other")
                         }
                     } label: {
                         Label(tr("その他に登録", "Save to Other"), systemImage: "square.and.arrow.down")
                     }
-                    .disabled(cargo.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(cargo.displayName.trimmingCharacters(in: .whitespaces).isEmpty)
                 } footer: {
                     Text(tr("この荷物（名前・形・大きさ・重さ・個数・積み方）を、荷物を追加画面の「その他」に登録します。同じ名前があれば上書きします。",
                             "Saves this package (name, shape, size, weight, quantity, rules) to “Other” in Add cargo. Same name is overwritten."))
@@ -612,13 +612,13 @@ struct CargoEditor: View {
                    isPresented: $confirmOverwrite) {
                 Button(tr("上書きする", "Overwrite"), role: .destructive) {
                     SavedCargo.register(cargo)
-                    registeredMessage = tr("「\(cargo.name)」を上書き登録しました", "Updated “\(cargo.name)”")
+                    registeredMessage = tr("「\(cargo.displayName)」を上書き登録しました", "Updated “\(cargo.displayName)”")
                 }
                 Button(tr("キャンセル", "Cancel"), role: .cancel) {}
             } message: {
                 Text(tr("名前を変えると、別の荷物として登録できます。", "Change the name to save it as a separate package."))
             }
-            .navigationTitle(cargo.name)
+            .navigationTitle(cargo.displayName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("完了", "Done")) { dismiss() } } }
             .keyboardDone()

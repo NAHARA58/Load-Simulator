@@ -179,6 +179,20 @@ struct CargoType: Codable, Identifiable, Equatable {
     /// 表示だけに使い、積む計算は外形の箱で行う
     var parts: [CargoPart]? = nil
 
+    // nil は旧データまたは既定名。利用者が編集した名前は言語を変えても保持する。
+    var nameEdited: Bool? = nil
+    var displayName: String {
+        get {
+            guard nameEdited != true, parts == nil else { return name }
+            return CargoLabel.byName[name]?.localized ?? name
+        }
+        set {
+            guard newValue != displayName else { return }
+            name = newValue
+            nameEdited = true
+        }
+    }
+
     var diameterMM: Double { lengthMM }
     var color: Color { Color(hue: hue, saturation: 0.5, brightness: 0.9) }
     var uiColor: UIColor { UIColor(hue: hue, saturation: 0.5, brightness: 0.9, alpha: 1) }
@@ -370,9 +384,9 @@ final class PlanStore: ObservableObject {
         } else {
             container = Catalog.containers.first { $0.id == "truck-4t-wing" } ?? Catalog.containers[0]
             cargo = [
-                CargoType(name: tr("段ボール 100サイズ", "Carton 100 size"), lengthMM: 400, widthMM: 300, heightMM: 300,
+                CargoType(name: CargoLabel.carton100.localized, lengthMM: 400, widthMM: 300, heightMM: 300,
                           weightKg: 10, quantity: 120, hue: 0.08),
-                CargoType(name: tr("ドラム缶 200L", "Drum 200 L"), shape: .cylinder, lengthMM: 585, widthMM: 585,
+                CargoType(name: CargoLabel.drum200.localized, shape: .cylinder, lengthMM: 585, widthMM: 585,
                           heightMM: 880, weightKg: 200, quantity: 4, stackable: false, hue: 0.6),
             ]
             placed = []

@@ -301,7 +301,7 @@ struct LoadView: View {
                 palletSavedMessage = tr("パレットセットを保存できませんでした", "Could not save the pallet set.")
             }
         } else if let cargo = draft.makeCargo().first {
-            if !overwrite && SavedCargo.load().contains(where: { $0.name == draft.name }) {
+            if !overwrite && SavedCargo.load().contains(where: { $0.displayName == draft.name }) {
                 confirmPalletOverwrite = true
                 return
             }
@@ -329,7 +329,7 @@ struct LoadView: View {
             if let sid = scene.selected, let p = store.placed.first(where: { $0.id == sid }), let t = store.type(p.typeID) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(t.name).font(.subheadline).bold()
+                        Text(t.displayName).font(.subheadline).bold()
                         Text("\(Fmt.mm(p.dx)) × \(Fmt.mm(p.dy)) × \(Fmt.mm(p.dz)) mm・\(Fmt.kg(t.weightKg))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -545,7 +545,7 @@ struct LoadView: View {
                     HStack {
                         Circle().fill(t.color).frame(width: 14, height: 14)
                         VStack(alignment: .leading) {
-                            Text(t.name)
+                            Text(t.displayName)
                             let out = store.outsideCount(of: t.id)
                             Text("\(t.sizeText)・\(tr("残り", "left")) \(store.notLoaded(of: t))"
                                  + (out > 0 ? tr("（うち外に出している \(out)）", " (\(out) taken out)") : ""))

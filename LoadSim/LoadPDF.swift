@@ -111,7 +111,7 @@ private struct LoadPDF: FileDocument {
                     if y + 26 > 794 { begin(); header() }
                     item.uiColor.setFill()
                     UIRectFill(CGRect(x: 35, y: y + 7, width: 11, height: 11))
-                    line(item.name, 52, y + 5, 132)
+                    line(item.displayName, 52, y + 5, 132)
                     line(item.sizeText, 187, y + 5, 155, 10)
                     line(Fmt.kg(item.weightKg), 345, y + 5, 83)
                     line(String(count), 431, y + 5, 46)

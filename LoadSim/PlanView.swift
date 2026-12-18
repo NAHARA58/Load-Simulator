@@ -285,7 +285,7 @@ struct CargoListView: View {
                     Image(systemName: t.parts != nil ? ContainerCategory.pallet.icon : (t.shape == .box ? "shippingbox.fill" : "cylinder.fill"))
                         .foregroundStyle(t.color).font(.title3)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(t.name).font(.headline).foregroundStyle(Theme.ink)
+                        Text(t.displayName).font(.headline).foregroundStyle(Theme.ink)
                         Text("\(t.sizeText)・\(Fmt.kg(t.weightKg))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -324,7 +324,7 @@ struct CargoListView: View {
                 .contentShape(Rectangle())
         }
         .disabled(delta > 0 ? t.quantity >= Limits.cargoQuantity : t.quantity <= 1)
-        .accessibilityLabel(t.name + tr(delta > 0 ? "を増やす" : "を減らす",
+        .accessibilityLabel(t.displayName + tr(delta > 0 ? "を増やす" : "を減らす",
                                        delta > 0 ? " increase quantity" : " decrease quantity"))
         .accessibilityValue(String(t.quantity))
     }

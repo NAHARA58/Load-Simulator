@@ -107,13 +107,13 @@ enum Catalog {
         let cargo: CargoType
     }
 
-    static func box(_ ja: String, _ en: String, _ l: Double, _ w: Double, _ h: Double, _ kg: Double,
+    static func box(_ label: CargoLabel, _ l: Double, _ w: Double, _ h: Double, _ kg: Double,
                     tip: Bool = false, stack: Bool = true) -> CargoType {
-        CargoType(name: tr(ja, en), lengthMM: l, widthMM: w, heightMM: h, weightKg: kg, quantity: 10,
+        CargoType(name: label.localized, lengthMM: l, widthMM: w, heightMM: h, weightKg: kg, quantity: 10,
                   allowTipping: tip, stackable: stack)
     }
-    static func cyl(_ ja: String, _ en: String, _ d: Double, _ h: Double, _ kg: Double, stack: Bool = false) -> CargoType {
-        CargoType(name: tr(ja, en), shape: .cylinder, lengthMM: d, widthMM: d, heightMM: h, weightKg: kg, quantity: 4,
+    static func cyl(_ label: CargoLabel, _ d: Double, _ h: Double, _ kg: Double, stack: Bool = false) -> CargoType {
+        CargoType(name: label.localized, shape: .cylinder, lengthMM: d, widthMM: d, heightMM: h, weightKg: kg, quantity: 4,
                   stackable: stack)
     }
 
@@ -123,23 +123,63 @@ enum Catalog {
         let drum = tr("缶・ドラム", "Cans & drums")
         let other = tr("その他", "Other")
         return [
-            CargoPreset(group: carton, cargo: box("段ボール 60サイズ", "Carton 60 size", 250, 200, 150, 2)),
-            CargoPreset(group: carton, cargo: box("段ボール 80サイズ", "Carton 80 size", 350, 250, 200, 5)),
-            CargoPreset(group: carton, cargo: box("段ボール 100サイズ", "Carton 100 size", 400, 300, 300, 10)),
-            CargoPreset(group: carton, cargo: box("段ボール 120サイズ", "Carton 120 size", 450, 350, 400, 15)),
-            CargoPreset(group: carton, cargo: box("段ボール 140サイズ", "Carton 140 size", 550, 450, 400, 20)),
-            CargoPreset(group: carton, cargo: box("段ボール 160サイズ", "Carton 160 size", 600, 500, 500, 25)),
-            CargoPreset(group: carton, cargo: box("みかん箱（約）", "Fruit box (approx.)", 450, 300, 250, 10)),
-            CargoPreset(group: bag, cargo: box("紙袋 25kg（粉体）", "Paper sack 25 kg (powder)", 700, 450, 130, 25, tip: false)),
-            CargoPreset(group: bag, cargo: box("米袋 30kg", "Rice sack 30 kg", 800, 450, 150, 30)),
-            CargoPreset(group: bag, cargo: box("フレコンバッグ 1t", "Bulk bag (FIBC) 1 t", 1000, 1000, 1000, 1000, stack: false)),
-            CargoPreset(group: drum, cargo: cyl("ドラム缶 200L", "Steel drum 200 L", 585, 880, 200)),
-            CargoPreset(group: drum, cargo: cyl("ドラム缶 100L", "Steel drum 100 L", 460, 670, 100)),
-            CargoPreset(group: drum, cargo: box("一斗缶 18L", "18 L square can", 238, 238, 349, 18)),
-            CargoPreset(group: drum, cargo: cyl("ペール缶 20L", "Pail 20 L", 300, 370, 20, stack: true)),
-            CargoPreset(group: other, cargo: box("ビールケース（大瓶）", "Beer crate (large bottles)", 470, 330, 290, 22)),
-            CargoPreset(group: other, cargo: box("折りたたみコンテナ 50L", "Folding crate 50 L", 530, 366, 310, 8)),
-            CargoPreset(group: other, cargo: box("IBCタンク 1000L", "IBC tote 1000 L", 1200, 1000, 1160, 1050, stack: false)),
+            CargoPreset(group: carton, cargo: box(.carton60, 250, 200, 150, 2)),
+            CargoPreset(group: carton, cargo: box(.carton80, 350, 250, 200, 5)),
+            CargoPreset(group: carton, cargo: box(.carton100, 400, 300, 300, 10)),
+            CargoPreset(group: carton, cargo: box(.carton120, 450, 350, 400, 15)),
+            CargoPreset(group: carton, cargo: box(.carton140, 550, 450, 400, 20)),
+            CargoPreset(group: carton, cargo: box(.carton160, 600, 500, 500, 25)),
+            CargoPreset(group: carton, cargo: box(.fruit, 450, 300, 250, 10)),
+            CargoPreset(group: bag, cargo: box(.powder, 700, 450, 130, 25, tip: false)),
+            CargoPreset(group: bag, cargo: box(.rice, 800, 450, 150, 30)),
+            CargoPreset(group: bag, cargo: box(.bulk, 1000, 1000, 1000, 1000, stack: false)),
+            CargoPreset(group: drum, cargo: cyl(.drum200, 585, 880, 200)),
+            CargoPreset(group: drum, cargo: cyl(.drum100, 460, 670, 100)),
+            CargoPreset(group: drum, cargo: box(.squareCan, 238, 238, 349, 18)),
+            CargoPreset(group: drum, cargo: cyl(.pail, 300, 370, 20, stack: true)),
+            CargoPreset(group: other, cargo: box(.beer, 470, 330, 290, 22)),
+            CargoPreset(group: other, cargo: box(.crate, 530, 366, 310, 8)),
+            CargoPreset(group: other, cargo: box(.tote, 1200, 1000, 1160, 1050, stack: false)),
         ]
     }
+}
+
+/// 旧バージョンでは追加したときの表示名だけが保存されている。
+enum CargoLabel: CaseIterable {
+    case carton60, carton80, carton100, carton120, carton140, carton160, fruit, powder, rice, bulk, drum200, drum100, squareCan, pail, beer, crate, tote, box, cylinder
+
+    var names: (ja: String, en: String) {
+        switch self {
+        case .carton60: return ("段ボール 60サイズ", "Carton 60 size")
+        case .carton80: return ("段ボール 80サイズ", "Carton 80 size")
+        case .carton100: return ("段ボール 100サイズ", "Carton 100 size")
+        case .carton120: return ("段ボール 120サイズ", "Carton 120 size")
+        case .carton140: return ("段ボール 140サイズ", "Carton 140 size")
+        case .carton160: return ("段ボール 160サイズ", "Carton 160 size")
+        case .fruit: return ("みかん箱（約）", "Fruit box (approx.)")
+        case .powder: return ("紙袋 25kg（粉体）", "Paper sack 25 kg (powder)")
+        case .rice: return ("米袋 30kg", "Rice sack 30 kg")
+        case .bulk: return ("フレコンバッグ 1t", "Bulk bag (FIBC) 1 t")
+        case .drum200: return ("ドラム缶 200L", "Steel drum 200 L")
+        case .drum100: return ("ドラム缶 100L", "Steel drum 100 L")
+        case .squareCan: return ("一斗缶 18L", "18 L square can")
+        case .pail: return ("ペール缶 20L", "Pail 20 L")
+        case .beer: return ("ビールケース（大瓶）", "Beer crate (large bottles)")
+        case .crate: return ("折りたたみコンテナ 50L", "Folding crate 50 L")
+        case .tote: return ("IBCタンク 1000L", "IBC tote 1000 L")
+        case .box: return ("四角柱", "Box")
+        case .cylinder: return ("円柱", "Cylinder")
+        }
+    }
+
+    var localized: String { tr(names.ja, names.en) }
+
+    static let byName: [String: CargoLabel] = {
+        var labels: [String: CargoLabel] = ["Drum 200 L": .drum200]
+        for label in allCases {
+            labels[label.names.ja] = label
+            labels[label.names.en] = label
+        }
+        return labels
+    }()
 }
