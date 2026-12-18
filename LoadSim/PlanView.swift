@@ -278,6 +278,57 @@ struct CargoListView: View {
     @State private var busy = false
     @State private var showContainerDetail = false
 
+    private func cargoRow(_ t: CargoType) -> some View {
+        HStack(spacing: 6) {
+            Button { editingID = t.id } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: t.parts != nil ? ContainerCategory.pallet.icon : (t.shape == .box ? "shippingbox.fill" : "cylinder.fill"))
+                        .foregroundStyle(t.color).font(.title3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t.name).font(.headline).foregroundStyle(Theme.ink)
+                        Text("\(t.sizeText)・\(Fmt.kg(t.weightKg))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            HStack(spacing: 0) {
+                quantityButton(t, delta: -1)
+                Text("\(t.quantity)")
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(minWidth: 24)
+                quantityButton(t, delta: 1)
+            }
+            .fixedSize()
+            .background(Theme.chip, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func quantityButton(_ t: CargoType, delta: Int) -> some View {
+        Button {
+            guard let index = store.cargo.firstIndex(where: { $0.id == t.id }) else { return }
+            let next = store.cargo[index].quantity + delta
+            guard (1...Limits.cargoQuantity).contains(next) else { return }
+            store.cargo[index].quantity = next
+            store.syncPlacedWithCargo()
+        } label: {
+            Image(systemName: delta > 0 ? "plus" : "minus")
+                .font(.body.bold())
+                .foregroundStyle(Theme.accent)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(delta > 0 ? t.quantity >= Limits.cargoQuantity : t.quantity <= 1)
+        .accessibilityLabel(t.name + tr(delta > 0 ? "を増やす" : "を減らす",
+                                       delta > 0 ? " increase quantity" : " decrease quantity"))
+        .accessibilityValue(String(t.quantity))
+    }
+
     var body: some View {
         List {
             if flow == .transportFirst {
@@ -303,19 +354,7 @@ struct CargoListView: View {
             }
             Section {
                 ForEach(store.cargo) { t in
-                    Button { editingID = t.id } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: t.parts != nil ? ContainerCategory.pallet.icon : (t.shape == .box ? "shippingbox.fill" : "cylinder.fill"))
-                                .foregroundStyle(t.color).font(.title3).frame(width: 30)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(t.name).font(.headline).foregroundStyle(Theme.ink)
-                                Text("\(t.sizeText)・\(Fmt.kg(t.weightKg))").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text("× \(t.quantity)").font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(Theme.accent)
-                                .padding(.horizontal, 9).padding(.vertical, 5).background(Theme.chip, in: Capsule())
-                        }
-                    }
+                    cargoRow(t)
                 }
                 .onDelete { idx in
                     store.cargo.remove(atOffsets: idx)
