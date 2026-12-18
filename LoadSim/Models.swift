@@ -146,6 +146,8 @@ struct CargoPart: Codable, Equatable {
     var hue: Double
     /// パレットの板（木の色で描く）
     var deck = false
+    /// 以前の保存データでは未指定（箱）
+    var cylinder: Bool? = nil
 }
 
 enum CargoShape: String, Codable, CaseIterable, Identifiable {
@@ -412,6 +414,8 @@ final class PlanStore: ObservableObject {
         let cargo: [CargoType]
         let placed: [Placed]
         let extras: [LoadUnit]
+        // パレットセットへ積み替えた場合だけ、積み替え後の荷物と一致すれば荷物一覧も戻す。
+        var replacement: [CargoType]? = nil
     }
     var snapshot: Snapshot {
         Snapshot(container: container, cargo: cargo, placed: placed, extras: extras)
@@ -420,19 +424,21 @@ final class PlanStore: ObservableObject {
     @Published private(set) var redoStack: [Snapshot] = []
 
     /// 変更の直前に呼ぶ（その時点の状態を「戻す」で戻れるように残す）
-    func record() {
-        undoStack.append(snapshot)
+    func record(replacingCargoWith replacement: [CargoType]? = nil) {
+        var previous = snapshot
+        previous.replacement = replacement
+        undoStack.append(previous)
         if undoStack.count > 50 { undoStack.removeFirst() }
         redoStack.removeAll()
     }
     func undo() {
         guard let s = undoStack.popLast() else { return }
-        redoStack.append(snapshot)
+        redoStack.append(inverse(of: s))
         apply(s)
     }
     func redo() {
         guard let s = redoStack.popLast() else { return }
-        undoStack.append(snapshot)
+        undoStack.append(inverse(of: s))
         apply(s)
     }
     /// 保存した積付状態を開く（元に戻す履歴は消す）
@@ -447,7 +453,14 @@ final class PlanStore: ObservableObject {
         redoStack.removeAll()
     }
 
+    private func inverse(of s: Snapshot) -> Snapshot {
+        var current = snapshot
+        if s.replacement == cargo { current.replacement = s.cargo }
+        return current
+    }
+
     private func apply(_ s: Snapshot) {
+        if s.replacement == cargo { cargo = s.cargo }
         container = s.container
         placed = s.placed
         // 切り替え前の追加車両も復元する。荷物の編集後は古い割当を使わない。

@@ -305,7 +305,7 @@ struct CargoListView: View {
                 ForEach(store.cargo) { t in
                     Button { editingID = t.id } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: t.shape == .box ? "shippingbox.fill" : "cylinder.fill")
+                            Image(systemName: t.parts != nil ? ContainerCategory.pallet.icon : (t.shape == .box ? "shippingbox.fill" : "cylinder.fill"))
                                 .foregroundStyle(t.color).font(.title3).frame(width: 30)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(t.name).font(.headline).foregroundStyle(Theme.ink)
@@ -358,7 +358,13 @@ struct CargoListView: View {
             .background(Theme.background)
         }
         .sheet(isPresented: $showPresets) {
-            CargoPresetPicker { c in
+            CargoPresetPicker(allowPalletSets: flow == .cargoFirst || store.container.category != .pallet,
+                              hasCargo: !store.cargo.isEmpty, onPickSet: { set, replace in
+                let cargo = (replace ? [] : store.cargo) + set.makeCargo()
+                store.record(replacingCargoWith: cargo)
+                store.cargo = cargo
+                store.syncPlacedWithCargo()
+            }) { c in
                 store.cargo.append(c)
                 editingID = c.id
             }

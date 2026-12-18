@@ -22,6 +22,9 @@ struct LoadView: View {
     @State private var palletName = ""
     @State private var confirmPalletOverwrite = false
     @State private var palletSavedMessage: String?
+    @State private var palletDraft: PalletSet?
+    @State private var savedSet: PalletSet?
+    @State private var loadingSet: PalletSet?
     @State private var busy = false
     /// 積みきれない荷物を運ぶのに、同じ輸送機器があと何台（基・枚）いるか
     @State private var extra: ExtraNeed?
@@ -67,19 +70,7 @@ struct LoadView: View {
                             .foregroundStyle(scene.multiSelect ? .white : Theme.ink)
                     }
                     .buttonStyle(.plain)
-                    // パレットに積んだ状態を、名前をつけて「その他」の荷物に登録
-                    if store.container.category == .pallet && !store.inside.isEmpty {
-                        Button { palletName = ""; askPalletName = true } label: {
-                            Label(tr("荷物として登録", "Save as cargo"), systemImage: "square.and.arrow.down")
-                                .font(.caption.bold())
-                                .lineLimit(1).minimumScaleFactor(0.7)
-                                .padding(.horizontal, 10)
-                                .frame(height: 36)
-                                .background(Theme.card, in: Capsule())
-                                .foregroundStyle(Theme.ink)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    palletRegistration
                     Spacer()
                     HStack(spacing: 10) {
                         // 左右だけ・上下だけ・自由に（3D AR Paint と同じ3つ）
@@ -112,9 +103,10 @@ struct LoadView: View {
                                                              set: { if !$0 { planSavedMessage = nil } })) {
             Button("OK", role: .cancel) {}
         }
-        .alert(tr("パレットごと荷物として登録", "Save the loaded pallet as cargo"), isPresented: $askPalletName) {
+        .alert(isSet ? tr("パレットセットを登録", "Save pallet set") : tr("パレットごと荷物として登録", "Save the loaded pallet as cargo"), isPresented: $askPalletName) {
             TextField(tr("例：A商品パレット", "e.g. Product A pallet"), text: $palletName)
-            Button(tr("登録", "Save")) { trySavePallet() }
+            Button(tr("登録", "Save")) { savePallet(overwrite: false) }
+                .disabled(palletName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button(tr("キャンセル", "Cancel"), role: .cancel) {}
         } message: {
             Text(palletSummary)
@@ -126,7 +118,16 @@ struct LoadView: View {
         }
         .alert(palletSavedMessage ?? "", isPresented: Binding(get: { palletSavedMessage != nil },
                                                                set: { if !$0 { palletSavedMessage = nil } })) {
-            Button("OK", role: .cancel) {}
+            if let set = savedSet, set.itemCount == store.totalCount {
+                Button(tr("輸送機器を選んで積む", "Choose transport and load")) { loadingSet = set }
+            }
+            Button(tr("閉じる", "Close"), role: .cancel) {}
+        }
+        .sheet(item: $loadingSet) { set in
+            ContainerPicker(onSelect: { spec in
+                autoPack(PackMode.saved, into: spec, palletSet: set)
+            }, excludePallets: true)
+                .environmentObject(store)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -244,53 +245,71 @@ struct LoadView: View {
 
     // MARK: - パレットごと荷物として登録
 
-    /// 積んだパレットを1個の荷物にしたもの（パレットの大きさ × 板の厚み＋積んだ高さ、重さは積んだ荷物の合計）
-    private var palletAsCargo: CargoType {
-        let c = store.container
-        let inside = store.inside
-        let l = max(c.lengthMM, inside.map(\.maxX).max() ?? 0)
-        let w = max(c.widthMM, inside.map(\.maxY).max() ?? 0)
-        let h = c.deckMM + (inside.map(\.maxZ).max() ?? 0)
-        // 中身の形：パレットの板と、積んだ荷物1個ずつ（色もそのまま）
-        var parts: [CargoPart] = []
-        if c.deckMM > 0 {
-            parts.append(CargoPart(x: 0, y: 0, z: 0, dx: c.lengthMM, dy: c.widthMM, dz: c.deckMM, hue: 0.08, deck: true))
+    @ViewBuilder
+    private var palletRegistration: some View {
+        let primary = store.container.category == .pallet && store.placed.contains { !$0.outside }
+        let count = store.extras.reduce(primary ? 1 : 0) { n, unit in
+            n + (unit.container.category == .pallet && unit.placed.contains { !$0.outside } ? 1 : 0)
         }
-        for p in inside {
-            parts.append(CargoPart(x: p.x, y: p.y, z: p.z + c.deckMM, dx: p.dx, dy: p.dy, dz: p.dz,
-                                   hue: store.type(p.typeID)?.hue ?? 0.5))
+        if count > 0 {
+            let label = Label(count > 1 ? tr("セット登録", "Save set") : tr("荷物として登録", "Save as cargo"),
+                              systemImage: "square.and.arrow.down")
+                .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.horizontal, 10).frame(height: 36)
+                .background(Theme.card, in: Capsule()).foregroundStyle(Theme.ink)
+            if count > 1 {
+                Menu {
+                    Button(tr("全\(count)枚をセットで登録", "Save all \(count) pallets as a set")) { preparePallet(all: true) }
+                    Button(tr("最初の1枚だけ登録", "Save only the first pallet")) { preparePallet(all: false) }
+                } label: { label }
+            } else {
+                Button { preparePallet(all: false) } label: { label }.buttonStyle(.plain)
+            }
         }
-        return CargoType(name: palletName.trimmingCharacters(in: .whitespaces),
-                         lengthMM: l.rounded(), widthMM: w.rounded(), heightMM: h.rounded(),
-                         weightKg: store.placedWeight, quantity: 1,
-                         allowTipping: false, stackable: false, parts: parts)
     }
+
+    private func preparePallet(all: Bool) {
+        let units = ([LoadUnit(container: store.container, placed: store.placed)] + store.extras)
+            .filter { $0.container.category == .pallet && $0.placed.contains { !$0.outside } }
+        palletDraft = PalletSet(units: all ? units : Array(units.prefix(1)), types: types)
+        savedSet = nil
+        palletName = ""
+        askPalletName = true
+    }
+
+    private var isSet: Bool { (palletDraft?.count ?? 0) > 1 }
 
     private var palletSummary: String {
-        let p = palletAsCargo
-        return tr("\(p.sizeText)・\(Fmt.kg(p.weightKg))（重さは積んだ荷物の合計。パレット自体の重さは含みません）を「その他」に登録します。",
-                  "Saves \(p.sizeText), \(Fmt.kg(p.weightKg)) (cargo only, without the pallet itself) to “Other”.")
-    }
-
-    private func trySavePallet() {
-        let name = palletName.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else {
-            palletSavedMessage = tr("名前を入力してください", "Please enter a name")
-            return
-        }
-        if SavedCargo.load().contains(where: { $0.name == name }) {
-            confirmPalletOverwrite = true
-        } else {
-            savePallet(overwrite: false)
-        }
+        guard let draft = palletDraft else { return "" }
+        let destination = isSet ? tr("パレットセット", "Pallet sets") : tr("その他", "Other")
+        return tr("\(draft.summary)\nパレットに載っている荷物だけを「\(destination)」に登録します。重量にパレット本体は含みません。",
+                  "\(draft.summary)\nOnly items on the selected pallets are saved to “\(destination)”. Weight excludes the pallets.")
     }
 
     private func savePallet(overwrite: Bool) {
-        let p = palletAsCargo
-        SavedCargo.register(p)
-        palletSavedMessage = overwrite
-            ? tr("「\(p.name)」を上書き登録しました", "Updated “\(p.name)”")
-            : tr("「\(p.name)」を「その他」に登録しました", "Saved “\(p.name)” to Other")
+        guard var draft = palletDraft, draft.count > 0 else { return }
+        draft.name = palletName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !draft.name.isEmpty else { return }
+        if isSet {
+            do {
+                guard try PalletSetArchive.register(draft, overwrite: overwrite) else {
+                    confirmPalletOverwrite = true
+                    return
+                }
+                savedSet = draft
+                palletSavedMessage = tr("「\(draft.name)」を「荷物を追加」の「パレットセット」に登録しました",
+                                        "Saved “\(draft.name)” to Add cargo → Pallet sets")
+            } catch {
+                palletSavedMessage = tr("パレットセットを保存できませんでした", "Could not save the pallet set.")
+            }
+        } else if let cargo = draft.makeCargo().first {
+            if !overwrite && SavedCargo.load().contains(where: { $0.name == draft.name }) {
+                confirmPalletOverwrite = true
+                return
+            }
+            SavedCargo.register(cargo)
+            palletSavedMessage = tr("「\(draft.name)」を「その他」に登録しました", "Saved “\(draft.name)” to Other")
+        }
     }
 
     private func stat(_ title: String, _ value: String, _ color: Color) -> some View {
@@ -725,21 +744,24 @@ struct LoadView: View {
 
     // MARK: - 処理
 
-    private func autoPack(_ mode: PackMode, into target: ContainerSpec? = nil) {
+    private func autoPack(_ mode: PackMode, into target: ContainerSpec? = nil, palletSet: PalletSet? = nil) {
         guard !busy else { return }
         UserDefaults.standard.set(mode.rawValue, forKey: "packMode")
         let before = store.snapshot
         let container = target ?? before.container
-        let packer = Packer(container: container, types: types, mode: mode)
+        let cargo = palletSet?.makeCargo() ?? before.cargo
+        let byID = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
+        let packer = Packer(container: container, types: byID, mode: mode)
         busy = true
         extra = nil
         Task.detached(priority: .userInitiated) {
             // 追加車両と外に出した分を含め、元の荷物一覧から一度だけ積み直す。
-            let result = packer.pack(before.cargo)
+            let result = packer.pack(cargo)
             await MainActor.run {
                 defer { busy = false }
                 guard before == store.snapshot else { return }
-                store.record()
+                store.record(replacingCargoWith: palletSet == nil ? nil : cargo)
+                if palletSet != nil { store.cargo = cargo }
                 if let target {
                     if target.category == .custom { store.customContainer = target }
                     store.container = target

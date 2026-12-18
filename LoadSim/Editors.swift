@@ -94,6 +94,7 @@ struct ContainerPicker: View {
     var onSelect: ((ContainerSpec) -> Void)? = nil
     /// true：ホームから画面遷移で開いた（戻るボタンでこの画面に戻れる）。false：シートで開いた
     var pushed = false
+    var excludePallets = false
     @State private var category: ContainerCategory = .truck
     // フリーの登録
     @State private var savedTransports = SavedTransport.load()
@@ -102,7 +103,9 @@ struct ContainerPicker: View {
     @State private var confirmOverwrite = false
     @State private var savedMessage: String?
 
-    private var categories: [ContainerCategory] { group?.categories ?? ContainerCategory.allCases }
+    private var categories: [ContainerCategory] {
+        (group?.categories ?? ContainerCategory.allCases).filter { !excludePallets || $0 != .pallet }
+    }
 
     var body: some View {
         if pushed {
@@ -371,13 +374,24 @@ enum SavedCargo {
 // MARK: - 荷物を選ぶ・編集する
 
 struct CargoPresetPicker: View {
+    let allowPalletSets: Bool
+    let hasCargo: Bool
+    let onPickSet: (PalletSet, Bool) -> Void
     let onPick: (CargoType) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var saved = SavedCargo.load()
+    @State private var sets: [PalletSet] = []
+    @State private var archiveError = false
 
     var body: some View {
         NavigationStack {
             List {
+                if allowPalletSets && !sets.isEmpty {
+                    PalletSetSection(sets: $sets, archiveError: $archiveError, hasCargo: hasCargo) { set, replace in
+                        onPickSet(set, replace)
+                        dismiss()
+                    }
+                }
                 Section(tr("自分で作る", "Make your own")) {
                     Button {
                         pick(CargoType(name: tr("四角柱", "Box"), lengthMM: 500, widthMM: 400, heightMM: 300, weightKg: 10, quantity: 10, custom: true))
@@ -418,6 +432,14 @@ struct CargoPresetPicker: View {
             .themedList()
             .navigationTitle(tr("荷物を追加", "Add cargo"))
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                guard allowPalletSets else { return }
+                do { sets = try PalletSetArchive.load() }
+                catch { archiveError = true }
+            }
+            .alert(tr("パレットセットを読み書きできませんでした", "Could not access pallet sets."), isPresented: $archiveError) {
+                Button("OK", role: .cancel) {}
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("閉じる", "Close")) { dismiss() } } }
         }
     }
@@ -446,6 +468,55 @@ struct CargoPresetPicker: View {
         n.hue = Double.random(in: 0...1)
         onPick(n)
         dismiss()
+    }
+}
+
+private struct PalletSetSection: View {
+    @Binding var sets: [PalletSet]
+    @Binding var archiveError: Bool
+    let hasCargo: Bool
+    let onPick: (PalletSet, Bool) -> Void
+    @State private var pending: PalletSet?
+
+    var body: some View {
+        Section {
+            ForEach(sets) { set in
+                Button {
+                    if hasCargo { pending = set } else { onPick(set, false) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: ContainerCategory.pallet.icon).foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(set.name).font(.headline).foregroundStyle(Theme.ink)
+                            Text(set.summary).font(.caption).foregroundStyle(Theme.muted)
+                        }
+                    }
+                }
+            }
+            .onDelete { indices in
+                var updated = sets
+                updated.remove(atOffsets: indices)
+                do {
+                    try PalletSetArchive.save(updated)
+                    sets = updated
+                } catch { archiveError = true }
+            }
+        } header: {
+            Text(tr("パレットセット", "Pallet sets"))
+        } footer: {
+            Text(tr("積み付けたまま1枚ずつ積み込みます。左にスワイプで削除できます。",
+                    "Each pallet stays intact. Swipe left to delete a set."))
+        }
+        .confirmationDialog(pending?.name ?? "", isPresented: Binding(
+            get: { pending != nil }, set: { if !$0 { pending = nil } }
+        ), titleVisibility: .visible, presenting: pending) { set in
+            Button(tr("今の荷物と入れ替える", "Replace current cargo"), role: .destructive) { onPick(set, true) }
+            Button(tr("今の荷物に追加する", "Add to current cargo")) { onPick(set, false) }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        } message: { set in
+            Text(tr("\(set.summary)\n元の荷物が入力済みの場合は、二重に積まないように入れ替えてください。",
+                    "\(set.summary)\nIf the original items are already listed, replace them to avoid counting them twice."))
+        }
     }
 }
 

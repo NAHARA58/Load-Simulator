@@ -418,7 +418,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return g
     }
 
-    /// パレットごと登録した荷物：中身の形を小さな箱の集まりで描く（向きが元のままか、水平に90°回した場合だけ）
+    /// パレットごと登録した荷物：板と中の荷物をまとめて描く
     private func partsNode(_ p: Placed, type t: CargoType) -> SCNNode? {
         guard t.shape == .box, let parts = t.parts, !parts.isEmpty, abs(p.dz - t.heightMM) < 1 else { return nil }
         let rotated: Bool
@@ -438,10 +438,21 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 : UIColor(hue: part.hue, saturation: 0.5, brightness: 0.9, alpha: 1)
             m.lightingModel = .physicallyBased
             m.roughness.contents = 0.8
-            let g = SCNBox(width: CGFloat(dx / 1000), height: CGFloat(part.dz / 1000), length: CGFloat(dy / 1000),
-                           chamferRadius: CGFloat(min(dx, dy, part.dz) / 1000 * 0.03))
-            g.materials = [m]
-            let c = SCNNode(geometry: g)
+            let c = SCNNode()
+            if part.cylinder == true {
+                let upright = abs(dx - dy) < 1
+                let alongX = abs(dy - part.dz) < 1
+                let diameter = upright ? dx : part.dz
+                let height = upright ? part.dz : (alongX ? dx : dy)
+                c.geometry = SCNCylinder(radius: CGFloat(diameter / 2000), height: CGFloat(height / 1000))
+                if !upright {
+                    c.eulerAngles = alongX ? SCNVector3(0, 0, Float.pi / 2) : SCNVector3(Float.pi / 2, 0, 0)
+                }
+            } else {
+                c.geometry = SCNBox(width: CGFloat(dx / 1000), height: CGFloat(part.dz / 1000), length: CGFloat(dy / 1000),
+                                    chamferRadius: CGFloat(min(dx, dy, part.dz) / 1000 * 0.03))
+            }
+            c.geometry?.materials = [m]
             // 親（荷物の中心）からの位置
             c.position = SCNVector3(Float((x + dx / 2 - p.dx / 2) / 1000),
                                     Float((part.z + part.dz / 2 - p.dz / 2) / 1000),
@@ -886,7 +897,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         let color = valid ? Theme.accentUI : UIColor.systemRed
         for p in items {
             guard let t = store.type(p.typeID) else { continue }
-            let n = makeNode(p, type: t)
+            // ドラッグ中の影は外形だけなので、毎フレーム全パーツを生成しない。
+            let n = t.parts == nil ? makeNode(p, type: t) : SCNNode()
+            n.position = scenePos(p)
             n.name = nil   // 荷物として当たり判定されないように
             let m = SCNMaterial()
             m.diffuse.contents = color.withAlphaComponent(0.5)
