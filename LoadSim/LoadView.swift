@@ -85,7 +85,7 @@ struct LoadView: View {
             .padding(.vertical, 8)
         }
         .allowsHitTesting(!busy)
-        .navigationTitle(store.container.name)
+        .navigationTitle("")
         .alert(tr("積付状態を保存", "Save this plan"), isPresented: $askPlanName) {
             TextField(tr("名前", "Name"), text: $planName)
             Button(tr("保存", "Save")) { trySavePlan() }
@@ -131,6 +131,16 @@ struct LoadView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // 操作ボタンの間に輸送機器名が収まらなければ、文字の断片を残さない。
+            ToolbarItem(placement: .principal) {
+                ViewThatFits(in: .horizontal) {
+                    Text(store.container.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Color.clear.frame(width: 0, height: 1)
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 PlanSaveMenu(scene: scene) {
                     planName = store.container.name + " " + Date().formatted(date: .numeric, time: .shortened)
@@ -141,6 +151,7 @@ struct LoadView: View {
                 Button { scene.selected = nil; showTransportPicker = true } label: { Image(systemName: "box.truck") }
                     .disabled(busy)
                     .accessibilityLabel(tr("輸送機器を変更", "Change transport"))
+                    .accessibilityValue(store.container.name)
                 Button { store.undo(); scene.selected = nil } label: { Image(systemName: "arrow.uturn.backward") }
                     .disabled(busy || store.undoStack.isEmpty)
                     .accessibilityLabel(tr("戻す", "Undo"))
