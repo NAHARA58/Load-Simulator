@@ -43,7 +43,7 @@ struct LoadView: View {
 
     private var types: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }) }
 
-    var body: some View {
+    private var loadingScreen: some View {
         ZStack(alignment: .top) {
             SceneContainerView(controller: scene)
                 .ignoresSafeArea(edges: .bottom)
@@ -204,15 +204,20 @@ struct LoadView: View {
             })
                 .environmentObject(store)
         }
-        .alert(tr("寸法を入力", "Enter size") + " (" + DisplayUnits.Quantity.length.symbol + ")",
+    }
+
+    var body: some View {
+        let unit = DisplayUnits.Quantity.length.symbol
+        let title = tr("寸法を入力", "Enter size") + " (" + unit + ")"
+        return loadingScreen.alert(title,
                isPresented: Binding(get: { editingSize != nil }, set: { if !$0 { editingSize = nil } })) {
-            TextField(DisplayUnits.Quantity.length.symbol, text: $sizeInput).keyboardType(.decimalPad)
+            TextField(unit, text: $sizeInput).keyboardType(.decimalPad)
             Button("OK") { if let f = editingSize { applySize(f) }; editingSize = nil }
             Button(tr("キャンセル", "Cancel"), role: .cancel) { editingSize = nil }
         } message: {
             if let f = editingSize {
                 let r = sizeRange(f)
-                Text(tr("\(Fmt.mm(r.lowerBound))〜\(Fmt.mm(r.upperBound)) \(DisplayUnits.Quantity.length.symbol)", "\(Fmt.mm(r.lowerBound))–\(Fmt.mm(r.upperBound)) \(DisplayUnits.Quantity.length.symbol)"))
+                Text(Fmt.mm(r.lowerBound) + tr("〜", "–") + Fmt.length(r.upperBound))
             }
         }
     }
