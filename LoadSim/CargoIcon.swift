@@ -67,7 +67,6 @@ struct CargoIcon: View {
         Image("SquareCan")
             .resizable()
             .scaledToFit()
-            .foregroundStyle(Theme.ink)
     }
 
     private var pail: some View {
