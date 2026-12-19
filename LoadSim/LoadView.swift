@@ -401,13 +401,17 @@ struct LoadView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                Button { store.takeAllOut(); scene.selected = nil } label: {
+                Button {
+                    store.takeAllOut()
+                    scene.visibleCargoID = nil
+                    scene.message = nil
+                } label: {
                     Label(tr("全部出す", "All out"), systemImage: "tray.and.arrow.up")
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .frame(height: 30)
                 }
                 .buttonStyle(.bordered)
-                .disabled(store.inside.isEmpty)
+                .disabled(store.inside.isEmpty && store.extrasTotal == 0)
                 Button { showUnplaced = true } label: {
                     Label(tr("未積載", "Not loaded"), systemImage: "tray")
                         .lineLimit(1).minimumScaleFactor(0.7)
@@ -696,7 +700,7 @@ struct LoadView: View {
             }
             let done = units
             await MainActor.run {
-                store.extras.append(contentsOf: done)
+                store.appendLoadedUnits(done)
                 busy = false
             }
         }
@@ -713,7 +717,7 @@ struct LoadView: View {
                 if placed.isEmpty {
                     scene.message = tr("その輸送機器には入りませんでした", "Nothing fits that transport")
                 } else {
-                    store.extras.append(LoadUnit(container: spec, placed: placed))
+                    store.appendLoadedUnits([LoadUnit(container: spec, placed: placed)])
                 }
                 busy = false
             }

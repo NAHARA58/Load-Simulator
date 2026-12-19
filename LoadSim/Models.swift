@@ -623,19 +623,61 @@ final class PlanStore: ObservableObject {
         return moved
     }
 
-    /// 全部外に出す（種類ごとにまとめて並べる）
+    /// 全車両を一度に空にする。追加した機器は自動積込で再利用する。
     func takeAllOut() {
-        guard !placed.isEmpty else { return }
+        guard !inside.isEmpty || extrasTotal > 0 else { return }
         record()
-        var counts: [UUID: Int] = [:]
-        for p in placed { counts[p.typeID, default: 0] += 1 }
+        let all = placed + extras.flatMap(\.placed)
+        var remaining = Dictionary(grouping: all, by: \.typeID).mapValues(\.count)
         let list: [CargoType] = cargo.compactMap { t in
-            guard let n = counts[t.id], n > 0 else { return nil }
-            var c = t; c.quantity = n; c.allowTipping = false; return c
+            guard let n = remaining[t.id] else { return nil }
+            var c = t
+            c.quantity = n
+            c.allowTipping = false
+            return c
         }
-        let r = Packer(container: stagingArea, types: typeMap).pack(list)
-        placed = r.placed.map { var q = $0; q.y += stagingOffsetY; q.outside = true; return q }
+        let result = Packer(container: stagingArea, types: typeMap).pack(list)
+        var outside = result.placed.map { p in
+            remaining[p.typeID, default: 0] -= 1
+            var q = p
+            q.y += stagingOffsetY
+            q.outside = true
+            return q
+        }
+        // 大型の追加車両の荷物など、仮置き場に収まらない分も外の地面に並べる。
+        var nextY = (outside.map(\.maxY).max() ?? stagingOffsetY) + Self.outsideGap
+        for var q in all where remaining[q.typeID, default: 0] > 0 {
+            remaining[q.typeID, default: 0] -= 1
+            q.x = 0
+            q.y = nextY
+            q.z = 0
+            q.home = nil
+            q.outside = true
+            outside.append(q)
+            nextY = q.maxY
+        }
+        extras = extras.map { unit in
+            var empty = unit
+            empty.placed = []
+            return empty
+        }
+        placed = outside
     }
+
+    /// 外に出した荷物を追加車両に積んだら、同じ個数を仮置き場から除く。
+    func appendLoadedUnits(_ units: [LoadUnit]) {
+        guard !units.isEmpty else { return }
+        record()
+        var moved = Dictionary(grouping: units.flatMap(\.placed), by: \.typeID).mapValues(\.count)
+        let rest = placed.filter { p in
+            guard p.outside, moved[p.typeID, default: 0] > 0 else { return true }
+            moved[p.typeID, default: 0] -= 1
+            return false
+        }
+        if rest.count != placed.count { placed = Placed.dropOutside(rest) }
+        extras.append(contentsOf: units)
+    }
+
     func placedCount(of id: UUID) -> Int { placed.filter { $0.typeID == id }.count }
     func remaining(of t: CargoType) -> Int { max(0, t.quantity - placedCount(of: t.id)) }
     /// 外に出している個数
