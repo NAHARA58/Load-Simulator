@@ -71,13 +71,10 @@ struct CargoIcon: View {
     }
 
     private var pail: some View {
-        ZStack {
-            Ellipse().stroke(lineWidth: 1.8).frame(width: 17, height: 17).offset(y: -3)
-            UnevenRoundedRectangle(bottomLeadingRadius: 6, bottomTrailingRadius: 6)
-                .frame(width: 18, height: 16).offset(y: 3)
-            Capsule().frame(width: 22, height: 3).offset(y: -5)
-            Capsule().fill(.white.opacity(0.8)).frame(width: 16, height: 1.5).offset(y: -2)
-        }
+        Image("PailCan")
+            .renderingMode(.original)
+            .resizable()
+            .scaledToFit()
     }
 
     private var crate: some View {
