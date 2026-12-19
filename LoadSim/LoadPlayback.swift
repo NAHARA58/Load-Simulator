@@ -4,7 +4,6 @@ import SwiftUI
 struct LoadPlayback: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var scene = SceneController()
     @State private var unitIndex = 0
     @State private var step = 0
@@ -73,7 +72,7 @@ struct LoadPlayback: View {
                     continue
                 }
                 step += 1
-                scene.showSteps(step, duration: reduceMotion ? 0 : 0.65 / speed)
+                scene.showSteps(step)
                 try await Task.sleep(for: .seconds(1 / speed))
             }
         } catch { return } // 一時停止または画面を閉じたとき

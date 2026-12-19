@@ -146,24 +146,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
     }
 
-    func showSteps(_ count: Int, duration: Double = 0) {
+    func showSteps(_ count: Int) {
         guard (0...previewNodes.count).contains(count) else { return }
-        if visibleCount > 0 { previewNodes[visibleCount - 1].removeAnimation(forKey: "arrival") }
         if count < visibleCount {
             for node in previewNodes[count..<visibleCount] { node.isHidden = true }
         } else {
             for node in previewNodes[visibleCount..<count] { node.isHidden = false }
-        }
-        if duration > 0, count == visibleCount + 1 {
-            let node = previewNodes[count - 1]
-            let arrival = CABasicAnimation(keyPath: "position")
-            var start = node.position
-            start.y += Float(H / 1000) + 0.05
-            arrival.fromValue = NSValue(scnVector3: start)
-            arrival.toValue = NSValue(scnVector3: node.position)
-            arrival.duration = duration
-            arrival.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            node.addAnimation(arrival, forKey: "arrival")
         }
         visibleCount = count
     }
