@@ -208,7 +208,7 @@ private final class BoxMeter: NSObject, ObservableObject, ARSessionDelegate {
                     heightMM: mm.rounded(), weightKg: 0, quantity: 1, custom: true)
             }
         } else {
-            guard let query = view.raycastQuery(from: center, allowing: .existingPlaneInfinite, alignment: .horizontal),
+            guard let query = view.raycastQuery(from: center, allowing: .existingPlaneGeometry, alignment: .horizontal),
                   let hit = view.session.raycast(query).first else { return nil }
             let p = hit.worldTransform.columns.3
             point = SIMD3<Float>(p.x, p.y, p.z)
