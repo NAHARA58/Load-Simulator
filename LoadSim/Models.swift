@@ -149,6 +149,7 @@ struct CargoPart: Codable, Equatable {
     /// 以前の保存データでは未指定（箱）
     var cylinder: Bool? = nil
     var bulkBag: Bool? = nil
+    var drum: Bool? = nil
 }
 
 enum CargoShape: String, Codable, CaseIterable, Identifiable {
@@ -183,6 +184,7 @@ struct CargoType: Codable, Identifiable, Equatable {
     // nil は旧データまたは既定名。利用者が編集した名前は言語を変えても保持する。
     var nameEdited: Bool? = nil
     var bulkBag: Bool? = nil
+    var drum: Bool? = nil
     var isBulkBag: Bool {
         if let bulkBag { return bulkBag }
         // 旧版の標準フレコン。既存の積付位置と底面寸法が変わらない場合のみ。
@@ -193,6 +195,7 @@ struct CargoType: Codable, Identifiable, Equatable {
 
     // 名前を編集・複製しても元の荷姿を表示する。
     var iconLabel: String? = nil
+    var isDrum: Bool { cargoLabel == .drum100 || cargoLabel == .drum200 }
     var cargoLabel: CargoLabel? {
         if let iconLabel { return CargoLabel.byName[iconLabel] }
         return nameEdited == true || custom == true || parts != nil ? nil : CargoLabel.byName[name]

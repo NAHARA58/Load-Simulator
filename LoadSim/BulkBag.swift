@@ -32,32 +32,7 @@ enum BulkBagModel {
             (1, -0.1), (0.97, 0.21), (0.91, 0.31), (0.77, 0.36),
             (0.29, 0.4), (0.17, 0.43), (0.22, 0.47), (0, 0.47)
         ]
-        let steps = 48
-        var vertices: [SCNVector3] = []
-        var normals: [SCNVector3] = []
-        var indices: [Int32] = []
-        for (i, point) in profile.enumerated() {
-            let prev = profile[max(0, i - 1)]
-            let next = profile[min(profile.count - 1, i + 1)]
-            let dr = (next.0 - prev.0) * Float(radius)
-            let dy = (next.1 - prev.1) * Float(height)
-            let length = hypot(dr, dy)
-            for j in 0..<steps {
-                let angle = Float(j) * 2 * Float.pi / Float(steps)
-                let x = cos(angle), z = sin(angle)
-                let r = point.0 * Float(radius) * (0.99 + 0.01 * cos(12 * angle))
-                vertices.append(SCNVector3(r * x, point.1 * Float(height), r * z))
-                normals.append(SCNVector3(dy * x / length, -dr / length, dy * z / length))
-                if i > 0 {
-                    let a = Int32((i - 1) * steps + j)
-                    let b = Int32((i - 1) * steps + (j + 1) % steps)
-                    let c = a + Int32(steps), d = b + Int32(steps)
-                    indices += [a, c, b, b, c, d]
-                }
-            }
-        }
-        return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
-                           elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+        return CargoSurface.revolve(profile, radius: radius, height: height, ripple: 0.01)
     }
 
     // 吊りベルトも指定寸法の内側に収める。SceneKit の単位は m。
@@ -75,5 +50,50 @@ enum BulkBagModel {
             strap.position = SCNVector3(0.37 * d * sin(angle), 0.38 * h, 0.37 * d * cos(angle))
             node.addChildNode(strap)
         }
+    }
+}
+
+enum CargoSurface {
+    // 上下端を内側に丸め、積み重ねても縁の法線に沿って明暗が付くようにする。
+    static func drum(radius: CGFloat, height: CGFloat) -> SCNGeometry {
+        let bevel = min(radius * 2, height) * 0.035
+        let r = Float(bevel / radius)
+        let h = Float(bevel / height)
+        let bottom: [(Float, Float)] = [
+            (0, -0.5), (1 - r, -0.5), (1 - 0.29 * r, -0.5 + 0.29 * h),
+            (1, -0.5 + h), (1, -0.5 + 2 * h)
+        ]
+        let top = bottom.reversed().map { ($0.0, -$0.1) }
+        return revolve(bottom + top, radius: radius, height: height, ripple: 0)
+    }
+
+    static func revolve(_ profile: [(Float, Float)], radius: CGFloat, height: CGFloat,
+                        ripple: Float) -> SCNGeometry {
+        let steps = 48
+        var vertices: [SCNVector3] = []
+        var normals: [SCNVector3] = []
+        var indices: [Int32] = []
+        for (i, point) in profile.enumerated() {
+            let prev = profile[max(0, i - 1)]
+            let next = profile[min(profile.count - 1, i + 1)]
+            let dr = (next.0 - prev.0) * Float(radius)
+            let dy = (next.1 - prev.1) * Float(height)
+            let length = hypot(dr, dy)
+            for j in 0..<steps {
+                let angle = Float(j) * 2 * Float.pi / Float(steps)
+                let x = cos(angle), z = sin(angle)
+                let r = point.0 * Float(radius) * (1 - ripple + ripple * cos(12 * angle))
+                vertices.append(SCNVector3(r * x, point.1 * Float(height), r * z))
+                normals.append(SCNVector3(dy * x / length, -dr / length, dy * z / length))
+                if i > 0 {
+                    let a = Int32((i - 1) * steps + j)
+                    let b = Int32((i - 1) * steps + (j + 1) % steps)
+                    let c = a + Int32(steps), d = b + Int32(steps)
+                    indices += [a, c, b, b, c, d]
+                }
+            }
+        }
+        return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+                           elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
     }
 }

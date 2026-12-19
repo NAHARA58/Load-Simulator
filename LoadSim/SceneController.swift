@@ -441,7 +441,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if abs(p.dx - p.dy) < 1 { height = CGFloat(p.dz / 1000) }
             else if abs(p.dy - p.dz) < 1 { height = CGFloat(p.dx / 1000) }
             else { height = CGFloat(p.dy / 1000) }
-            g = t.isBulkBag ? BulkBagModel.body(radius: r, height: height) : SCNCylinder(radius: r, height: height)
+            if t.isBulkBag {
+                g = BulkBagModel.body(radius: r, height: height)
+            } else if t.isDrum {
+                g = CargoSurface.drum(radius: r, height: height)
+            } else {
+                g = SCNCylinder(radius: r, height: height)
+            }
         } else {
             g = SCNBox(width: CGFloat(p.dx / 1000), height: CGFloat(p.dz / 1000), length: CGFloat(p.dy / 1000),
                        chamferRadius: CGFloat(min(p.dx, p.dy, p.dz) / 1000 * 0.03))
@@ -477,9 +483,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 let alongX = abs(dy - part.dz) < 1
                 let diameter = upright ? dx : part.dz
                 let height = upright ? part.dz : (alongX ? dx : dy)
+                // 旧セットには荷姿の区別がないため、既定のドラム缶寸法で判定。
+                let standardDrum = (diameter == 585 && height == 880) || (diameter == 460 && height == 670)
                 if part.bulkBag == true {
                     c.geometry = BulkBagModel.body(radius: CGFloat(diameter / 2000), height: CGFloat(height / 1000))
                     BulkBagModel.addLoops(to: c, diameter: diameter, height: height)
+                } else if part.drum ?? standardDrum {
+                    c.geometry = CargoSurface.drum(radius: CGFloat(diameter / 2000), height: CGFloat(height / 1000))
                 } else {
                     c.geometry = SCNCylinder(radius: CGFloat(diameter / 2000), height: CGFloat(height / 1000))
                 }
