@@ -4,6 +4,7 @@ import SwiftUI
 struct LoadView: View {
     @EnvironmentObject var store: PlanStore
     @StateObject private var scene = SceneController()
+    @State private var showPlayback = false
     @State private var showUnplaced = false
     @State private var showPackOptions = false
     /// 積み方の条件を開く前の設定（変わっていたら閉じたときに積み直す）
@@ -187,6 +188,9 @@ struct LoadView: View {
                 .environmentObject(store)
         }
         .onChange(of: store.container) { _, _ in scene.sync() }
+        .fullScreenCover(isPresented: $showPlayback) {
+            LoadPlayback(store: store)
+        }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
         .sheet(isPresented: $showPackOptions, onDismiss: {
             // 条件を変えて「完了」したら、確認画面に戻った時点で積み直す
@@ -223,6 +227,12 @@ struct LoadView: View {
             stat(tr("個数", "Items"), "\(store.inside.count) / \(store.totalCount)", left > 0 ? .orange : .white)
             stat(tr("重量", "Weight"), "\(Fmt.kg(store.placedWeight))\n\(Fmt.pct(wRatio))", wRatio > 1 ? Color(red: 1, green: 0.51, blue: 0.48) : .white)
             stat(tr("容積率", "Volume"), Fmt.pct(vRatio), .white)
+            Button { showPlayback = true } label: {
+                Image(systemName: "play.circle.fill").font(.title)
+                    .foregroundStyle(.white).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(tr("積付手順を再生", "Play loading sequence"))
+            .disabled(store.inside.isEmpty && store.extrasTotal == 0)
         }
         .padding(8)
         .frame(maxWidth: .infinity)

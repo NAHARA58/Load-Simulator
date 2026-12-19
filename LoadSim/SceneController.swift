@@ -125,9 +125,52 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     // MARK: - 座標変換（入れ物の mm → シーンの m。入れ物の中心を原点に）
 
-    private var L: Double { store?.container.lengthMM ?? 1000 }
-    private var W: Double { store?.container.widthMM ?? 1000 }
-    private var H: Double { store?.container.heightMM ?? 1000 }
+    // 再生専用のコントローラには PlanStore を接続しない。
+    private var previewContainer: ContainerSpec?
+    private var previewNodes: [SCNNode] = []
+    private var visibleCount = 0
+
+    func preparePlayback(_ unit: LoadUnit, types: [UUID: CargoType]) {
+        previewContainer = unit.container
+        centerOrigin(unit.container)
+        buildContainer(unit.container)
+        resetCamera()
+        cargoRoot.childNodes.forEach { $0.removeFromParentNode() }
+        visibleCount = 0
+        previewNodes = unit.placed.map { p in
+            guard let type = types[p.typeID] else { return SCNNode() }
+            let node = makeNode(p, type: type)
+            node.isHidden = true
+            cargoRoot.addChildNode(node)
+            return node
+        }
+    }
+
+    func showSteps(_ count: Int, duration: Double = 0) {
+        guard (0...previewNodes.count).contains(count) else { return }
+        if visibleCount > 0 { previewNodes[visibleCount - 1].removeAnimation(forKey: "arrival") }
+        if count < visibleCount {
+            for node in previewNodes[count..<visibleCount] { node.isHidden = true }
+        } else {
+            for node in previewNodes[visibleCount..<count] { node.isHidden = false }
+        }
+        if duration > 0, count == visibleCount + 1 {
+            let node = previewNodes[count - 1]
+            let arrival = CABasicAnimation(keyPath: "position")
+            var start = node.position
+            start.y += Float(H / 1000) + 0.05
+            arrival.fromValue = NSValue(scnVector3: start)
+            arrival.toValue = NSValue(scnVector3: node.position)
+            arrival.duration = duration
+            arrival.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            node.addAnimation(arrival, forKey: "arrival")
+        }
+        visibleCount = count
+    }
+
+    private var L: Double { (previewContainer ?? store?.container)?.lengthMM ?? 1000 }
+    private var W: Double { (previewContainer ?? store?.container)?.widthMM ?? 1000 }
+    private var H: Double { (previewContainer ?? store?.container)?.heightMM ?? 1000 }
 
     private func scenePos(_ p: Placed) -> SCNVector3 {
         SCNVector3(origin.x + Float((p.x + p.dx / 2) / 1000),
@@ -711,6 +754,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
+        guard previewContainer == nil else { return }
         let pt = g.location(in: view)
         if let id = hitCargo(at: pt) {
             if multiSelect {
@@ -1075,6 +1119,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     @objc private func panned(_ g: UIPanGestureRecognizer) {
+        if previewContainer != nil {
+            let delta = g.translation(in: view)
+            orbit(dx: delta.x, dy: delta.y)
+            g.setTranslation(.zero, in: view)
+            return
+        }
         guard let store else { return }
         let pt = g.location(in: view)
         switch g.state {
