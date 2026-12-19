@@ -390,11 +390,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             mat.diffuse.contents = UIColor(white: 0.9, alpha: 0.18)
             mat.isDoubleSided = true
             mat.writesToDepthBuffer = false
+            // 内寸いっぱいの荷物と同一面にならないよう、描画用の薄い壁だけを外へずらす。
+            let gap: Float = 0.003
             let planes: [(CGFloat, CGFloat, SCNVector3, SCNVector3)] = [
-                (CGFloat(w), CGFloat(h), SCNVector3(-l / 2, h / 2, 0), SCNVector3(0, Float.pi / 2, 0)),  // 奥
-                (CGFloat(l), CGFloat(h), SCNVector3(0, h / 2, -w / 2), SCNVector3(0, 0, 0)),            // 左
-                (CGFloat(l), CGFloat(h), SCNVector3(0, h / 2, w / 2), SCNVector3(0, 0, 0)),             // 右
-                (CGFloat(l), CGFloat(w), SCNVector3(0, h, 0), SCNVector3(-Float.pi / 2, 0, 0)),         // 天井
+                (CGFloat(w), CGFloat(h), SCNVector3(-l / 2 - gap, h / 2, 0), SCNVector3(0, Float.pi / 2, 0)),  // 奥
+                (CGFloat(l), CGFloat(h), SCNVector3(0, h / 2, -w / 2 - gap), SCNVector3(0, 0, 0)),            // 左
+                (CGFloat(l), CGFloat(h), SCNVector3(0, h / 2, w / 2 + gap), SCNVector3(0, 0, 0)),             // 右
+                (CGFloat(l), CGFloat(w), SCNVector3(0, h + gap, 0), SCNVector3(-Float.pi / 2, 0, 0)),         // 天井
             ]
             for (a, b, pos, rot) in planes {
                 let p = SCNPlane(width: a, height: b)
@@ -541,7 +543,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     private func updateHighlight() {
         for (id, n) in nodes {
-            n.opacity = (selection.isEmpty || selection.contains(id)) ? 1 : 0.55
+            // 密着した箱を半透明で重ねると視点によって描画順が変わる。
+            // 通常の面は不透明のまま、選択した荷物の発光で区別する。
+            n.isHidden = false
             // パレットごとの荷物（中身の形つき）は、中の箱をまとめて光らせる
             if n.geometry == nil {
                 for c in n.childNodes {
@@ -1163,7 +1167,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 let f = surfacePoint(pt, excluding: selection)
                 dragGrabOffset = SIMD2(p.x + p.dx / 2 - f.x, p.y + p.dy / 2 - f.y)
                 slots = buildSlots(dx: p.dx, dy: p.dy, excluding: selection)
-                for q in groupOriginal { nodes[q.id]?.opacity = 0.35 }
+                for q in groupOriginal { nodes[q.id]?.isHidden = true }
                 showGhost(groupOriginal, valid: true)
                 return
             }
@@ -1173,8 +1177,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             let f = surfacePoint(pt, excluding: [id])
             dragGrabOffset = SIMD2(p.x + p.dx / 2 - f.x, p.y + p.dy / 2 - f.y)
             slots = buildSlots(dx: p.dx, dy: p.dy, excluding: [id])
-            // 本物はその場で薄くし、動かすのは影だけ（離したら影の場所に置く）
-            nodes[id]?.opacity = 0.35
+            // 元の荷物と影を同じ位置に重ねず、移動中は影だけを描画する
+            nodes[id]?.isHidden = true
             showGhost([p], valid: true)
         case .changed:
             if cameraPanning {
@@ -1234,7 +1238,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 groupOriginal = []
                 groupCurrent = []
                 message = nil
-                updateHighlight()   // 薄くした本物を元に戻す（位置は store の変更で作り直される）
+                updateHighlight()   // 非表示にした荷物を元に戻す（位置は store の変更で作り直される）
                 return
             }
             if resizeCorner != nil { resizeEnded(); return }
