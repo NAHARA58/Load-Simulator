@@ -278,6 +278,43 @@ struct CargoListView: View {
     @State private var busy = false
     @State private var showContainerDetail = false
 
+    private func duplicateCargo(_ id: UUID) {
+        guard let index = store.cargo.firstIndex(where: { $0.id == id }) else { return }
+        var copy = store.cargo[index]
+        copy.id = UUID()
+        let base = copy.displayName + tr("のコピー", " copy")
+        let names = Set(store.cargo.map(\.displayName))
+        var name = base
+        var number = 2
+        while names.contains(name) {
+            name = "\(base) \(number)"
+            number += 1
+        }
+        copy.displayName = name
+        store.cargo.insert(copy, at: index + 1)
+    }
+
+    private func deleteCargo(_ indices: IndexSet) {
+        store.cargo.remove(atOffsets: indices)
+        store.syncPlacedWithCargo()
+    }
+
+    private func cargoActions(_ t: CargoType) -> some View {
+        Group {
+            Button { duplicateCargo(t.id) } label: {
+                Label(tr("複製", "Duplicate"), systemImage: "doc.on.doc")
+            }
+            .tint(Theme.accent)
+            Button(role: .destructive) {
+                if let index = store.cargo.firstIndex(where: { $0.id == t.id }) {
+                    deleteCargo(IndexSet(integer: index))
+                }
+            } label: {
+                Label(tr("削除", "Delete"), systemImage: "trash")
+            }
+        }
+    }
+
     private func cargoRow(_ t: CargoType) -> some View {
         HStack(spacing: 6) {
             Button { editingID = t.id } label: {
@@ -355,11 +392,10 @@ struct CargoListView: View {
             Section {
                 ForEach(store.cargo) { t in
                     cargoRow(t)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) { cargoActions(t) }
+                        .contextMenu { cargoActions(t) }
                 }
-                .onDelete { idx in
-                    store.cargo.remove(atOffsets: idx)
-                    store.syncPlacedWithCargo()
-                }
+                .onDelete(perform: deleteCargo)
                 Button { showPresets = true } label: {
                     Label(tr("荷物を追加", "Add cargo"), systemImage: "plus.circle.fill")
                 }
