@@ -286,6 +286,7 @@ struct CargoListView: View {
     @EnvironmentObject var store: PlanStore
     let flow: CargoFlow
     @Binding var path: [Route]
+    @State private var confirmDeleteAll = false
     @State private var measuring = false
     @State private var showPresets = false
     @State private var editingID: UUID?
@@ -433,7 +434,25 @@ struct CargoListView: View {
             ContainerDetailSheet().environmentObject(store)
         }
         .navigationTitle(tr("荷物の入力", "Cargo"))
-        .toolbar { EditButton() }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { confirmDeleteAll = true } label: {
+                    Image(systemName: "trash")
+                }
+                .accessibilityLabel(tr("荷物をすべて削除", "Delete all cargo"))
+                .disabled(store.cargo.isEmpty || busy)
+                EditButton()
+            }
+        }
+        .alert(tr("荷物をすべて削除しますか？", "Delete all cargo?"), isPresented: $confirmDeleteAll) {
+            Button(tr("すべて削除", "Delete all"), role: .destructive) {
+                deleteCargo(IndexSet(integersIn: store.cargo.indices))
+            }
+            Button(tr("キャンセル", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(tr("一覧の荷物（合計 \(store.totalCount) 個）を削除します。保存済みの積付状態や登録済みの荷物は残ります。",
+                    "All \(store.totalCount) items will be removed from this list. Saved plans and cargo presets will be kept."))
+        }
         .safeAreaInset(edge: .bottom) {
             Button {
                 if flow == .transportFirst { packAndShow() } else { path.append(.proposal) }
