@@ -360,6 +360,7 @@ struct CargoListView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
+        .buttonRepeatBehavior(.enabled)
         .disabled(delta > 0 ? t.quantity >= Limits.cargoQuantity : t.quantity <= 1)
         .accessibilityLabel(t.displayName + tr(delta > 0 ? "を増やす" : "を減らす",
                                        delta > 0 ? " increase quantity" : " decrease quantity"))
@@ -393,7 +394,6 @@ struct CargoListView: View {
                 ForEach(store.cargo) { t in
                     cargoRow(t)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) { cargoActions(t) }
-                        .contextMenu { cargoActions(t) }
                 }
                 .onDelete(perform: deleteCargo)
                 Button { showPresets = true } label: {
