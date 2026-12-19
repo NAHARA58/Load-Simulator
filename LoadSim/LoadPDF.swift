@@ -8,33 +8,93 @@ struct PlanSaveMenu: View {
     let save: () -> Void
     @State private var document: LoadPDF?
     @State private var exporting = false
-    @State private var failed = false
+    @State private var sharedPDF: SharedPDF?
+    @State private var errorMessage: String?
+
+    private func preparePDF(share: Bool) {
+        do {
+            guard !scene.view.bounds.isEmpty else { throw CocoaError(.fileWriteUnknown) }
+            let pdf = LoadPDF(store: store, image: scene.view.snapshot())
+            if share {
+                sharedPDF = try SharedPDF(data: pdf.data)
+            } else {
+                document = pdf
+                exporting = true
+            }
+        } catch {
+            errorMessage = share ? tr("PDFを共有できませんでした", "Could not share PDF")
+                                 : tr("PDFを保存できませんでした", "Could not save PDF")
+        }
+    }
 
     var body: some View {
         Menu {
             Button(action: save) {
                 Label(tr("積付状態を保存", "Save this plan"), systemImage: "tray.and.arrow.down")
             }
-            Button {
-                guard !scene.view.bounds.isEmpty else { failed = true; return }
-                document = LoadPDF(store: store, image: scene.view.snapshot())
-                exporting = true
-            } label: {
+            Button { preparePDF(share: true) } label: {
+                Label(tr("PDFを共有", "Share PDF"), systemImage: "square.and.arrow.up")
+            }
+            Button { preparePDF(share: false) } label: {
                 Label(tr("PDFを書き出す", "Export PDF"), systemImage: "doc.richtext")
             }
         } label: {
             Image(systemName: "square.and.arrow.down")
         }
-        .accessibilityLabel(tr("保存・PDF出力", "Save or export PDF"))
+        .accessibilityLabel(tr("保存・PDF共有", "Save or share PDF"))
         .fileExporter(isPresented: $exporting, document: document, contentType: .pdf,
                       defaultFilename: tr("積付図", "Load plan")) { result in
-            if case .failure = result { failed = true }
+            if case .failure = result { errorMessage = tr("PDFを保存できませんでした", "Could not save PDF") }
             document = nil
         }
-        .alert(tr("PDFを保存できませんでした", "Could not save PDF"), isPresented: $failed) {
+        .sheet(item: $sharedPDF) { file in
+            PDFShareSheet(file: file) { error in
+                sharedPDF = nil
+                if error != nil { errorMessage = tr("PDFを共有できませんでした", "Could not share PDF") }
+            }
+        }
+        .alert(errorMessage ?? "", isPresented: Binding(
+            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+        )) {
             Button("OK") {}
         }
     }
+}
+
+/// 共有先がファイル名と形式を認識できるよう、共有中だけ専用の一時ファイルを保持。
+private final class SharedPDF: Identifiable {
+    let url: URL
+
+    init(data: Data) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        url = directory.appendingPathComponent(tr("積付図.pdf", "Load plan.pdf"))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+}
+
+private struct PDFShareSheet: UIViewControllerRepresentable {
+    let file: SharedPDF
+    let finish: (Error?) -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, error in
+            DispatchQueue.main.async { finish(error) }
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 private struct LoadPDF: FileDocument {
