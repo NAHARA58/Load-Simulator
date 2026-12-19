@@ -142,29 +142,9 @@ struct ContainerPicker: View {
                                 Button {
                                     use(c)
                                 } label: {
-                                    HStack(spacing: 8) {
-                                        TransportThumbnail(spec: c)
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            HStack {
-                                                Text(c.name).font(.headline).foregroundStyle(Theme.ink)
-                                                Spacer()
-                                                if store.container.id == c.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
-                                            }
-                                            ViewThatFits(in: .horizontal) {
-                                                HStack(spacing: 4) {
-                                                    sizeAndWeight(c)
-                                                    Spacer(minLength: 2)
-                                                    accuracyLabel(c)
-                                                }
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    sizeAndWeight(c)
-                                                    accuracyLabel(c)
-                                                }
-                                            }
-                                            .foregroundStyle(.secondary)
-                                        }
-                                    }
+                                    transportRow(c, selected: store.container.id == c.id, showAccuracy: true)
                                 }
+                                .listRowInsets(transportInsets)
                             }
                         } footer: {
                             Text(footer)
@@ -203,16 +183,38 @@ struct ContainerPicker: View {
         onPicked?()
     }
 
-    private func sizeAndWeight(_ spec: ContainerSpec) -> some View {
-        let size = spec.sizeText.replacingOccurrences(of: " × ", with: "×")
-        return Text(size + "・" + Fmt.kg(spec.maxLoadKg))
-            .font(.caption.monospacedDigit())
-            .lineLimit(1)
-            .minimumScaleFactor(0.65)
+    private var transportInsets: EdgeInsets {
+        EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
     }
 
-    private func accuracyLabel(_ spec: ContainerSpec) -> some View {
-        Text(spec.accuracy.label).font(.caption2).foregroundStyle(spec.accuracy.color)
+    private func transportRow(_ spec: ContainerSpec, selected: Bool, showAccuracy: Bool) -> some View {
+        let size = spec.sizeText.replacingOccurrences(of: " × ", with: "×")
+        let details = size + "・" + Fmt.kg(spec.maxLoadKg)
+        return HStack(spacing: 5) {
+            VStack(spacing: 0) {
+                TransportThumbnail(spec: spec)
+                if showAccuracy {
+                    Text(spec.accuracy.label).font(.caption2).foregroundStyle(spec.accuracy.color)
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 3) {
+                    Text(spec.name).font(.headline).foregroundStyle(Theme.ink)
+                    Spacer(minLength: 0)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    Text(details).fixedSize(horizontal: true, vertical: false)
+                    Text(details.replacingOccurrences(of: Locale.current.groupingSeparator ?? " ", with: ""))
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private var footer: String {
@@ -290,14 +292,9 @@ struct ContainerPicker: View {
                     if onSelect == nil { store.customContainer = c }
                     use(c)
                 } label: {
-                    HStack(spacing: 8) {
-                        TransportThumbnail(spec: t)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(t.name).font(.headline).foregroundStyle(Theme.ink)
-                            sizeAndWeight(t).foregroundStyle(.secondary)
-                        }
-                    }
+                    transportRow(t, selected: false, showAccuracy: false)
                 }
+                .listRowInsets(transportInsets)
             }
             .onDelete { idx in
                 savedTransports.remove(atOffsets: idx)
