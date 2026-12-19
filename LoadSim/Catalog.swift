@@ -80,6 +80,10 @@ enum Catalog {
                       lengthMM: 3587, widthMM: 2323, heightMM: 2232, maxLoadKg: 5000, accuracy: .standard),
         ContainerSpec(id: "jr-20d", category: .jrContainer, nameJa: "12ft 20D形（背高・両側開き）", nameEn: "12 ft type 20D (tall, both sides open)",
                       lengthMM: 3647, widthMM: 2275, heightMM: 2354, maxLoadKg: 5000, accuracy: .standard),
+        // JR貨物 https://www.jrfreight.co.jp/service/container#20-ft-container
+        ContainerSpec(id: "jr-20ft", category: .jrContainer, nameJa: "20ft 30C・30D形（側面・妻面開き）", nameEn: "20 ft type 30C / 30D (side + end open)",
+                      lengthMM: 6007, widthMM: 2328, heightMM: 2178, maxLoadKg: 8800, accuracy: .standard,
+                      noteJa: "一部区間での限定運用です。", noteEn: "Available on selected routes only."),
         ContainerSpec(id: "jr-31ft", category: .jrContainer, nameJa: "31ft 48A・49A形（ウイング）", nameEn: "31 ft type 48A / 49A (wing)",
                       lengthMM: 9240, widthMM: 2350, heightMM: 2210, maxLoadKg: 13800, accuracy: .standard),
 
