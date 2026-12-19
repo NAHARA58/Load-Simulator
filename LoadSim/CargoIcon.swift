@@ -64,9 +64,15 @@ struct CargoIcon: View {
     }
 
     private var can: some View {
-        Image("SquareCan")
-            .resizable()
-            .scaledToFit()
+        ZStack {
+            Image("SquareCanBody")
+                .resizable()
+                .scaledToFit()
+            Image("SquareCan")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(.white)
+        }
     }
 
     private var pail: some View {
