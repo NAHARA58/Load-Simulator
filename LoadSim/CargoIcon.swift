@@ -72,7 +72,6 @@ struct CargoIcon: View {
 
     private var pail: some View {
         Image("PailCan")
-            .renderingMode(.original)
             .resizable()
             .scaledToFit()
     }
