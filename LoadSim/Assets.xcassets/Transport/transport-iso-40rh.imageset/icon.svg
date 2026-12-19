@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="82" viewBox="0 -10 256 82">
+<g stroke="#111111" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round" fill="white">
+<rect x="35.34" y="15.57" width="185.33" height="40.86" rx="1"/>
+<polyline points="55.34 36.0 55.34 50.0"/>
+<polyline points="51.34 48.0 55.34 44.0 59.34 48.0"/>
+<polyline points="55.34 36.0 67.46 43.0"/>
+<polyline points="63.73 45.46 62.26 40.0 67.73 38.54"/>
+<polyline points="55.34 36.0 67.46 29.0"/>
+<polyline points="67.73 33.46 62.26 32.0 63.73 26.54"/>
+<polyline points="55.34 36.0 55.34 22.0"/>
+<polyline points="59.34 24.0 55.34 28.0 51.34 24.0"/>
+<polyline points="55.34 36.0 43.21 29.0"/>
+<polyline points="46.94 26.54 48.41 32.0 42.94 33.46"/>
+<polyline points="55.34 36.0 43.21 43.0"/>
+<polyline points="42.94 38.54 48.41 40.0 46.94 45.46"/>
+<polyline points="75.34 21.57 75.34 50.43"/>
+<polyline points="87.34 21.57 87.34 50.43"/>
+<polyline points="99.34 21.57 99.34 50.43"/>
+<polyline points="111.34 21.57 111.34 50.43"/>
+<polyline points="123.34 21.57 123.34 50.43"/>
+<polyline points="135.34 21.57 135.34 50.43"/>
+<polyline points="147.34 21.57 147.34 50.43"/>
+<polyline points="159.34 21.57 159.34 50.43"/>
+<polyline points="171.34 21.57 171.34 50.43"/>
+<polyline points="183.34 21.57 183.34 50.43"/>
+<polyline points="195.34 21.57 195.34 50.43"/>
+<polyline points="207.34 21.57 207.34 50.43"/>
+<rect x="34.34" y="14.57" width="5" height="5" rx="1"/>
+<rect x="34.34" y="52.43" width="5" height="5" rx="1"/>
+<rect x="216.66" y="14.57" width="5" height="5" rx="1"/>
+<rect x="216.66" y="52.43" width="5" height="5" rx="1"/>
+</g>
+</svg>

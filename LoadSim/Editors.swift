@@ -142,19 +142,32 @@ struct ContainerPicker: View {
                                 Button {
                                     use(c)
                                 } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack {
-                                            Text(c.name).font(.headline).foregroundStyle(Theme.ink)
-                                            Spacer()
-                                            if store.container.id == c.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
+                                    HStack(spacing: 8) {
+                                        TransportThumbnail(spec: c)
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack {
+                                                Text(c.name).font(.headline).foregroundStyle(Theme.ink)
+                                                Spacer()
+                                                if store.container.id == c.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
+                                            }
+                                            ViewThatFits(in: .horizontal) {
+                                                HStack(spacing: 4) {
+                                                    Text(c.sizeText + "・" + Fmt.kg(c.maxLoadKg))
+                                                    Spacer(minLength: 2)
+                                                    Text(c.accuracy.label).font(.caption2).foregroundStyle(c.accuracy.color)
+                                                }
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(c.sizeText)
+                                                    HStack {
+                                                        Text(Fmt.kg(c.maxLoadKg))
+                                                        Spacer()
+                                                        Text(c.accuracy.label).font(.caption2).foregroundStyle(c.accuracy.color)
+                                                    }
+                                                }
+                                            }
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
                                         }
-                                        HStack {
-                                            Text(c.sizeText).font(.caption.monospacedDigit())
-                                            Text("・\(Fmt.kg(c.maxLoadKg))").font(.caption.monospacedDigit())
-                                            Spacer()
-                                            Text(c.accuracy.label).font(.caption2).foregroundStyle(c.accuracy.color)
-                                        }
-                                        .foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -234,7 +247,10 @@ struct ContainerPicker: View {
                 Label(tr("この寸法を登録", "Save this size"), systemImage: "square.and.arrow.down")
             }
         } header: {
-            Text(tr("内寸を入力", "Enter inner size"))
+            HStack {
+                TransportThumbnail(spec: store.customContainer)
+                Text(tr("内寸を入力", "Enter inner size"))
+            }
         } footer: {
             Text(Limits.note)
         }
@@ -267,10 +283,13 @@ struct ContainerPicker: View {
                     if onSelect == nil { store.customContainer = c }
                     use(c)
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(t.name).font(.headline).foregroundStyle(Theme.ink)
-                        Text("\(t.sizeText)・\(Fmt.kg(t.maxLoadKg))")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        TransportThumbnail(spec: t)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t.name).font(.headline).foregroundStyle(Theme.ink)
+                            Text("\(t.sizeText)・\(Fmt.kg(t.maxLoadKg))")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }

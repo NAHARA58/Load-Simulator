@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="82" viewBox="0 -10 256 82">
+<g stroke="#111111" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round" fill="white">
+<rect x="87.88" y="10.11" width="80.23" height="51.79" rx="1"/>
+<polyline points="128 10.11 128 61.89"/>
+<polyline points="94.88 15.11 94.88 56.89"/>
+<polyline points="92.88 48.89 96.88 48.89"/>
+<polyline points="119 15.11 119 56.89"/>
+<polyline points="117 48.89 121 48.89"/>
+<polyline points="137 15.11 137 56.89"/>
+<polyline points="135 48.89 139 48.89"/>
+<polyline points="161.12 15.11 161.12 56.89"/>
+<polyline points="159.12 48.89 163.12 48.89"/>
+</g>
+</svg>

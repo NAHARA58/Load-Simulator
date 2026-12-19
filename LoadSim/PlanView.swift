@@ -375,7 +375,10 @@ struct CargoListView: View {
                     Button { showContainerDetail = true } label: {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                Label(store.container.name, systemImage: store.container.category.icon)
+                                HStack {
+                                    TransportThumbnail(spec: store.container)
+                                    Text(store.container.name)
+                                }
                                     .foregroundStyle(.primary)
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
@@ -541,10 +544,10 @@ struct ProposalView: View {
 
     private func row(_ c: ContainerSpec, recommended: Bool, missing: Int) -> some View {
         HStack(spacing: 10) {
-            TransportIcon(group: TransportGroup.of(c.category)).frame(width: 40, height: 32)
+            TransportThumbnail(spec: c)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(c.name).font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(c.name).font(.headline).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                     if recommended {
                         Text(tr("おすすめ", "Best")).font(.caption2).bold()
                             .padding(.horizontal, 6).padding(.vertical, 2)
@@ -609,7 +612,10 @@ struct ContainerDetailSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Label(store.container.name, systemImage: store.container.category.icon)
+                    HStack {
+                        TransportThumbnail(spec: store.container)
+                        Text(store.container.name)
+                    }
                     ContainerInfoRows(spec: store.container)
                 }
                 Section(tr("数値を調整", "Adjust numbers")) {

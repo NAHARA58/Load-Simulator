@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="82" viewBox="0 -10 256 82">
+<g stroke="#111111" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round" fill="white">
+<rect x="84.4" y="17.9" width="87.2" height="36.21" rx="1"/>
+<polyline points="104.4 36.0 104.4 50.0"/>
+<polyline points="100.4 48.0 104.4 44.0 108.4 48.0"/>
+<polyline points="104.4 36.0 116.52 43.0"/>
+<polyline points="112.79 45.46 111.33 40.0 116.79 38.54"/>
+<polyline points="104.4 36.0 116.52 29.0"/>
+<polyline points="116.79 33.46 111.33 32.0 112.79 26.54"/>
+<polyline points="104.4 36.0 104.4 22.0"/>
+<polyline points="108.4 24.0 104.4 28.0 100.4 24.0"/>
+<polyline points="104.4 36.0 92.28 29.0"/>
+<polyline points="96.01 26.54 97.47 32.0 92.01 33.46"/>
+<polyline points="104.4 36.0 92.28 43.0"/>
+<polyline points="92.01 38.54 97.47 40.0 96.01 45.46"/>
+<polyline points="124.4 23.9 124.4 48.1"/>
+<polyline points="136.4 23.9 136.4 48.1"/>
+<polyline points="148.4 23.9 148.4 48.1"/>
+<polyline points="160.4 23.9 160.4 48.1"/>
+<rect x="83.4" y="16.9" width="5" height="5" rx="1"/>
+<rect x="83.4" y="50.1" width="5" height="5" rx="1"/>
+<rect x="167.6" y="16.9" width="5" height="5" rx="1"/>
+<rect x="167.6" y="50.1" width="5" height="5" rx="1"/>
+</g>
+</svg>

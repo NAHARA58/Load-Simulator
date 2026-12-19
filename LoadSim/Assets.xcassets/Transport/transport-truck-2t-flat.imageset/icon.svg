@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="82" viewBox="0 -10 256 82">
+<g stroke="#111111" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round" fill="white">
+<rect x="85.42" y="32" width="56.16" height="9" rx="1"/>
+<polyline points="87.42 42 87.42 46 170.58 46 170.58 42 87.42 42"/>
+<polyline points="144.58 45 144.58 16 162.58 16 170.58 32 170.58 45 144.58 45"/>
+<polyline points="148.58 21 159.58 21 165.58 32 148.58 32 148.58 21"/>
+<circle cx="160.58" cy="48" r="6"/>
+<circle cx="100.02" cy="48" r="6"/>
+</g>
+</svg>
