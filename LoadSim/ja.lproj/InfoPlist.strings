@@ -1,1 +1,2 @@
 "CFBundleDisplayName" = "積付シミュレーター";
+"NSCameraUsageDescription" = "荷物の寸法をARで計測するためにカメラを使用します。";

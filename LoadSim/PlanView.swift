@@ -273,6 +273,7 @@ struct CargoListView: View {
     @EnvironmentObject var store: PlanStore
     let flow: CargoFlow
     @Binding var path: [Route]
+    @State private var measuring = false
     @State private var showPresets = false
     @State private var editingID: UUID?
     @State private var busy = false
@@ -403,6 +404,9 @@ struct CargoListView: View {
                 Button { showPresets = true } label: {
                     Label(tr("荷物を追加", "Add cargo"), systemImage: "plus.circle.fill")
                 }
+                Button { measuring = true } label: {
+                    Label(tr("ARで計測して追加", "Measure and add with AR"), systemImage: "arkit")
+                }
             } header: {
                 Text(tr("荷物", "Cargo"))
             } footer: {
@@ -411,6 +415,9 @@ struct CargoListView: View {
             }
         }
         .themedList()
+        .fullScreenCover(isPresented: $measuring) {
+            CargoMeasureView { store.cargo.append($0) }
+        }
         .sheet(isPresented: $showContainerDetail) {
             ContainerDetailSheet().environmentObject(store)
         }
