@@ -776,6 +776,26 @@ struct LoadView: View {
         Task.detached(priority: .userInitiated) {
             // 追加車両と外に出した分を含め、元の荷物一覧から一度だけ積み直す。
             let result = packer.pack(cargo)
+            // 積み方だけの変更では追加済みの機器を維持し、各台の残りを次に渡す。
+            var remaining = result.unplaced
+            let extras = (target == nil && palletSet == nil ? before.extras : []).map { unit in
+                var updated = unit
+                let pending = cargo.compactMap { item -> CargoType? in
+                    guard let count = remaining[item.id], count > 0 else { return nil }
+                    var copy = item
+                    copy.quantity = count
+                    return copy
+                }
+                if pending.isEmpty {
+                    updated.placed = []
+                } else {
+                    let next = Packer(container: unit.container, types: byID, mode: mode,
+                                      options: packer.options).pack(pending)
+                    updated.placed = next.placed
+                    remaining = next.unplaced
+                }
+                return updated
+            }
             await MainActor.run {
                 defer { busy = false }
                 guard before == store.snapshot else { return }
@@ -786,7 +806,7 @@ struct LoadView: View {
                     store.container = target
                     scene.containerSelected = false
                 }
-                if !store.extras.isEmpty { store.extras = [] }
+                if store.extras != extras { store.extras = extras }
                 store.placed = result.placed
                 lastAutoLoad = store.snapshot
                 scene.selected = nil
