@@ -1044,7 +1044,7 @@ private struct CargoLegend: View {
             .foregroundStyle(Theme.ink)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .onChange(of: totals) { _, newCounts in
+            .onChange(of: totals, initial: true) { _, newCounts in
                 if let filter, newCounts[filter] == nil { self.filter = nil }
             }
         }
