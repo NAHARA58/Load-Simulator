@@ -215,35 +215,36 @@ struct Packer {
         var touched = 0.0
         // 奥（x の小さい側）と手前
         for (face, isMin) in [(c.x, true), (c.maxX, false)] {
-            if (isMin && face < 0.5) || (!isMin && face > L - 0.5) { touched += c.dy; continue }
+            if container.category != .pallet, (isMin && face < 0.5) || (!isMin && face > L - 0.5) { touched += c.dy; continue }
             let s = near.filter { abs((isMin ? $0.maxX : $0.x) - face) < 0.5 }.reduce(0) { $0 + span(c.y, c.maxY, $1.y, $1.maxY) }
             touched += min(c.dy, s)
         }
         // 左右（y）
         for (face, isMin) in [(c.y, true), (c.maxY, false)] {
-            if (isMin && face < 0.5) || (!isMin && face > W - 0.5) { touched += c.dx; continue }
+            if container.category != .pallet, (isMin && face < 0.5) || (!isMin && face > W - 0.5) { touched += c.dx; continue }
             let s = near.filter { abs((isMin ? $0.maxY : $0.y) - face) < 0.5 }.reduce(0) { $0 + span(c.x, c.maxX, $1.x, $1.maxX) }
             touched += min(c.dx, s)
         }
         return touched / (2 * (c.dx + c.dy))
     }
 
-    /// 荷物全体をまとめて動かし、重さの重心が入れ物の床の真ん中に一番近づくようにする（はみ出さない範囲で）
+    /// パレットは荷物全体の外形の中心、それ以外は重さの重心が入れ物の床の真ん中に一番近づくようにする（はみ出さない範囲で）
     private func centered(_ placed: [Placed]) -> [Placed] {
         guard !placed.isEmpty else { return placed }
         let minX = placed.map(\.x).min()!, maxX = placed.map(\.maxX).max()!
         let minY = placed.map(\.y).min()!, maxY = placed.map(\.maxY).max()!
         let total = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
         let gx: Double, gy: Double
-        if total > 0 {
+        if container.category != .pallet && total > 0 {
             gx = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.x + $1.dx / 2) } / total
             gy = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.y + $1.dy / 2) } / total
         } else {
             gx = (minX + maxX) / 2; gy = (minY + maxY) / 2
         }
-        let sx = min(max(L / 2 - gx, -minX), L - maxX).rounded(.towardZero)
-        let sy = min(max(W / 2 - gy, -minY), W - maxY).rounded(.towardZero)
-        guard abs(sx) > 0.5 || abs(sy) > 0.5 else { return placed }
+        let pallet = container.category == .pallet
+        let sx = pallet ? L / 2 - gx : min(max(L / 2 - gx, -minX), L - maxX).rounded(.towardZero)
+        let sy = pallet ? W / 2 - gy : min(max(W / 2 - gy, -minY), W - maxY).rounded(.towardZero)
+        guard sx != 0 || sy != 0 else { return placed }
         return placed.map { var p = $0; p.x += sx; p.y += sy; return p }
     }
 

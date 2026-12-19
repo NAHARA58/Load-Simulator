@@ -73,14 +73,13 @@ struct PalletPattern {
                     let pu = Double(p) * u, qv = Double(q) * v
                     let maxR = min(cap, Int((L - pu) / v)), maxS = min(cap, Int((W - qv) / u))
                     guard maxR >= 1, maxS >= 1 else { continue }
-                    // 左下と右上がぶつからない
-                    if 2 * pu > L + 0.5 && 2 * qv > W + 0.5 { continue }
                     for r in stride(from: maxR, through: 1, by: -1) {
                         let rv = Double(r) * v
                         for s in stride(from: maxS, through: 1, by: -1) {
                             let su = Double(s) * u
-                            // 右下と左上がぶつからない
-                            if rv > pu + 0.5 && 2 * su > W + 0.5 { continue }
+                            // 4ブロックの外形を箱の寸法で決める。中央の空き面積は
+                            // |pu - rv| × |qv - su|。どちらかの辺が揃う配置だけを使う。
+                            guard abs(pu - rv) < 1e-6 || abs(qv - su) < 1e-6 else { continue }
                             let n = 2 * (p * q + r * s)
                             if n <= (best?.count ?? 0) { break }
                             var rs: [R] = []
@@ -89,9 +88,9 @@ struct PalletPattern {
                             for i in 0..<r { for j in 0..<s {            // 右下（v 向き）
                                 rs.append(R(x: pu + Double(i) * v, y: Double(j) * u, dx: v, dy: u)) } }
                             for i in 0..<p { for j in 0..<q {            // 右上（u 向き）
-                                rs.append(R(x: L - pu + Double(i) * u, y: W - qv + Double(j) * v, dx: u, dy: v)) } }
+                                rs.append(R(x: rv + Double(i) * u, y: su + Double(j) * v, dx: u, dy: v)) } }
                             for i in 0..<r { for j in 0..<s {            // 左上（v 向き）
-                                rs.append(R(x: Double(i) * v, y: W - su + Double(j) * u, dx: v, dy: u)) } }
+                                rs.append(R(x: Double(i) * v, y: qv + Double(j) * u, dx: v, dy: u)) } }
                             if valid(rs) && interlocks(rs) { best = rs }
                         }
                     }
@@ -122,10 +121,34 @@ struct PalletPattern {
 
     // MARK: 段の位置合わせ
 
-    /// 段をパレットの真ん中に寄せる
+    /// 端数の段は箱の向きを保ち、手前の箱に当たるまで各軸で詰める。
+    func compactTop(_ layer: [R], count: Int) -> [R] {
+        var boxes = Array(layer.prefix(count))
+        for (axis, depth, cross, span) in [(\R.x, \R.dx, \R.y, \R.dy),
+                                           (\R.y, \R.dy, \R.x, \R.dx)] {
+            boxes.sort { $0[keyPath: axis] < $1[keyPath: axis] }
+            for i in boxes.indices {
+                let box = boxes[i]
+                var edge = 0.0
+                for other in boxes[..<i] {
+                    let overlap = min(box[keyPath: cross] + box[keyPath: span],
+                                      other[keyPath: cross] + other[keyPath: span])
+                        - max(box[keyPath: cross], other[keyPath: cross])
+                    if overlap > 1e-6 {
+                        edge = max(edge, other[keyPath: axis] + other[keyPath: depth])
+                    }
+                }
+                boxes[i][keyPath: axis] = edge
+            }
+        }
+        return centeredLayer(boxes)
+    }
+
+    /// 反転した段でも外形の中心をパレット中央に揃える。
     func centeredLayer(_ rs: [R]) -> [R] {
+        guard let minX = rs.map(\.x).min(), let minY = rs.map(\.y).min() else { return [] }
         let mx = rs.map { $0.x + $0.dx }.max() ?? 0, my = rs.map { $0.y + $0.dy }.max() ?? 0
-        let ox = (L - mx) / 2, oy = (W - my) / 2
+        let ox = (L - mx - minX) / 2, oy = (W - my - minY) / 2
         return rs.map { R(x: $0.x + ox, y: $0.y + oy, dx: $0.dx, dy: $0.dy) }
     }
 
@@ -177,11 +200,28 @@ extension Packer {
         guard let ls = chosen else { return nil }
 
         var placed: [Placed] = []
-        outer: for (k, layer) in ls.enumerated() {
-            for r in layer {
-                if placed.count >= want { break outer }
-                placed.append(Placed(typeID: t.id, x: r.x, y: r.y, z: Double(k) * h, dx: r.dx, dy: r.dy, dz: h))
+        var below: [Placed] = []
+        for (k, layer) in ls.enumerated() {
+            let count = min(layer.count, want - placed.count)
+            guard count > 0 else { break }
+            func makeLayer(_ boxes: [PalletPattern.R]) -> [Placed] {
+                boxes.map { Placed(typeID: t.id, x: $0.x, y: $0.y, z: Double(k) * h,
+                                   dx: $0.dx, dy: $0.dy, dz: h) }
             }
+            let boxes = count == layer.count ? layer : pp.compactTop(layer, count: count)
+            var next = makeLayer(boxes)
+            if k > 0 && !next.allSatisfy({ supported($0, placed: below) }) {
+                // 反転や中央寄せで支えが不足する場合は、直下の箱に重ねる。
+                let nearest = below.sorted {
+                    hypot($0.x + $0.dx / 2 - L / 2, $0.y + $0.dy / 2 - W / 2)
+                        < hypot($1.x + $1.dx / 2 - L / 2, $1.y + $1.dy / 2 - W / 2)
+                }
+                next = makeLayer(nearest.prefix(count).map {
+                    PalletPattern.R(x: $0.x, y: $0.y, dx: $0.dx, dy: $0.dy)
+                })
+            }
+            placed += next
+            below = next
         }
         let left = t.quantity - placed.count
         return Result(placed: placed, unplaced: left > 0 ? [t.id: left] : [:])
