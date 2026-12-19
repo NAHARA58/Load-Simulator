@@ -8,7 +8,8 @@ struct LoadPlayback: View {
     @State private var unitIndex = 0
     @State private var step = 0
     @State private var playing = true
-    @State private var speed = 4.0
+    private static let baseItemsPerSecond = 8.0
+    @State private var speed = 1.0
     private let units: [LoadUnit]
     private let types: [UUID: CargoType]
 
@@ -96,7 +97,7 @@ struct LoadPlayback: View {
                 }
                 step += 1
                 scene.showSteps(step)
-                try await Task.sleep(for: .seconds(1 / speed))
+                try await Task.sleep(for: .seconds(1 / (Self.baseItemsPerSecond * speed)))
             }
         } catch { return } // 一時停止または画面を閉じたとき
     }
