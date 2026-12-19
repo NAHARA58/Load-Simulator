@@ -402,13 +402,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         m.lightingModel = .physicallyBased
         m.roughness.contents = 0.8
         let g: SCNGeometry
-        if t.shape == .cylinder {
+        if t.packingShape == .cylinder {
             let r = CGFloat(t.diameterMM / 2000)
             let height: CGFloat
             if abs(p.dx - p.dy) < 1 { height = CGFloat(p.dz / 1000) }
             else if abs(p.dy - p.dz) < 1 { height = CGFloat(p.dx / 1000) }
             else { height = CGFloat(p.dy / 1000) }
-            g = SCNCylinder(radius: r, height: height)
+            g = t.isBulkBag ? BulkBagModel.body(radius: r, height: height) : SCNCylinder(radius: r, height: height)
         } else {
             g = SCNBox(width: CGFloat(p.dx / 1000), height: CGFloat(p.dz / 1000), length: CGFloat(p.dy / 1000),
                        chamferRadius: CGFloat(min(p.dx, p.dy, p.dz) / 1000 * 0.03))
@@ -420,7 +420,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     /// パレットごと登録した荷物：板と中の荷物をまとめて描く
     private func partsNode(_ p: Placed, type t: CargoType) -> SCNNode? {
-        guard t.shape == .box, let parts = t.parts, !parts.isEmpty, abs(p.dz - t.heightMM) < 1 else { return nil }
+        guard t.packingShape == .box, let parts = t.parts, !parts.isEmpty, abs(p.dz - t.heightMM) < 1 else { return nil }
         let rotated: Bool
         if abs(p.dx - t.lengthMM) < 1 && abs(p.dy - t.widthMM) < 1 { rotated = false }
         else if abs(p.dx - t.widthMM) < 1 && abs(p.dy - t.lengthMM) < 1 { rotated = true }
@@ -444,7 +444,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 let alongX = abs(dy - part.dz) < 1
                 let diameter = upright ? dx : part.dz
                 let height = upright ? part.dz : (alongX ? dx : dy)
-                c.geometry = SCNCylinder(radius: CGFloat(diameter / 2000), height: CGFloat(height / 1000))
+                if part.bulkBag == true {
+                    c.geometry = BulkBagModel.body(radius: CGFloat(diameter / 2000), height: CGFloat(height / 1000))
+                    BulkBagModel.addLoops(to: c, diameter: diameter, height: height)
+                } else {
+                    c.geometry = SCNCylinder(radius: CGFloat(diameter / 2000), height: CGFloat(height / 1000))
+                }
                 if !upright {
                     c.eulerAngles = alongX ? SCNVector3(0, 0, Float.pi / 2) : SCNVector3(Float.pi / 2, 0, 0)
                 }
@@ -481,7 +486,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         let n = SCNNode(geometry: geometry(for: p, type: t))
         n.name = p.id.uuidString
         n.position = scenePos(p)
-        if t.shape == .cylinder {
+        if t.isBulkBag {
+            BulkBagModel.addLoops(to: n, diameter: t.diameterMM, height: t.heightMM)
+        }
+        if t.packingShape == .cylinder {
             if abs(p.dx - p.dy) < 1 { /* 立てて置く */ }
             else if abs(p.dy - p.dz) < 1 { n.eulerAngles = SCNVector3(0, 0, Float.pi / 2) }   // 奥行き方向に寝かせる
             else { n.eulerAngles = SCNVector3(Float.pi / 2, 0, 0) }                           // 幅方向に寝かせる

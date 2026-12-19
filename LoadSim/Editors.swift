@@ -450,6 +450,7 @@ struct CargoPresetPicker: View {
         Button { pick(c) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
+                    if c.isBulkBag { BulkBagIcon(color: c.color) }
                     Text(c.displayName).font(.headline).foregroundStyle(Theme.ink)
                     if mine {
                         Text(tr("登録", "Saved")).font(.caption2.bold())
@@ -540,7 +541,7 @@ struct CargoEditor: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                    if cargo.shape == .box {
+                    if cargo.packingShape == .box {
                         NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM, maxValue: Limits.cargoSize, step: 10)
                         NumberField(label: tr("幅", "Width"), value: $cargo.widthMM, maxValue: Limits.cargoSize, step: 10)
                     } else {

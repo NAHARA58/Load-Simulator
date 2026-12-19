@@ -163,7 +163,7 @@ extension Packer {
     func palletInterlock(_ cargo: [CargoType]) -> Result? {
         guard container.category == .pallet else { return nil }
         let active = cargo.filter { $0.quantity > 0 }
-        guard active.count == 1, let t = active.first, t.shape == .box, t.stackable else { return nil }
+        guard active.count == 1, let t = active.first, t.packingShape == .box, t.stackable else { return nil }
         let a = t.lengthMM, b = t.widthMM, h = t.heightMM
         guard abs(a - b) > 0.5, h > 0 else { return nil }   // 正方形の箱は向きを変えても同じ
         let L = container.lengthMM, W = container.widthMM

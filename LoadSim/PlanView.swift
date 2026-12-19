@@ -319,8 +319,12 @@ struct CargoListView: View {
         HStack(spacing: 6) {
             Button { editingID = t.id } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: t.parts != nil ? ContainerCategory.pallet.icon : (t.shape == .box ? "shippingbox.fill" : "cylinder.fill"))
-                        .foregroundStyle(t.color).font(.title3)
+                    if t.isBulkBag {
+                        BulkBagIcon(color: t.color)
+                    } else {
+                        Image(systemName: t.parts != nil ? ContainerCategory.pallet.icon : (t.shape == .box ? "shippingbox.fill" : "cylinder.fill"))
+                            .foregroundStyle(t.color).font(.title3)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.displayName).font(.headline).foregroundStyle(Theme.ink)
                         Text("\(t.sizeText)・\(Fmt.kg(t.weightKg))")

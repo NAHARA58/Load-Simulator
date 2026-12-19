@@ -341,7 +341,7 @@ struct LoadView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.displayName).font(.subheadline).bold()
-                        Text("\(Fmt.mm(p.dx)) × \(Fmt.mm(p.dy)) × \(Fmt.mm(p.dz)) mm・\(Fmt.kg(t.weightKg))")
+                        Text(t.isBulkBag ? "\(t.sizeText)・\(Fmt.kg(t.weightKg))" : "\(Fmt.mm(p.dx)) × \(Fmt.mm(p.dy)) × \(Fmt.mm(p.dz)) mm・\(Fmt.kg(t.weightKg))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

@@ -148,6 +148,7 @@ struct CargoPart: Codable, Equatable {
     var deck = false
     /// 以前の保存データでは未指定（箱）
     var cylinder: Bool? = nil
+    var bulkBag: Bool? = nil
 }
 
 enum CargoShape: String, Codable, CaseIterable, Identifiable {
@@ -181,6 +182,15 @@ struct CargoType: Codable, Identifiable, Equatable {
 
     // nil は旧データまたは既定名。利用者が編集した名前は言語を変えても保持する。
     var nameEdited: Bool? = nil
+    var bulkBag: Bool? = nil
+    var isBulkBag: Bool {
+        if let bulkBag { return bulkBag }
+        // 旧版の標準フレコン。既存の積付位置と底面寸法が変わらない場合のみ。
+        return parts == nil && custom != true && nameEdited != true &&
+            lengthMM == widthMM && CargoLabel.byName[name] == .bulk
+    }
+    var packingShape: CargoShape { isBulkBag ? .cylinder : shape }
+
     var displayName: String {
         get {
             guard nameEdited != true, parts == nil else { return name }
@@ -188,6 +198,7 @@ struct CargoType: Codable, Identifiable, Equatable {
         }
         set {
             guard newValue != displayName else { return }
+            if isBulkBag { bulkBag = true }
             name = newValue
             nameEdited = true
         }
@@ -198,14 +209,14 @@ struct CargoType: Codable, Identifiable, Equatable {
     var uiColor: UIColor { UIColor(hue: hue, saturation: 0.5, brightness: 0.9, alpha: 1) }
 
     var sizeText: String {
-        shape == .box
+        packingShape == .box
             ? "\(Fmt.mm(lengthMM)) × \(Fmt.mm(widthMM)) × \(Fmt.mm(heightMM)) mm"
             : "φ\(Fmt.mm(diameterMM)) × \(Fmt.mm(heightMM)) mm"
     }
 
     /// 1 個の体積（m³）。円柱は実際の体積
     var unitVolumeM3: Double {
-        shape == .box
+        packingShape == .box
             ? lengthMM * widthMM * heightMM / 1e9
             : Double.pi * pow(diameterMM / 2, 2) * heightMM / 1e9
     }
@@ -214,7 +225,7 @@ struct CargoType: Codable, Identifiable, Equatable {
     var orientations: [SIMD3<Double>] {
         var out: [SIMD3<Double>] = []
         func add(_ v: SIMD3<Double>) { if !out.contains(v) { out.append(v) } }
-        if shape == .cylinder {
+        if packingShape == .cylinder {
             let d = diameterMM, h = heightMM
             add([d, d, h])
             if allowTipping { add([h, d, d]); add([d, h, d]) }

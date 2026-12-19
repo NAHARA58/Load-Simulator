@@ -39,7 +39,8 @@ struct PalletSet: Identifiable, Codable {
                 weight += t?.weightKg ?? 0
                 parts.append(CargoPart(x: p.x, y: p.y, z: p.z + c.deckMM,
                                        dx: p.dx, dy: p.dy, dz: p.dz, hue: t?.hue ?? 0.5,
-                                       cylinder: t?.shape == .cylinder ? true : nil))
+                                       cylinder: t?.packingShape == .cylinder ? true : nil,
+                                       bulkBag: t?.isBulkBag == true ? true : nil))
             }
             // 同じ積み姿・重さのものは数量で持ち、部品データを重複させない。
             if let i = pallets.firstIndex(where: {
