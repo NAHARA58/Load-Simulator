@@ -66,13 +66,10 @@ struct CargoIcon: View {
     }
 
     private var can: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 2).stroke(lineWidth: 2)
-                .frame(width: 8, height: 5).offset(y: -9)
-            RoundedRectangle(cornerRadius: 2).frame(width: 19, height: 19).offset(y: 2)
-            Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.white.opacity(0.8)).offset(y: 2)
-        }
+        Image("SquareCan")
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(Theme.ink)
     }
 
     private var pail: some View {
