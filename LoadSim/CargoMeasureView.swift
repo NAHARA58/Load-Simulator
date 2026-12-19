@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import ARKit
 import SceneKit
 import simd
@@ -73,6 +74,9 @@ struct CargoMeasureView: View {
     private var camera: some View {
         VStack(spacing: 0) {
             MeasureCamera(view: meter.view)
+                .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in
+                    meter.scan()
+                }
                 .overlay {
                     Image(systemName: "plus").font(.title.bold()).foregroundStyle(.white)
                         .shadow(color: .black, radius: 2)
@@ -84,6 +88,12 @@ struct CargoMeasureView: View {
                         .padding(8)
                 }
             VStack(spacing: 8) {
+                Picker("", selection: $meter.automatic) {
+                    Text(tr("自動計測", "Auto")).tag(true)
+                    Text(tr("手動（4点）", "Manual (4 points)")).tag(false)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: meter.automatic) { _, _ in meter.start() }
                 if let warning = meter.warning {
                     Text(warning).font(.subheadline).foregroundStyle(.red)
                 }
@@ -92,16 +102,19 @@ struct CargoMeasureView: View {
                     Button(tr("やり直す", "Reset")) { meter.start() }
                     Spacer()
                     Button {
-                        if let result = meter.capture() {
+                        if let result = meter.automatic ? meter.measuredBox : meter.capture() {
                             meter.pause()
                             draft = result
                         }
                     } label: {
-                        Text(tr("点を記録", "Mark point") + "  \(meter.points.count + 1)/4")
+                        Text(meter.automatic ? tr("サイズを使用", "Use size") : tr("点を記録", "Mark point") + "  \(meter.points.count + 1)/4")
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    Spacer()
-                    Button(tr("1点戻る", "Undo")) { meter.undo() }.disabled(meter.points.isEmpty)
+                    .disabled(meter.automatic && !meter.locked)
+                    if !meter.automatic {
+                        Spacer()
+                        Button(tr("1点戻る", "Undo")) { meter.undo() }.disabled(meter.points.isEmpty)
+                    }
                 }
             }
             .padding()
@@ -122,7 +135,73 @@ private final class BoxMeter: NSObject, ObservableObject, ARSessionDelegate {
     @Published var warning: String?
     private let marks = SCNNode()
 
+    @Published var automatic = true
+    @Published private var sample: BoxScan?
+    @Published private var count = 0
+    private var running = false
+    private var busy = false
+    private var generation = 0
+    var locked: Bool { count >= 3 }
+
+    var measuredBox: CargoType? {
+        guard locked, let size = sample?.size else { return nil }
+        return CargoType(name: tr("計測した箱", "Measured box"),
+                         lengthMM: Double((size.x * 1000).rounded()),
+                         widthMM: Double((size.y * 1000).rounded()),
+                         heightMM: Double((size.z * 1000).rounded()),
+                         weightKg: 0, quantity: 1, custom: true)
+    }
+
+    func scan() {
+        guard running, automatic, !locked, !busy,
+              let frame = view.session.currentFrame, case .normal = frame.camera.trackingState else { return }
+        busy = true
+        let token = generation
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = BoxScan.detect(frame)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.busy = false
+                guard token == self.generation else { return }
+                self.show(result)
+            }
+        }
+    }
+
+    private func show(_ result: BoxScan?) {
+        marks.childNodes.forEach { $0.removeFromParentNode() }
+        guard let result else {
+            sample = nil
+            count = 0
+            return
+        }
+        if let sample, result.matches(sample) {
+            count += 1
+        } else {
+            count = 1
+        }
+        sample = result
+        for i in 0..<8 {
+            let from = result.corners[i]
+            let next = (i / 4) * 4 + (i + 1) % 4
+            for j in (i < 4 ? [next, i + 4] : [next]) {
+                let to = result.corners[j]
+                let line = SCNNode(geometry: SCNCylinder(radius: 0.0015, height: CGFloat(distance(from, to))))
+                line.geometry?.firstMaterial?.diffuse.contents = locked ? UIColor.systemGreen : UIColor.systemOrange
+                line.geometry?.firstMaterial?.lightingModel = .constant
+                line.simdPosition = (from + to) / 2
+                line.simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: normalize(to - from))
+                marks.addChildNode(line)
+            }
+        }
+    }
+
     var hint: String {
+        if automatic {
+            if locked { return tr("寸法を固定しました。枠を確認してください", "Size locked. Check the outline.") }
+            if count > 0 { return tr("計測中…", "Scanning…") }
+            return tr("箱の上面と側面、周りの床を斜め上から映し、少し動かしてください", "Frame the box and floor from an angle above. Move slowly.")
+        }
         switch points.count {
         case 0: return tr("床をゆっくり映し、箱の手前下の角に＋を合わせます", "Slowly scan the floor, then aim + at the nearest bottom corner.")
         case 1: return tr("最初の点から長さ方向の隣の下角に合わせます", "Aim at the adjacent bottom corner along the length.")
@@ -132,11 +211,19 @@ private final class BoxMeter: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     var summary: String {
+        if automatic, let size = sample?.size {
+            let dimensions = [size.x, size.y, size.z].map { Fmt.mm(Double(($0 * 1000).rounded())) }
+            return tr("長さ × 幅 × 高さ  ", "L × W × H  ") + dimensions.joined(separator: " × ") + " mm"
+        }
         guard points.count > 1 else { return tr("水平な床や台に箱を置いてください", "Place the box on a level surface.") }
         return points.dropFirst().map { Fmt.mm(Double(distance(points[0], $0)) * 1000) }.joined(separator: " × ") + " mm"
     }
 
     func start() {
+        running = true
+        generation += 1
+        sample = nil
+        count = 0
         points.removeAll()
         warning = nil
         marks.childNodes.forEach { $0.removeFromParentNode() }
@@ -147,7 +234,11 @@ private final class BoxMeter: NSObject, ObservableObject, ARSessionDelegate {
         view.session.run(config, options: [.resetTracking, .removeExistingAnchors])
     }
 
-    func pause() { view.session.pause() }
+    func pause() {
+        generation += 1
+        running = false
+        view.session.pause()
+    }
 
     nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
         Task { @MainActor [weak self] in
