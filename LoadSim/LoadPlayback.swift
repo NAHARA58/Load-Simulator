@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 完成した配置から、下段優先・同じ高さでは奥から手前の順に再生する。
+/// 完成した配置から、奥から扉側へ、同じ奥行きでは下から上の順に再生する。
 struct LoadPlayback: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -18,13 +18,36 @@ struct LoadPlayback: View {
         let main = LoadUnit(container: store.container, placed: store.inside)
         units = ([main] + store.extras).map { unit in
             var result = unit
-            result.placed = unit.placed.filter { !$0.outside }.sorted {
-                if $0.z != $1.z { return $0.z < $1.z }
-                if $0.x != $1.x { return $0.x < $1.x }
-                return $0.y < $1.y
-            }
+            result.placed = Self.loadingOrder(unit.placed)
             return result
         }
+    }
+
+    private static func loadingOrder(_ items: [Placed]) -> [Placed] {
+        let boxes = items.filter { !$0.outside }.sorted { $0.z < $1.z }
+        var depth = boxes.map(\.x)
+        var tops: [Int: [Int]] = [:]
+        for (i, box) in boxes.enumerated() {
+            // 複数の箱をまたぐ荷物は、一番手前の支えが積まれるまで待つ。
+            let level = Int(box.z)
+            for key in (level - 1)...(level + 1) {
+                guard let candidates = tops[key] else { continue }
+                for j in candidates {
+                    let base = boxes[j]
+                    if abs(base.maxZ - box.z) < 1,
+                       base.x < box.maxX - 0.5, box.x < base.maxX - 0.5,
+                       base.y < box.maxY - 0.5, box.y < base.maxY - 0.5 {
+                        depth[i] = max(depth[i], depth[j])
+                    }
+                }
+            }
+            tops[Int(box.maxZ), default: []].append(i)
+        }
+        return boxes.indices.sorted { i, j in
+            if depth[i] != depth[j] { return depth[i] < depth[j] }
+            if boxes[i].z != boxes[j].z { return boxes[i].z < boxes[j].z }
+            return boxes[i].y < boxes[j].y
+        }.map { boxes[$0] }
     }
 
     private var unit: LoadUnit { units[unitIndex] }
