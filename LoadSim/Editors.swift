@@ -152,20 +152,15 @@ struct ContainerPicker: View {
                                             }
                                             ViewThatFits(in: .horizontal) {
                                                 HStack(spacing: 4) {
-                                                    Text(c.sizeText + "・" + Fmt.kg(c.maxLoadKg))
+                                                    sizeAndWeight(c)
                                                     Spacer(minLength: 2)
-                                                    Text(c.accuracy.label).font(.caption2).foregroundStyle(c.accuracy.color)
+                                                    accuracyLabel(c)
                                                 }
                                                 VStack(alignment: .leading, spacing: 2) {
-                                                    Text(c.sizeText)
-                                                    HStack {
-                                                        Text(Fmt.kg(c.maxLoadKg))
-                                                        Spacer()
-                                                        Text(c.accuracy.label).font(.caption2).foregroundStyle(c.accuracy.color)
-                                                    }
+                                                    sizeAndWeight(c)
+                                                    accuracyLabel(c)
                                                 }
                                             }
-                                            .font(.caption.monospacedDigit())
                                             .foregroundStyle(.secondary)
                                         }
                                     }
@@ -206,6 +201,18 @@ struct ContainerPicker: View {
     private func finishPick() {
         if !pushed { dismiss() }
         onPicked?()
+    }
+
+    private func sizeAndWeight(_ spec: ContainerSpec) -> some View {
+        let size = spec.sizeText.replacingOccurrences(of: " × ", with: "×")
+        return Text(size + "・" + Fmt.kg(spec.maxLoadKg))
+            .font(.caption.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+    }
+
+    private func accuracyLabel(_ spec: ContainerSpec) -> some View {
+        Text(spec.accuracy.label).font(.caption2).foregroundStyle(spec.accuracy.color)
     }
 
     private var footer: String {
@@ -287,8 +294,7 @@ struct ContainerPicker: View {
                         TransportThumbnail(spec: t)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(t.name).font(.headline).foregroundStyle(Theme.ink)
-                            Text("\(t.sizeText)・\(Fmt.kg(t.maxLoadKg))")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            sizeAndWeight(t).foregroundStyle(.secondary)
                         }
                     }
                 }
