@@ -48,8 +48,6 @@ struct CargoIcon: View {
             ForEach([-10, 10], id: \.self) { y in
                 Capsule().frame(width: 19, height: 2).offset(y: CGFloat(y))
             }
-            Image(systemName: cargo.cargoLabel == .rice ? "leaf.fill" : "seal.fill")
-                .font(.system(size: 11)).foregroundStyle(.white)
         }
     }
 
