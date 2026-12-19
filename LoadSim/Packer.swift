@@ -64,6 +64,10 @@ struct Packer {
             if mode == .flat && $0.weightKg != $1.weightKg { return $0.weightKg > $1.weightKg }
             return a != b ? a > b : $0.weightKg > $1.weightKg
         }
+        if options.groupByType, existing.isEmpty, order.count > 1, container.category != .pallet,
+           let groups = groupedRows(order) {
+            return Result(placed: groups, unplaced: [:])
+        }
         for t in order {
             // 種類ごとに積む：同じ種類どうしが面で接してひとかたまりになる場所を優先する
             var same: [Placed] = placed.filter { $0.typeID == t.id }
@@ -101,6 +105,70 @@ struct Packer {
         }
         if (mode == .flat || container.category == .pallet) && existing.isEmpty { placed = centered(placed) }
         return Result(placed: placed, unplaced: unplaced)
+    }
+
+    /// 種類ごとに奥行きを確保する。全数が入らないときは通常の探索で隙間も使う。
+    private func groupedRows(_ order: [CargoType]) -> [Placed]? {
+        let total = order.reduce(0.0) { $0 + Double($1.quantity) * $1.weightKg }
+        guard total <= container.maxLoadKg + 0.001 else { return nil }
+        struct Block {
+            let cargo: CargoType
+            let size: SIMD3<Double>
+            let columns: Int
+            let rows: Int
+            var depth: Double { Double(rows) * size.x }
+        }
+
+        func plan(height: Double) -> [Block]? {
+            var blocks: [Block] = []
+            var depth = 0.0
+            for t in order where t.quantity > 0 {
+                var best: Block?
+                for d in t.orientations {
+                    guard d.x > 0, d.y > 0, d.z > 0, d.y <= W, d.z <= height else { continue }
+                    let columns = Int(min(Double(t.quantity), W / d.y))
+                    let layers = t.stackable ? Int(min(Double(t.quantity), height / d.z)) : 1
+                    let stacks = 1 + (t.quantity - 1) / layers
+                    let rows = 1 + (stacks - 1) / columns
+                    let block = Block(cargo: t, size: d, columns: columns, rows: rows)
+                    if block.depth < (best?.depth ?? .infinity) { best = block }
+                }
+                guard let block = best else { return nil }
+                depth += block.depth
+                guard depth <= L else { return nil }
+                blocks.append(block)
+            }
+            return blocks
+        }
+
+        guard var blocks = plan(height: H) else { return nil }
+        if mode == .flat {
+            // 全種類が収まる範囲で積み上げ高さを下げる。
+            var low = 0.0, high = H
+            for _ in 0..<16 {
+                let mid = (low + high) / 2
+                if let lower = plan(height: mid) {
+                    blocks = lower
+                    high = mid
+                } else {
+                    low = mid
+                }
+            }
+        }
+        var result: [Placed] = []
+        var start = 0.0
+        for b in blocks {
+            let d = b.size
+            for i in 0..<b.cargo.quantity {
+                let strip = i / b.columns
+                let x = start + Double(strip % b.rows) * d.x
+                let y = Double(i % b.columns) * d.y
+                let z = Double(strip / b.rows) * d.z
+                result.append(Placed(typeID: b.cargo.id, x: x, y: y, z: z, dx: d.x, dy: d.y, dz: d.z))
+            }
+            start += b.depth
+        }
+        return mode == .flat ? centered(result) : result
     }
 
     /// 1 個だけ空いている場所に置く（手動モードの「追加」用）
