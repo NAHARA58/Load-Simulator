@@ -191,6 +191,13 @@ struct CargoType: Codable, Identifiable, Equatable {
     }
     var packingShape: CargoShape { isBulkBag ? .cylinder : shape }
 
+    // 名前を編集・複製しても元の荷姿を表示する。
+    var iconLabel: String? = nil
+    var cargoLabel: CargoLabel? {
+        if let iconLabel { return CargoLabel.byName[iconLabel] }
+        return nameEdited == true || custom == true || parts != nil ? nil : CargoLabel.byName[name]
+    }
+
     var displayName: String {
         get {
             guard nameEdited != true, parts == nil else { return name }
@@ -199,6 +206,7 @@ struct CargoType: Codable, Identifiable, Equatable {
         set {
             guard newValue != displayName else { return }
             if isBulkBag { bulkBag = true }
+            iconLabel = cargoLabel?.names.en
             name = newValue
             nameEdited = true
         }

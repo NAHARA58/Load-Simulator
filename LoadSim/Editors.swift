@@ -448,17 +448,19 @@ struct CargoPresetPicker: View {
 
     private func row(_ c: CargoType, mine: Bool = false) -> some View {
         Button { pick(c) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    if c.isBulkBag { BulkBagIcon(color: c.color) }
-                    Text(c.displayName).font(.headline).foregroundStyle(Theme.ink)
-                    if mine {
-                        Text(tr("登録", "Saved")).font(.caption2.bold())
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Capsule().fill(Theme.accent.opacity(0.2)))
+            HStack(spacing: 10) {
+                CargoIcon(cargo: c)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(c.displayName).font(.headline).foregroundStyle(Theme.ink)
+                        if mine {
+                            Text(tr("登録", "Saved")).font(.caption2.bold())
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(Capsule().fill(Theme.accent.opacity(0.2)))
+                        }
                     }
+                    Text("\(c.sizeText)・\(Fmt.kg(c.weightKg))").font(.caption).foregroundStyle(.secondary)
                 }
-                Text("\(c.sizeText)・\(Fmt.kg(c.weightKg))").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -466,7 +468,6 @@ struct CargoPresetPicker: View {
     private func pick(_ c: CargoType) {
         var n = c
         n.id = UUID()
-        n.hue = Double.random(in: 0...1)
         onPick(n)
         dismiss()
     }
