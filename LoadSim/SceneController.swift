@@ -12,6 +12,21 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         get { selection.count == 1 ? selection.first : nil }
         set { selection = newValue.map { [$0] } ?? [] }
     }
+    // 表示だけを絞り込み、積載データや当たり判定用の配置は維持する。
+    @Published var visibleCargoID: UUID? {
+        didSet {
+            selection = []
+            containerSelected = false
+            for (id, group) in extraCargoGroups {
+                group.isHidden = isFilteredOut(id)
+            }
+        }
+    }
+
+    private func isFilteredOut(_ id: UUID) -> Bool {
+        visibleCargoID != nil && visibleCargoID != id
+    }
+
     @Published var message: String?
     /// 複数選択：オンなら続けてタップした荷物を選びたす。オフなら1個だけ選ぶ
     @Published var multiSelect = UserDefaults.standard.bool(forKey: "multiSelect") {
@@ -325,6 +340,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     // MARK: - 追加積込み（2台目以降を横に並べる。見るだけ）
 
     private let extrasRoot = SCNNode()
+    private var extraCargoGroups: [(UUID, SCNNode)] = []
     private var lastExtras: [LoadUnit]?
 
     private func buildExtras(_ store: PlanStore) {
@@ -332,6 +348,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         extrasRoot.childNodes.forEach { $0.removeFromParentNode() }
         // 輸送機器の奥側（外に出した荷物の置き場の反対側）に、1mずつ空けて並べる
         var offset: Float = 0
+        extraCargoGroups.removeAll()
         for (i, u) in store.extras.enumerated() {
             let c = u.container
             let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000)
@@ -342,9 +359,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             shape.simdPosition = origin + SIMD3<Float>(l / 2, 0, w / 2)
             containerShape(c, into: shape)
             group.addChildNode(shape)
-            for p in u.placed {
-                guard let t = store.type(p.typeID) else { continue }
-                group.addChildNode(makeNode(p, type: t))
+            for (id, placements) in Dictionary(grouping: u.placed, by: \.typeID) {
+                guard let t = store.type(id) else { continue }
+                let cargo = SCNNode()
+                cargo.isHidden = isFilteredOut(id)
+                for p in placements { cargo.addChildNode(makeNode(p, type: t)) }
+                group.addChildNode(cargo)
+                extraCargoGroups.append((id, cargo))
             }
             // 「2台目」などの名前
             let label = SCNText(string: tr("\(i + 2)台目：\(c.name)", "#\(i + 2): \(c.name)"), extrusionDepth: 0.01)
@@ -552,10 +573,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     private func updateHighlight() {
-        for (id, n) in nodes {
+        for p in store?.placed ?? [] {
+            let id = p.id
+            guard let n = nodes[id] else { continue }
             // 密着した箱を半透明で重ねると視点によって描画順が変わる。
             // 通常の面は不透明のまま、選択した荷物の発光で区別する。
-            n.isHidden = false
+            n.isHidden = isFilteredOut(p.typeID)
             // パレットごとの荷物（中身の形つき）は、中の箱をまとめて光らせる
             if n.geometry == nil {
                 for c in n.childNodes {
@@ -748,7 +771,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         for h in hits {
             var n: SCNNode? = h.node
             while let c = n {
-                if let name = c.name, let id = UUID(uuidString: name) { return id }
+                if !c.isHidden, let name = c.name, let id = UUID(uuidString: name) { return id }
                 n = c.parent
             }
         }

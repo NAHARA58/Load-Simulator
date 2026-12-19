@@ -55,9 +55,14 @@ struct LoadView: View {
                     Text(m).font(.footnote).padding(6)
                         .background(.red.opacity(0.85), in: Capsule()).foregroundStyle(.white)
                 }
-                Spacer()
-                if busy { ProgressView(tr("計算中…", "Calculating…")).padding().surfacePanel() }
-                Spacer()
+                GeometryReader { area in
+                    if busy {
+                        ProgressView(tr("計算中…", "Calculating…")).padding().surfacePanel()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        CargoLegend(store: store, filter: $scene.visibleCargoID, height: area.size.height)
+                    }
+                }
                 HStack(alignment: .center) {
                     // 複数選択のオン・オフ
                     Button { scene.multiSelect.toggle() } label: {
@@ -161,6 +166,7 @@ struct LoadView: View {
             scene.store = store
             scene.sync(force: true)
         }
+        .onChange(of: store.cargo) { _, _ in scene.visibleCargoID = nil; scene.sync() }
         .onChange(of: store.placed) { _, _ in scene.sync() }
         .onChange(of: store.extras) { _, _ in scene.sync() }
         .task(id: busy ? nil : store.snapshot) { await computeExtra() }
@@ -966,5 +972,81 @@ struct RotateButton: View {
                     }
             )
             .accessibilityLabel(tr("押したままドラッグで角度を変える", "Drag to change the angle"))
+    }
+}
+
+/// 種類ごとに、全輸送機器の積載数を表示。表示の切替は保存・集計に影響しない。
+private struct CargoLegend: View {
+    @ObservedObject var store: PlanStore
+    @Binding var filter: UUID?
+    let height: CGFloat
+    @State private var expanded = false
+
+    private var counts: [UUID: Int] {
+        var result: [UUID: Int] = [:]
+        for p in store.placed where !p.outside { result[p.typeID, default: 0] += 1 }
+        for unit in store.extras {
+            for p in unit.placed where !p.outside { result[p.typeID, default: 0] += 1 }
+        }
+        return result
+    }
+
+    var body: some View {
+        let totals = counts
+        let items = store.cargo.filter { totals[$0.id] != nil }
+        if !items.isEmpty || filter != nil {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    Button {
+                        expanded.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "list.bullet")
+                            Text(tr("荷物一覧", "Cargo list")).bold()
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        }
+                        .padding(.horizontal, 10).frame(height: 34).contentShape(Rectangle())
+                    }
+                    if filter != nil {
+                        Button { filter = nil } label: {
+                            Text(tr("すべて表示", "Show all"))
+                                .frame(height: 32).padding(.horizontal, 10)
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+                }
+                if expanded {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(items) { item in
+                                Button {
+                                    filter = filter == item.id ? nil : item.id
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle().fill(item.color).frame(width: 10, height: 10)
+                                        Text(item.displayName).lineLimit(2).multilineTextAlignment(.leading)
+                                        Spacer(minLength: 0)
+                                        Text("×" + String(totals[item.id] ?? 0)).monospacedDigit()
+                                    }
+                                    .padding(.horizontal, 8).frame(minHeight: 36)
+                                    .background(filter == item.id ? item.color.opacity(0.3) : Color.clear)
+                                    .contentShape(Rectangle())
+                                }
+                                .accessibilityAddTraits(filter == item.id ? .isSelected : [])
+                            }
+                        }
+                    }
+                    .frame(width: 184, height: min(CGFloat(items.count) * 38, 244, max(36, height - 34)))
+                    .scrollBounceBehavior(.basedOnSize)
+                }
+            }
+            .font(.caption.weight(.medium)).buttonStyle(.plain)
+            .foregroundStyle(Theme.ink)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .onChange(of: totals) { _, newCounts in
+                if let filter, newCounts[filter] == nil { self.filter = nil }
+            }
+        }
     }
 }
