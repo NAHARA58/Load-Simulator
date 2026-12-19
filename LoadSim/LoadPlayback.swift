@@ -8,7 +8,7 @@ struct LoadPlayback: View {
     @State private var unitIndex = 0
     @State private var step = 0
     @State private var playing = true
-    @State private var speed = 1.0
+    @State private var speed = 4.0
     private let units: [LoadUnit]
     private let types: [UUID: CargoType]
 
