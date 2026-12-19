@@ -4,28 +4,32 @@ import SwiftUI
 struct NumberField: View {
     let label: String
     @Binding var value: Double
-    var unit = "mm"
+    var unit: DisplayUnits.Quantity = .length
     var minValue: Double = 1
     var maxValue: Double = Limits.containerLength
     /// 指定すると −／＋ ボタンが付き、この幅で増減する（押し続けると連続で変わる）
     var step: Double? = nil
 
     private var clamped: Binding<Double> {
-        Binding(get: { value }, set: { value = min(maxValue, max(minValue, $0)) })
+        Binding(get: { unit.display(value) }, set: { input in
+            guard input.isFinite else { return }
+            value = min(maxValue, max(minValue, unit.metric(input)))
+        })
     }
 
     var body: some View {
         if let step {
+            let increment = DisplayUnits.imperial ? 1.0 : step
             HStack {
                 Text(label)
                 Spacer()
                 field(width: 76)
-                Text(unit).foregroundStyle(.secondary)
+                Text(unit.symbol).foregroundStyle(.secondary)
                     .lineLimit(1).fixedSize()   // 「mm」を縦に折り返さない
                 FastStepper {
-                    value = min(maxValue, (value / step).rounded(.down) * step + step)
+                    clamped.wrappedValue = (floor(unit.display(value) / increment + 1e-9) + 1) * increment
                 } onDecrement: {
-                    value = max(minValue, (value / step).rounded(.up) * step - step)
+                    clamped.wrappedValue = (ceil(unit.display(value) / increment - 1e-9) - 1) * increment
                 }
             }
         } else {
@@ -33,13 +37,13 @@ struct NumberField: View {
                 Text(label)
                 Spacer()
                 field(width: 110)
-                Text(unit).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+                Text(unit.symbol).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
             }
         }
     }
 
     private func field(width: CGFloat) -> some View {
-        TextField(label, value: clamped, format: .number.precision(.fractionLength(0...1)))
+        TextField(label, value: clamped, format: .number.precision(.fractionLength(0...(DisplayUnits.imperial ? 2 : 1))))
             .keyboardType(.decimalPad)
             .multilineTextAlignment(.trailing)
             .frame(width: width)
@@ -58,12 +62,15 @@ enum Limits {
     static let cargoQuantity = 2_000              // 個（1種類あたり）
 
     static var note: String {
-        tr("入力できる上限：長さ20,000mm・幅5,000mm・高さ5,000mm・積載重量50,000kg",
-           "Limits: length 20,000 mm, width 5,000 mm, height 5,000 mm, max load 50,000 kg")
+        let l = Fmt.length(containerLength), w = Fmt.length(containerWidth)
+        let h = Fmt.length(containerHeight), load = Fmt.kg(containerLoad)
+        return tr("入力できる上限：長さ\(l)・幅\(w)・高さ\(h)・積載重量\(load)",
+                  "Limits: length \(l), width \(w), height \(h), max load \(load)")
     }
     static var cargoNote: String {
-        tr("入力できる上限：各寸法20,000mm・重さ50,000kg・個数2,000個",
-           "Limits: each size 20,000 mm, weight 50,000 kg, quantity 2,000")
+        let size = Fmt.length(cargoSize), weight = Fmt.kg(cargoWeight)
+        return tr("入力できる上限：各寸法\(size)・重さ\(weight)・個数2,000個",
+                  "Limits: each size \(size), weight \(weight), quantity 2,000")
     }
 }
 
@@ -223,7 +230,7 @@ struct ContainerPicker: View {
             return tr("トラックの荷台は架装（ボディの作り）によって大きく異なるため、公開されている車両例から出した平均値です。実際の車両の車検証・諸元表で確認し、必要なら選んだあとに数値を調整してください。",
                       "Truck bodies vary widely, so these are averages from published vehicle examples. Check the actual vehicle and adjust the numbers after choosing if needed.")
         case .seaContainer, .overseasTrailer:
-            return tr("内寸・積載重量は代表的な値です。メーカーや製造年によって数十mm・数百kg程度の差があります。",
+            return tr("内寸・積載重量は代表的な値です。メーカーや製造年によって異なります。",
                       "Inner sizes and payloads are typical values and vary by maker and year.")
         case .jrContainer:
             return tr("JR貨物の公表資料の内法寸法・積載重量です。", "Inner sizes and payloads from JR Freight published data.")
@@ -241,7 +248,7 @@ struct ContainerPicker: View {
             NumberField(label: tr("奥行き（長さ）", "Length"), value: $store.customContainer.lengthMM)
             NumberField(label: tr("幅", "Width"), value: $store.customContainer.widthMM, maxValue: Limits.containerWidth)
             NumberField(label: tr("高さ", "Height"), value: $store.customContainer.heightMM, maxValue: Limits.containerHeight)
-            NumberField(label: tr("積載可能重量", "Max load"), value: $store.customContainer.maxLoadKg, unit: "kg", maxValue: Limits.containerLoad)
+            NumberField(label: tr("積載可能重量", "Max load"), value: $store.customContainer.maxLoadKg, unit: .weight, maxValue: Limits.containerLoad)
             Button(tr("この寸法を使う", "Use this size")) {
                 // フリーはいつも壁ありの表示（以前オンにしたデータも戻す）
                 store.customContainer.openTop = false
@@ -346,7 +353,7 @@ struct ContainerAdjustView: View {
             NumberField(label: tr("幅", "Width"), value: edit(\.widthMM), maxValue: Limits.containerWidth)
             NumberField(label: spec.category == .pallet ? tr("積み付け高さ", "Stack height") : tr("高さ", "Height"),
                         value: edit(\.heightMM), maxValue: Limits.containerHeight)
-            NumberField(label: tr("積載可能重量", "Max load"), value: edit(\.maxLoadKg), unit: "kg", maxValue: Limits.containerLoad)
+            NumberField(label: tr("積載可能重量", "Max load"), value: edit(\.maxLoadKg), unit: .weight, maxValue: Limits.containerLoad)
             Text(Limits.note).font(.caption2).foregroundStyle(.secondary)
             if spec.edited, let orig = Catalog.containers.first(where: { $0.id == spec.id }) {
                 Button(tr("元の数値に戻す", "Reset to preset")) { spec = orig }
@@ -575,7 +582,7 @@ struct CargoEditor: View {
                     ScaleButtons(cargo: $cargo)
                 }
                 Section {
-                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: "kg", minValue: 0, maxValue: Limits.cargoWeight, step: 1)
+                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: .weight, minValue: 0, maxValue: Limits.cargoWeight, step: 1)
                     HStack {
                         Text(tr("個数", "Quantity"))
                         Spacer()

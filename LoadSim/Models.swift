@@ -131,10 +131,19 @@ struct ContainerSpec: Codable, Equatable, Identifiable {
     }
 
     var name: String { tr(nameJa, nameEn) }
-    var note: String { tr(noteJa, noteEn) }
+    var note: String {
+        if category == .pallet, DisplayUnits.imperial,
+           let preset = Catalog.containers.first(where: { $0.id == id }) {
+            let height = Fmt.length(preset.heightMM)
+            let load = Fmt.kg(preset.maxLoadKg)
+            return tr("平面寸法は規格値です。積み付け高さ（初期値\(height)）と積載重量（初期値\(load)）は目安です。使用する設備に合わせて変更してください。",
+                      "Footprint is standard. Adjust the default stack height (\(height)) and load (\(load)) to your equipment.")
+        }
+        return tr(noteJa, noteEn)
+    }
     var volumeM3: Double { lengthMM * widthMM * heightMM / 1e9 }
     var sizeText: String {
-        "\(Fmt.mm(lengthMM)) × \(Fmt.mm(widthMM)) × \(Fmt.mm(heightMM)) mm"
+        "\(Fmt.mm(lengthMM)) × \(Fmt.mm(widthMM)) × \(Fmt.mm(heightMM)) \(DisplayUnits.Quantity.length.symbol)"
     }
 }
 
@@ -221,8 +230,8 @@ struct CargoType: Codable, Identifiable, Equatable {
 
     var sizeText: String {
         packingShape == .box
-            ? "\(Fmt.mm(lengthMM)) × \(Fmt.mm(widthMM)) × \(Fmt.mm(heightMM)) mm"
-            : "φ\(Fmt.mm(diameterMM)) × \(Fmt.mm(heightMM)) mm"
+            ? "\(Fmt.mm(lengthMM)) × \(Fmt.mm(widthMM)) × \(Fmt.mm(heightMM)) \(DisplayUnits.Quantity.length.symbol)"
+            : "φ\(Fmt.mm(diameterMM)) × \(Fmt.mm(heightMM)) \(DisplayUnits.Quantity.length.symbol)"
     }
 
     /// 1 個の体積（m³）。円柱は実際の体積
@@ -327,14 +336,24 @@ enum Fmt {
     static func mm(_ v: Double) -> String {
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        f.maximumFractionDigits = 0
-        return f.string(from: NSNumber(value: v.rounded())) ?? "\(Int(v))"
+        f.maximumFractionDigits = DisplayUnits.imperial ? 2 : 0
+        let number = DisplayUnits.Quantity.length.display(v)
+        return f.string(from: NSNumber(value: number)) ?? String(number)
+    }
+    static func length(_ v: Double) -> String {
+        mm(v) + " " + DisplayUnits.Quantity.length.symbol
     }
     static func kg(_ v: Double) -> String {
+        let unit = DisplayUnits.Quantity.weight
+        let number = unit.display(v)
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        f.maximumFractionDigits = v < 100 ? 1 : 0
-        return (f.string(from: NSNumber(value: v)) ?? "\(v)") + " kg"
+        f.maximumFractionDigits = DisplayUnits.imperial ? 2 : (v < 100 ? 1 : 0)
+        return (f.string(from: NSNumber(value: number)) ?? String(number)) + " " + unit.symbol
+    }
+    static func volume(_ v: Double) -> String {
+        let unit = DisplayUnits.Quantity.volume
+        return String(format: "%.2f", unit.display(v)) + " " + unit.symbol
     }
     static func pct(_ v: Double) -> String { String(format: "%.1f%%", v * 100) }
 }

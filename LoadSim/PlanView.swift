@@ -23,6 +23,7 @@ struct LoadSimApp: App {
 struct HomeView: View {
     @EnvironmentObject var store: PlanStore
     @AppStorage("lang") private var lang = "auto"
+    @AppStorage(DisplayUnits.key) private var imperial = false
     @State private var page: TransportGroup = .truck
     @State private var path: [Route] = []
     @State private var showSavedPlans = false
@@ -69,6 +70,18 @@ struct HomeView: View {
             .navigationTitle(tr("積付シミュレーター", "Load Simulator"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker(tr("単位", "Units"), selection: $imperial) {
+                            Text(tr("メートル法", "Metric") + " (mm, kg, m³)").tag(false)
+                            Text(tr("ヤード・ポンド法", "Imperial") + " (in, lb, ft³)").tag(true)
+                        }
+                    } label: {
+                        Image(systemName: "ruler")
+                    }
+                    .accessibilityLabel(tr("単位", "Units"))
+                    .accessibilityValue(imperial ? "in, lb, ft³" : "mm, kg, m³")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker(tr("言語", "Language"), selection: $lang) {
@@ -662,7 +675,7 @@ struct ContainerInfoRows: View {
             HStack {
                 Text(tr("容積", "Volume")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Text(String(format: "%.2f m³", spec.volumeM3)).font(.body.monospacedDigit())
+                Text(Fmt.volume(spec.volumeM3)).font(.body.monospacedDigit())
             }
             if !spec.note.isEmpty {
                 Text(spec.note).font(.caption2).foregroundStyle(.secondary)

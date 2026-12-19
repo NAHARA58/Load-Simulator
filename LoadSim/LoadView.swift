@@ -204,15 +204,15 @@ struct LoadView: View {
             })
                 .environmentObject(store)
         }
-        .alert(tr("寸法を入力（mm）", "Enter size (mm)"),
+        .alert(tr("寸法を入力", "Enter size") + " (" + DisplayUnits.Quantity.length.symbol + ")",
                isPresented: Binding(get: { editingSize != nil }, set: { if !$0 { editingSize = nil } })) {
-            TextField("mm", text: $sizeInput).keyboardType(.numberPad)
+            TextField(DisplayUnits.Quantity.length.symbol, text: $sizeInput).keyboardType(.decimalPad)
             Button("OK") { if let f = editingSize { applySize(f) }; editingSize = nil }
             Button(tr("キャンセル", "Cancel"), role: .cancel) { editingSize = nil }
         } message: {
             if let f = editingSize {
                 let r = sizeRange(f)
-                Text(tr("\(Fmt.mm(r.lowerBound))〜\(Fmt.mm(r.upperBound)) mm", "\(Fmt.mm(r.lowerBound))–\(Fmt.mm(r.upperBound)) mm"))
+                Text(tr("\(Fmt.mm(r.lowerBound))〜\(Fmt.mm(r.upperBound)) \(DisplayUnits.Quantity.length.symbol)", "\(Fmt.mm(r.lowerBound))–\(Fmt.mm(r.upperBound)) \(DisplayUnits.Quantity.length.symbol)"))
             }
         }
     }
@@ -352,7 +352,7 @@ struct LoadView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.displayName).font(.subheadline).bold()
-                        Text(t.isBulkBag ? "\(t.sizeText)・\(Fmt.kg(t.weightKg))" : "\(Fmt.mm(p.dx)) × \(Fmt.mm(p.dy)) × \(Fmt.mm(p.dz)) mm・\(Fmt.kg(t.weightKg))")
+                        Text(t.isBulkBag ? "\(t.sizeText)・\(Fmt.kg(t.weightKg))" : "\(Fmt.mm(p.dx)) × \(Fmt.mm(p.dy)) × \(Fmt.mm(p.dz)) \(DisplayUnits.Quantity.length.symbol)・\(Fmt.kg(t.weightKg))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -496,12 +496,12 @@ struct LoadView: View {
     private func sizeValue(_ f: SizeField, _ title: String, _ v: Double, _ active: Bool) -> some View {
         // タップすると数値を入力できる
         Button {
-            sizeInput = String(Int(v.rounded()))
+            sizeInput = Fmt.mm(v)
             editingSize = f
         } label: {
             VStack(spacing: 2) {
                 Text(title).font(.caption2).foregroundStyle(.secondary)
-                Text("\(Fmt.mm(v)) mm").font(.callout.monospacedDigit()).bold()
+                Text("\(Fmt.mm(v)) \(DisplayUnits.Quantity.length.symbol)").font(.callout.monospacedDigit()).bold()
                     .foregroundStyle(active ? Theme.accent : Theme.ink)
                     .underline(true, color: .secondary.opacity(0.5))
             }
@@ -536,9 +536,22 @@ struct LoadView: View {
     }
 
     private func applySize(_ f: SizeField) {
-        guard let v = Double(sizeInput.trimmingCharacters(in: .whitespaces)) else { return }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        guard let input = formatter.number(from: sizeInput.trimmingCharacters(in: .whitespaces))?.doubleValue,
+              input.isFinite else { return }
+        let current = store.container
+        let original: Double
+        switch f {
+        case .length: original = current.lengthMM
+        case .width: original = current.widthMM
+        case .height: original = current.heightMM
+        }
+        guard sizeInput != Fmt.mm(original) else { return }
+        let v = DisplayUnits.Quantity.length.metric(input)
+        let requested = DisplayUnits.imperial ? v : v.rounded()
         let r = sizeRange(f)
-        let value = min(max(v.rounded(), r.lowerBound), r.upperBound)
+        let value = min(max(requested, r.lowerBound), r.upperBound)
         var c = store.container
         switch f {
         case .length: c.lengthMM = value
@@ -549,9 +562,9 @@ struct LoadView: View {
         if c.category == .custom { store.customContainer = c } else { c.edited = true }
         store.record()
         store.container = c
-        if value != v.rounded() {
-            scene.message = tr("入力できる範囲（\(Fmt.mm(r.lowerBound))〜\(Fmt.mm(r.upperBound)) mm）に合わせました",
-                               "Adjusted to the allowed range (\(Fmt.mm(r.lowerBound))–\(Fmt.mm(r.upperBound)) mm)")
+        if value != requested {
+            scene.message = tr("入力できる範囲（\(Fmt.mm(r.lowerBound))〜\(Fmt.mm(r.upperBound)) \(DisplayUnits.Quantity.length.symbol)）に合わせました",
+                               "Adjusted to the allowed range (\(Fmt.mm(r.lowerBound))–\(Fmt.mm(r.upperBound)) \(DisplayUnits.Quantity.length.symbol))")
         }
     }
 

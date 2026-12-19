@@ -213,10 +213,10 @@ private final class BoxMeter: NSObject, ObservableObject, ARSessionDelegate {
     var summary: String {
         if automatic, let size = sample?.size {
             let dimensions = [size.x, size.y, size.z].map { Fmt.mm(Double(($0 * 1000).rounded())) }
-            return tr("長さ × 幅 × 高さ  ", "L × W × H  ") + dimensions.joined(separator: " × ") + " mm"
+            return tr("長さ × 幅 × 高さ  ", "L × W × H  ") + dimensions.joined(separator: " × ") + " " + DisplayUnits.Quantity.length.symbol
         }
         guard points.count > 1 else { return tr("水平な床や台に箱を置いてください", "Place the box on a level surface.") }
-        return points.dropFirst().map { Fmt.mm(Double(distance(points[0], $0)) * 1000) }.joined(separator: " × ") + " mm"
+        return points.dropFirst().map { Fmt.mm(Double(distance(points[0], $0)) * 1000) }.joined(separator: " × ") + " " + DisplayUnits.Quantity.length.symbol
     }
 
     func start() {
@@ -342,7 +342,7 @@ private struct MeasuredCargoReview: View {
                 }
                 Section {
                     NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg,
-                                unit: "kg", minValue: 0, maxValue: Limits.cargoWeight)
+                                unit: .weight, minValue: 0, maxValue: Limits.cargoWeight)
                     Stepper(tr("個数  \(cargo.quantity)", "Quantity  \(cargo.quantity)"),
                             value: $cargo.quantity, in: 1...Limits.cargoQuantity)
                 } footer: {
