@@ -116,6 +116,13 @@ struct LoadPlayback: View {
             }
             .padding(.horizontal)
             SceneContainerView(controller: scene)
+                .background {
+                    GeometryReader { area in
+                        Color.clear.onChange(of: area.size, initial: true) { _, size in
+                            scene.updatePlaybackSize(size)
+                        }
+                    }
+                }
                 .overlay(alignment: .top) {
                     Menu {
                         ForEach(units.indices, id: \.self) { i in

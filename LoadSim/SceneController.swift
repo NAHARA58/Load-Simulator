@@ -221,6 +221,52 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         updateHighlight()
     }
 
+    private var playbackSize: CGSize = .zero
+    private var autoFramePlayback = true
+
+    func updatePlaybackSize(_ size: CGSize) {
+        guard size != playbackSize else { return }
+        playbackSize = size
+        autoFramePlayback = true
+        fitPlayback()
+    }
+
+    /// 再生中の機器の八隅をカメラ座標に変換し、全てが収まる最短距離を求める。
+    /// 荷物が増えても画角が変わらないように、最初から積付上限と板の厚みを含める。
+    private func fitPlayback() {
+        guard autoFramePlayback, let spec = previewContainer, let node = view.pointOfView,
+              let camera = node.camera, playbackSize.width > 0, playbackSize.height > 0 else { return }
+        camera.projectionDirection = .vertical
+        let w = Float(playbackSize.width), h = Float(playbackSize.height)
+        let tangent = tan(Float(camera.fieldOfView) * .pi / 360)
+        // 左右は6pt、上下は機器名と回転ボタンの領域を確保。
+        let sx = tangent * max(1, w - 12) / h
+        let sy = tangent * (1 - min(0.48, 124 / h))
+        let bottom = -Float(spec.deckMM > 0 ? spec.deckMM / 1000 : 0.02)
+        let center = SIMD3<Float>(0, (Float(H / 1000) + bottom) / 2, 0)
+        let half = SIMD3<Float>(Float(L / 2000), center.y - bottom, Float(W / 2000))
+            + SIMD3<Float>(repeating: 0.008)
+        let rotation = node.simdWorldOrientation
+        var lower = SIMD2<Float>(repeating: -.infinity)
+        var upper = SIMD2<Float>(repeating: .infinity)
+        let slopes = SIMD2<Float>(sx, sy)
+        for i in 0..<8 {
+            let corner = SIMD3<Float>(i & 1 == 0 ? -half.x : half.x,
+                                      i & 2 == 0 ? -half.y : half.y,
+                                      i & 4 == 0 ? -half.z : half.z)
+            let p = rotation.inverse.act(corner)
+            let xy = SIMD2<Float>(p.x, p.y)
+            // |座標 - 視点のずれ| <= (距離 - 手前への突出量) × 画角の傾き
+            lower = simd_max(lower, xy + slopes * p.z)
+            upper = simd_min(upper, xy - slopes * p.z)
+        }
+        let required = (lower - upper) / (2 * slopes)
+        let distance = max(required.x, required.y) + 0.01
+        let offset = (lower + upper) * 0.5
+        target = center + rotation.act(SIMD3<Float>(offset.x, offset.y, 0))
+        node.simdWorldPosition = target + rotation.act(SIMD3<Float>(0, 0, distance))
+    }
+
     func resetCamera() {
         // 空の輸送機器にも載らない荷物を、最初の視野に含める。
         var length = L, width = W, height = H
@@ -246,6 +292,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         scene.rootNode.addChildNode(cam)
         view.pointOfView = cam
         self.target = SIMD3<Float>(target.x, target.y, target.z)
+        autoFramePlayback = true
+        fitPlayback()
     }
 
     private func edge(_ a: SIMD3<Float>, _ b: SIMD3<Float>, color: UIColor, width: CGFloat = 0.012) -> SCNNode {
@@ -1164,6 +1212,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         if elevation > 0.03 && elevation < 1.55 { offset = tilted }
         cam.simdWorldPosition = target + offset
         cam.simdLook(at: target, up: [0, 1, 0], localFront: [0, 0, -1])
+        fitPlayback()
     }
 
     /// 画面上の点から、高さ y（m）の水平面上の点（m）を求める
@@ -1206,6 +1255,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
         case .changed:
             guard let p = pinchPoint, g.scale > 0 else { return }
+            if previewContainer != nil { autoFramePlayback = false }
             let factor = Float(g.scale / lastPinchScale)
             lastPinchScale = g.scale
             // カメラを指の下の点に向かってまっすぐ近づける・遠ざける（その点は指の下に残る）
