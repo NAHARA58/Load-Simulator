@@ -76,9 +76,10 @@ struct LoadView: View {
                             .foregroundStyle(scene.multiSelect ? .white : Theme.ink)
                     }
                     .buttonStyle(.plain)
-                    palletRegistration
-                    Spacer()
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
+                    ZStack { palletRegistration }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                 }
                 bottomBar
             }
@@ -967,16 +968,41 @@ struct LoadView: View {
     }
 }
 
-/// 押したままドラッグすると全体の角度が変わる丸いボタン（3D AR Paint と同じ見た目）
+/// 縦と横の回転軌道。矢じりの先を空けて小さいサイズでも向きを区別する。
+private struct OrbitIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            context.translateBy(x: size.width / 2, y: size.height / 2)
+            let scale = min(size.width, size.height) / 36
+            context.scaleBy(x: scale, y: scale)
+            let ink = GraphicsContext.Shading.color(Theme.accent)
+            for _ in 0..<2 {
+                var orbit = Path()
+                orbit.addArc(center: .zero, radius: 15, startAngle: .degrees(44),
+                             endAngle: .degrees(360), clockwise: false,
+                             transform: CGAffineTransform(scaleX: 1, y: 0.49))
+                context.stroke(orbit, with: ink, lineWidth: 1.9)
+                var head = Path()
+                head.move(to: CGPoint(x: 12, y: -1))
+                head.addLine(to: CGPoint(x: 18, y: -1))
+                head.addLine(to: CGPoint(x: 15, y: 3.6))
+                head.closeSubpath()
+                context.fill(head, with: ink)
+                context.rotate(by: .degrees(-90))
+            }
+        }
+        .frame(width: 34, height: 34)
+    }
+}
+
+/// 押したままドラッグすると全体の角度が変わる丸いボタン
 struct RotateButton: View {
     let onDrag: (CGFloat, CGFloat) -> Void
     @State private var last: CGSize = .zero
     @State private var active = false
 
     var body: some View {
-        Image(systemName: "rotate.3d")
-            .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(Color(white: 0.3))
+        OrbitIcon()
             .frame(width: 48, height: 48)
             .background(Circle().fill(.white))
             .overlay(Circle().strokeBorder(active ? Theme.accent : Theme.line, lineWidth: 1.5))
