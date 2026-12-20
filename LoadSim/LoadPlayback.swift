@@ -134,7 +134,7 @@ struct LoadPlayback: View {
                     .disabled(units.count == 1)
                     .padding(8)
                 }
-                .overlay(alignment: .bottomTrailing) {
+                .overlay(alignment: .bottom) {
                     RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
                         .padding(12)
                 }
