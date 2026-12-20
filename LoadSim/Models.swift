@@ -544,7 +544,10 @@ final class PlanStore: ObservableObject {
 
     /// 追加分も含めた積載確定後に、規格外の未配置分だけを地面に並べる。
     func stageIncompatibleCargo() {
-        let pending = incompatibleCargo
+        stageOutside(incompatibleCargo)
+    }
+
+    private func stageOutside(_ pending: [CargoType], recordChange: Bool = false) {
         guard !pending.isEmpty else { return }
         let gap = 60.0
         var x = 0.0
@@ -567,7 +570,9 @@ final class PlanStore: ObservableObject {
                 rowWidth = max(rowWidth, d.y)
             }
         }
-        if !items.isEmpty { placed.append(contentsOf: items) }
+        guard !items.isEmpty else { return }
+        if recordChange { record() }
+        placed.append(contentsOf: items)
     }
 
     /// 外に置く場所を表す仮の入れ物（輸送機器の横に広い地面）
@@ -706,9 +711,12 @@ final class PlanStore: ObservableObject {
         placed = outside
     }
 
-    /// 外に出した荷物を追加車両に積んだら、同じ個数を仮置き場から除く。
-    func appendLoadedUnits(_ units: [LoadUnit]) {
-        guard !units.isEmpty else { return }
+    /// 追加車両に移した分を外から除き、残りを床に並べる。まとめて一度で元に戻せるようにする。
+    func finishAdditionalLoad(_ units: [LoadUnit]) {
+        guard !units.isEmpty else {
+            stageOutside(cargo, recordChange: true)
+            return
+        }
         record()
         var moved = Dictionary(grouping: units.flatMap(\.placed), by: \.typeID).mapValues(\.count)
         let rest = placed.filter { p in
@@ -718,6 +726,7 @@ final class PlanStore: ObservableObject {
         }
         if rest.count != placed.count { placed = Placed.dropOutside(rest) }
         extras.append(contentsOf: units)
+        stageOutside(cargo)
     }
 
     func placedCount(of id: UUID) -> Int { placed.filter { $0.typeID == id }.count }

@@ -731,12 +731,12 @@ struct LoadView: View {
             }
             let done = units
             await MainActor.run {
+                store.finishAdditionalLoad(done)
                 if done.isEmpty {
                     scene.message = tr("この輸送機器には積めません。寸法と重量を確認してください。",
                                        "Nothing fits. Check dimensions and weight.")
                 } else {
                     scene.message = nil
-                    store.appendLoadedUnits(done)
                 }
                 busy = false
             }
@@ -751,11 +751,11 @@ struct LoadView: View {
         Task.detached(priority: .userInitiated) {
             let placed = Packer(container: spec, types: types, mode: PackMode.saved).pack(left).placed
             await MainActor.run {
+                store.finishAdditionalLoad(placed.isEmpty ? [] : [LoadUnit(container: spec, placed: placed)])
                 if placed.isEmpty {
                     scene.message = tr("その輸送機器には入りませんでした", "Nothing fits that transport")
                 } else {
                     scene.message = nil
-                    store.appendLoadedUnits([LoadUnit(container: spec, placed: placed)])
                 }
                 busy = false
             }
