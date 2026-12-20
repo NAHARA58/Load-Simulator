@@ -474,6 +474,18 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                        chamferRadius: CGFloat(min(p.dx, p.dy, p.dz) / 1000 * 0.03))
         }
         g.materials = [m]
+        if t.cargoLabel == .fruit, g is SCNBox, let top = m.copy() as? SCNMaterial {
+            // 上面に直接描き、積み重ねたときに線が隣の箱に突き出ないようにする。
+            let canvas = CGRect(x: 0, y: 0, width: 128, height: 128)
+            top.diffuse.contents = UIGraphicsImageRenderer(size: canvas.size).image { context in
+                t.uiColor.setFill()
+                context.fill(canvas)
+                UIColor.black.withAlphaComponent(0.35).setFill()
+                context.fill(p.dx >= p.dy ? canvas.insetBy(dx: 0, dy: 63)
+                                         : canvas.insetBy(dx: 63, dy: 0))
+            }
+            g.materials = [m, m, m, m, top, m]
+        }
         geometryCache[key] = g
         return g
     }
@@ -590,9 +602,11 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             // 選択中だけ別の材質にして光らせる（共有ジオメトリの色は変えない）
             if selection.contains(id) {
                 if n.geometry?.name != "sel", let g = n.geometry?.copy() as? SCNGeometry {
-                    let m = (g.firstMaterial?.copy() as? SCNMaterial) ?? SCNMaterial()
-                    m.emission.contents = UIColor.systemYellow.withAlphaComponent(0.6)
-                    g.materials = [m]
+                    g.materials = g.materials.map { original in
+                        let m = (original.copy() as? SCNMaterial) ?? SCNMaterial()
+                        m.emission.contents = UIColor.systemYellow.withAlphaComponent(0.6)
+                        return m
+                    }
                     g.name = "sel"
                     n.geometry = g
                 }
