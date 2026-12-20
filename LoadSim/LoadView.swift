@@ -169,7 +169,6 @@ struct LoadView: View {
             }
         }
         .onAppear {
-            store.stageIncompatibleCargo()
             scene.store = store
             scene.sync(force: true)
         }
@@ -194,7 +193,6 @@ struct LoadView: View {
             if !store.extras.isEmpty {
                 Button(tr("追加した輸送機器を外す", "Remove added transports"), role: .destructive) {
                     store.extras = []
-                    store.stageIncompatibleCargo()
                 }
             }
             Button(tr("キャンセル", "Cancel"), role: .cancel) {}
@@ -709,6 +707,15 @@ struct LoadView: View {
         }
     }
 
+    private func finishAdditionalLoad(_ units: [LoadUnit]) {
+        let hadOutside = !store.outsideItems.isEmpty
+        store.finishAdditionalLoad(units)
+        if !units.isEmpty || hadOutside || !store.outsideItems.isEmpty {
+            scene.visibleCargoID = nil
+            scene.sync(force: true)
+        }
+    }
+
     /// 同じ輸送機器を、全部積めるまで足していく
     private func addSameUnits() {
         let spec = store.container
@@ -731,12 +738,12 @@ struct LoadView: View {
             }
             let done = units
             await MainActor.run {
+                finishAdditionalLoad(done)
                 if done.isEmpty {
                     scene.message = tr("この輸送機器には積めません。寸法と重量を確認してください。",
                                        "Nothing fits. Check dimensions and weight.")
                 } else {
                     scene.message = nil
-                    store.appendLoadedUnits(done)
                 }
                 busy = false
             }
@@ -751,11 +758,11 @@ struct LoadView: View {
         Task.detached(priority: .userInitiated) {
             let placed = Packer(container: spec, types: types, mode: PackMode.saved).pack(left).placed
             await MainActor.run {
+                finishAdditionalLoad(placed.isEmpty ? [] : [LoadUnit(container: spec, placed: placed)])
                 if placed.isEmpty {
                     scene.message = tr("その輸送機器には入りませんでした", "Nothing fits that transport")
                 } else {
                     scene.message = nil
-                    store.appendLoadedUnits([LoadUnit(container: spec, placed: placed)])
                 }
                 busy = false
             }
@@ -869,8 +876,8 @@ struct LoadView: View {
                 }
                 if store.extras != extras { store.extras = extras }
                 store.placed = result.placed
-                store.stageIncompatibleCargo()
-                if !store.incompatibleCargo.isEmpty {
+                if !extras.isEmpty { store.stageRemainder() }
+                if !store.outsideItems.isEmpty || before.placed.contains(where: { $0.outside }) {
                     scene.visibleCargoID = nil
                     scene.sync(force: true)
                 }

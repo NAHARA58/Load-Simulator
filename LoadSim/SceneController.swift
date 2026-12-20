@@ -268,24 +268,29 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     func resetCamera() {
-        // 空の輸送機器にも載らない荷物を、最初の視野に含める。
+        // 追加機器は負の方向、未積載の荷物は正の方向に並ぶ。
         var length = L, width = W, height = H
+        var extraWidth = 0.0
         if let store, previewContainer == nil {
-            let ids = Set(store.incompatibleCargo.map(\.id))
-            for item in store.placed where item.outside && ids.contains(item.typeID) {
+            for unit in store.extras {
+                extraWidth += unit.container.widthMM + 1000
+                length = max(length, unit.container.lengthMM)
+                height = max(height, unit.container.heightMM)
+            }
+            for item in store.placed where item.outside {
                 length = max(length, item.maxX)
                 width = max(width, item.maxY)
                 height = max(height, item.maxZ)
             }
         }
-        let expanded = width > W || length > L || height > H
-        let maxDim = Float(max(length, width, height) / 1000) * (expanded ? 1.65 : 1)
+        let expanded = extraWidth > 0 || width > W || length > L || height > H
+        let maxDim = Float(max(length, width + extraWidth, height) / 1000) * (expanded ? 1.65 : 1)
         let cam = SCNNode()
         cam.camera = SCNCamera()
         cam.camera?.zNear = 0.01
         cam.camera?.zFar = 500
         cam.camera?.fieldOfView = 50
-        let target = SCNVector3(origin.x + Float(length / 2000), Float(height / 2000), origin.z + Float(width / 2000))
+        let target = SCNVector3(origin.x + Float(length / 2000), Float(height / 2000), origin.z + Float((width - extraWidth) / 2000))
         cam.position = SCNVector3(target.x + maxDim * 0.75, maxDim * 0.7 + Float(height / 1000), target.z + maxDim * 0.95)
         cam.look(at: target)
         scene.rootNode.childNodes.filter { $0.camera != nil }.forEach { $0.removeFromParentNode() }

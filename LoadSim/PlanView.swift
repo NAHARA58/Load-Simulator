@@ -497,7 +497,6 @@ struct CargoListView: View {
                 store.record()
                 store.extras = []
                 store.placed = r.placed
-                store.stageIncompatibleCargo()
                 busy = false
                 path.append(.load)
             }
@@ -617,7 +616,6 @@ struct ProposalView: View {
         store.container = c
         store.extras = []
         store.placed = Packer(container: c, types: types, mode: PackMode.saved).pack(store.cargo).placed
-        store.stageIncompatibleCargo()
         path.append(.load)
     }
 
