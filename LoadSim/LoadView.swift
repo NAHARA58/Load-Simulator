@@ -169,6 +169,7 @@ struct LoadView: View {
             }
         }
         .onAppear {
+            store.stageIncompatibleCargo()
             scene.store = store
             scene.sync(force: true)
         }
@@ -191,7 +192,10 @@ struct LoadView: View {
                 Button(tr("別の輸送機器に入れて積む", "Another transport")) { pickExtraTransport = true }
             }
             if !store.extras.isEmpty {
-                Button(tr("追加した輸送機器を外す", "Remove added transports"), role: .destructive) { store.extras = [] }
+                Button(tr("追加した輸送機器を外す", "Remove added transports"), role: .destructive) {
+                    store.extras = []
+                    store.stageIncompatibleCargo()
+                }
             }
             Button(tr("キャンセル", "Cancel"), role: .cancel) {}
         } message: {
@@ -636,7 +640,18 @@ struct LoadView: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("積みきれない荷物：\(e.leftover)個", "Not loaded: \(e.leftover) items")).font(.subheadline).bold()
-                if e.impossible && e.units == 99 {
+                let names = store.incompatibleCargo.map(\.displayName)
+                if !names.isEmpty {
+                    let warning = tr("この輸送機器では「\(names.joined(separator: "」、「"))」は積めません",
+                                     "This transport cannot carry: \(names.joined(separator: ", "))")
+                    ViewThatFits(in: .vertical) {
+                        Text(warning).fixedSize(horizontal: false, vertical: true)
+                        ScrollView { Text(warning).frame(maxWidth: .infinity, alignment: .leading) }
+                    }
+                    .font(.caption)
+                    .frame(maxHeight: 72, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else if e.impossible && e.units == 99 {
                     Text(tr("追加が100以上必要な可能性があります。", "More than 99 additional units may be needed."))
                         .font(.caption)
                 } else if e.impossible {
@@ -854,6 +869,11 @@ struct LoadView: View {
                 }
                 if store.extras != extras { store.extras = extras }
                 store.placed = result.placed
+                store.stageIncompatibleCargo()
+                if !store.incompatibleCargo.isEmpty {
+                    scene.visibleCargoID = nil
+                    scene.sync(force: true)
+                }
                 lastAutoLoad = store.snapshot
                 scene.selected = nil
                 scene.message = nil

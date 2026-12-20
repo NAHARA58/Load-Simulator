@@ -495,7 +495,9 @@ struct CargoListView: View {
             let r = Packer(container: container, types: types, mode: mode).pack(cargo)
             await MainActor.run {
                 store.record()
+                store.extras = []
                 store.placed = r.placed
+                store.stageIncompatibleCargo()
                 busy = false
                 path.append(.load)
             }
@@ -593,7 +595,9 @@ struct ProposalView: View {
         let types = Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) })
         store.record()
         store.container = c
+        store.extras = []
         store.placed = Packer(container: c, types: types, mode: PackMode.saved).pack(store.cargo).placed
+        store.stageIncompatibleCargo()
         path.append(.load)
     }
 

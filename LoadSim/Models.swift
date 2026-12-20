@@ -531,6 +531,45 @@ final class PlanStore: ObservableObject {
     /// 外に出した荷物を置く場所（輸送機器の横の地面）。輸送機器の幅＋この隙間だけ離す
     static let outsideGap: Double = 600
 
+    /// 空の輸送機器でも、許可されたどの向きでも載らない未積載品。
+    var incompatibleCargo: [CargoType] {
+        let c = container
+        return cargo.filter { t in
+            let fits = t.weightKg <= c.maxLoadKg + 0.001 && t.orientations.contains { d in
+                d.x <= c.lengthMM + 0.5 && d.y <= c.widthMM + 0.5 && d.z <= c.heightMM + 0.5
+            }
+            return !fits && notLoaded(of: t) > 0
+        }
+    }
+
+    /// 追加分も含めた積載確定後に、規格外の未配置分だけを地面に並べる。
+    func stageIncompatibleCargo() {
+        let pending = incompatibleCargo
+        guard !pending.isEmpty else { return }
+        let gap = 60.0
+        var x = 0.0
+        var y = max(stagingOffsetY, (outsideItems.map(\.maxY).max() ?? 0) + gap)
+        var rowWidth = 0.0
+        var items: [Placed] = []
+        for t in pending {
+            let count = notLoaded(of: t) - outsideCount(of: t.id)
+            guard count > 0, let d = t.orientations.first else { continue }
+            for _ in 0..<count {
+                if x > 0 && x + d.x > container.lengthMM {
+                    x = 0
+                    y += rowWidth + gap
+                    rowWidth = 0
+                }
+                var p = Placed(typeID: t.id, x: x, y: y, z: 0, dx: d.x, dy: d.y, dz: d.z)
+                p.outside = true
+                items.append(p)
+                x = p.maxX + gap
+                rowWidth = max(rowWidth, d.y)
+            }
+        }
+        if !items.isEmpty { placed.append(contentsOf: items) }
+    }
+
     /// 外に置く場所を表す仮の入れ物（輸送機器の横に広い地面）
     private var stagingArea: ContainerSpec {
         var s = Catalog.customDefault
