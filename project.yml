@@ -14,7 +14,6 @@ targets:
       properties:
         CFBundleDisplayName: 積付シミュレーター
         CFBundleDevelopmentRegion: en
-        NSCameraUsageDescription: "Use the camera to measure cargo dimensions in AR."
         CFBundleLocalizations: [en, ja]
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
