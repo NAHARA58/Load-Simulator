@@ -43,6 +43,11 @@ struct LoadView: View {
 
     private var types: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }) }
 
+    // 枚数の見積もり中や、一部の荷物が規格外でも追加先を選べるようにする。
+    private var hasPalletRemainder: Bool {
+        store.container.category == .pallet && store.totalCount > store.inside.count + store.extrasTotal
+    }
+
     private var loadingScreen: some View {
         ZStack(alignment: .top) {
             SceneContainerView(controller: scene)
@@ -50,7 +55,7 @@ struct LoadView: View {
             VStack(spacing: 8) {
                 statsBar
                 if let e = extra { extraBanner(e) }
-                if extra != nil || !store.extras.isEmpty { addLoadBar }
+                if hasPalletRemainder || extra != nil || !store.extras.isEmpty { addLoadBar }
                 if let m = scene.message {
                     Text(m).font(.footnote).padding(6)
                         .background(.red.opacity(0.85), in: Capsule()).foregroundStyle(.white)
@@ -172,10 +177,17 @@ struct LoadView: View {
         .onChange(of: store.extras) { _, _ in scene.sync() }
         .task(id: busy ? nil : store.snapshot) { await computeExtra() }
         .confirmationDialog(tr("追加積込み", "Load the rest"), isPresented: $askAddLoad, titleVisibility: .visible) {
-            if let e = extra, !e.impossible {
+            if hasPalletRemainder {
+                if let e = extra, !e.impossible, e.units <= 50 {
+                    Button(tr("同じパレットに積む（あと\(unitWord(e.units))）",
+                              "Same pallet (\(unitWord(e.units)))")) { addSameUnits() }
+                } else {
+                    Button(tr("同じパレットに積む", "Load onto identical pallets")) { addSameUnits() }
+                }
+            } else if let e = extra, !e.impossible {
                 Button(tr("同じ輸送機器に入れて積む（あと\(unitWord(e.units))）", "Same transport (\(unitWord(e.units)))")) { addSameUnits() }
             }
-            if extra != nil {
+            if hasPalletRemainder || extra != nil {
                 Button(tr("別の輸送機器に入れて積む", "Another transport")) { pickExtraTransport = true }
             }
             if !store.extras.isEmpty {
@@ -624,7 +636,10 @@ struct LoadView: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("積みきれない荷物：\(e.leftover)個", "Not loaded: \(e.leftover) items")).font(.subheadline).bold()
-                if e.impossible {
+                if e.impossible && e.units == 99 {
+                    Text(tr("追加が100以上必要な可能性があります。", "More than 99 additional units may be needed."))
+                        .font(.caption)
+                } else if e.impossible {
                     Text(tr("この輸送機器には入らない大きさ・重さの荷物があります。",
                             "Some items can't fit this transport at all."))
                         .font(.caption)
@@ -701,7 +716,13 @@ struct LoadView: View {
             }
             let done = units
             await MainActor.run {
-                store.appendLoadedUnits(done)
+                if done.isEmpty {
+                    scene.message = tr("この輸送機器には積めません。寸法と重量を確認してください。",
+                                       "Nothing fits. Check dimensions and weight.")
+                } else {
+                    scene.message = nil
+                    store.appendLoadedUnits(done)
+                }
                 busy = false
             }
         }
@@ -718,6 +739,7 @@ struct LoadView: View {
                 if placed.isEmpty {
                     scene.message = tr("その輸送機器には入りませんでした", "Nothing fits that transport")
                 } else {
+                    scene.message = nil
                     store.appendLoadedUnits([LoadUnit(container: spec, placed: placed)])
                 }
                 busy = false
