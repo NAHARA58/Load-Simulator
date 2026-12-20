@@ -51,6 +51,9 @@ struct LoadView: View {
     private var loadingScreen: some View {
         ZStack(alignment: .top) {
             SceneContainerView(controller: scene)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("loadScene")) } action: {
+                    scene.sceneFrame = $0
+                }
                 .ignoresSafeArea(edges: .bottom)
             VStack(spacing: 8) {
                 statsBar
@@ -67,6 +70,9 @@ struct LoadView: View {
                     } else {
                         CargoLegend(store: store, filter: $scene.visibleCargoID, height: area.size.height)
                     }
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("loadScene")) } action: {
+                    scene.availableFrame = $0
                 }
                 HStack(alignment: .center) {
                     // 複数選択のオン・オフ
@@ -91,6 +97,7 @@ struct LoadView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
+        .coordinateSpace(name: "loadScene")
         .allowsHitTesting(!busy)
         .navigationTitle("")
         .alert(tr("積付状態を保存", "Save this plan"), isPresented: $askPlanName) {

@@ -221,31 +221,63 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         updateHighlight()
     }
 
+    // SwiftUI のレイアウト確定後や回転時にも、手動操作前だけ画角を合わせ直す。
+    private var autoFrame = true
+    var sceneFrame: CGRect = .zero { didSet { if autoFrame { resetCamera() } } }
+    var availableFrame: CGRect = .zero { didSet { if autoFrame { resetCamera() } } }
+
     func resetCamera() {
-        // 空の輸送機器にも載らない荷物を、最初の視野に含める。
-        var length = L, width = W, height = H
-        if let store, previewContainer == nil {
-            let ids = Set(store.incompatibleCargo.map(\.id))
-            for item in store.placed where item.outside && ids.contains(item.typeID) {
-                length = max(length, item.maxX)
-                width = max(width, item.maxY)
-                height = max(height, item.maxZ)
-            }
-        }
-        let expanded = width > W || length > L || height > H
-        let maxDim = Float(max(length, width, height) / 1000) * (expanded ? 1.65 : 1)
+        guard let c = previewContainer ?? store?.container else { return }
+        autoFrame = true
+        let size = SIMD3<Float>(Float(L / 1000), Float(H / 1000), Float(W / 1000))
+        let maxDim = max(size.x, size.y, size.z)
         let cam = SCNNode()
         cam.camera = SCNCamera()
         cam.camera?.zNear = 0.01
         cam.camera?.zFar = 500
-        cam.camera?.fieldOfView = 50
-        let target = SCNVector3(origin.x + Float(length / 2000), Float(height / 2000), origin.z + Float(width / 2000))
-        cam.position = SCNVector3(target.x + maxDim * 0.75, maxDim * 0.7 + Float(height / 1000), target.z + maxDim * 0.95)
-        cam.look(at: target)
+        let fov: Float = 50
+        cam.camera?.fieldOfView = CGFloat(fov)
+        cam.camera?.projectionDirection = .vertical
+        target = origin + size / 2
+        let offset = SIMD3<Float>(maxDim * 0.75, maxDim * 0.7 + size.y / 2, maxDim * 0.95)
+        cam.simdPosition = target + offset
+        cam.simdLook(at: target, up: [0, 1, 0], localFront: [0, 0, -1])
+
+        // 再生画面では従来の距離を使う。確認画面では外の荷物に左右されず輸送機器に合わせる。
+        if previewContainer == nil, !sceneFrame.isEmpty {
+            let area = availableFrame.intersection(sceneFrame)
+            let frame = area.height > 40 ? area : sceneFrame
+            let deck = Float(max(c.deckMM, 20) / 1000)
+            target.y -= deck / 2
+            var half = size / 2
+            half.y += deck / 2
+            let focal = Float(sceneFrame.height) / (2 * tan(fov * .pi / 360))
+            let scaleX = Float(frame.width) * 0.46 / focal
+            let scaleY = Float(frame.height) * 0.46 / focal
+            let shift = Float(sceneFrame.midY - frame.midY) / focal
+            let back = simd_normalize(offset)
+            let up = cam.simdWorldUp
+            let right = cam.simdWorldRight
+            // 透視投影で手前の角ほど大きく映るため、床板を含む8頂点ごとに必要な距離を求める。
+            var distance: Float = 0
+            for x in [-half.x, half.x] {
+                for y in [-half.y, half.y] {
+                    for z in [-half.z, half.z] {
+                        let corner = SIMD3<Float>(x, y, z)
+                        let depth = simd_dot(corner, back)
+                        let dx = abs(simd_dot(corner, right)) / scaleX
+                        let dy = abs(simd_dot(corner, up) + shift * depth) / scaleY
+                        distance = max(distance, depth + max(dx, dy))
+                    }
+                }
+            }
+            target -= up * (shift * distance)
+            cam.simdPosition = target + back * distance
+            cam.camera?.zFar = max(500, Double(distance + maxDim * 2))
+        }
         scene.rootNode.childNodes.filter { $0.camera != nil }.forEach { $0.removeFromParentNode() }
         scene.rootNode.addChildNode(cam)
         view.pointOfView = cam
-        self.target = SIMD3<Float>(target.x, target.y, target.z)
     }
 
     private func edge(_ a: SIMD3<Float>, _ b: SIMD3<Float>, color: UIColor, width: CGFloat = 0.012) -> SCNNode {
@@ -1141,6 +1173,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     /// 画面を1本指でなぞったとき：全体を上下左右に動かす
     private func panCamera(by d: CGPoint) {
         guard let cam = view.pointOfView else { return }
+        autoFrame = false
         let right = cam.simdWorldRight, up = cam.simdWorldUp
         let a = view.projectPoint(SCNVector3(target.x, target.y, target.z))
         let tb = target + right
@@ -1154,6 +1187,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     /// 回転ボタンをドラッグしたとき：左右で水平に回り、上下で見下ろす角度を変える
     func orbit(dx: CGFloat, dy: CGFloat) {
         guard let cam = view.pointOfView else { return }
+        autoFrame = false
         var offset = cam.simdWorldPosition - target
         let dist = simd_length(offset)
         guard dist > 1e-4 else { return }
@@ -1206,6 +1240,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
         case .changed:
             guard let p = pinchPoint, g.scale > 0 else { return }
+            autoFrame = false
             let factor = Float(g.scale / lastPinchScale)
             lastPinchScale = g.scale
             // カメラを指の下の点に向かってまっすぐ近づける・遠ざける（その点は指の下に残る）
