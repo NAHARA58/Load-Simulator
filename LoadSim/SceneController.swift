@@ -267,38 +267,80 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         node.simdWorldPosition = target + rotation.act(SIMD3<Float>(0, 0, distance))
     }
 
-    func resetCamera() {
-        // 追加機器は負の方向、未積載の荷物は正の方向に並ぶ。
-        var length = L, width = W, height = H
-        var extraWidth = 0.0
-        if let store, previewContainer == nil {
+    // SwiftUI のレイアウト確定後や回転時にも、手動操作前だけ画角を合わせ直す。
+    private var autoFrame = true
+    var sceneFrame: CGRect = .zero { didSet { if autoFrame { resetCamera() } } }
+    var availableFrame: CGRect = .zero { didSet { if autoFrame { resetCamera() } } }
+
+    func resetCamera(includeAdditional: Bool = false) {
+        guard let c = previewContainer ?? store?.container else { return }
+        autoFrame = true
+        var size = SIMD3<Float>(Float(L / 1000), Float(H / 1000), Float(W / 1000))
+        var base = origin
+        // 追加積込み直後に限り、追加機器と外に並べた荷物も見せる。
+        if includeAdditional, let store, previewContainer == nil {
             for unit in store.extras {
-                extraWidth += unit.container.widthMM + 1000
-                length = max(length, unit.container.lengthMM)
-                height = max(height, unit.container.heightMM)
+                let span = Float(unit.container.widthMM / 1000) + 1
+                base.z -= span
+                size.y = max(size.y, Float(unit.container.heightMM / 1000))
+                size.x = max(size.x, Float(unit.container.lengthMM / 1000))
             }
-            for item in store.placed where item.outside {
-                length = max(length, item.maxX)
-                width = max(width, item.maxY)
-                height = max(height, item.maxZ)
+            for p in store.placed where p.outside {
+                size = simd_max(size, SIMD3<Float>(Float(p.maxX/1000), Float(p.maxZ/1000), Float(p.maxY/1000)))
             }
+            size.z += origin.z - base.z
         }
-        let expanded = extraWidth > 0 || width > W || length > L || height > H
-        let maxDim = Float(max(length, width + extraWidth, height) / 1000) * (expanded ? 1.65 : 1)
+        let maxDim = max(size.x, size.y, size.z)
         let cam = SCNNode()
         cam.camera = SCNCamera()
         cam.camera?.zNear = 0.01
         cam.camera?.zFar = 500
-        cam.camera?.fieldOfView = 50
-        let target = SCNVector3(origin.x + Float(length / 2000), Float(height / 2000), origin.z + Float((width - extraWidth) / 2000))
-        cam.position = SCNVector3(target.x + maxDim * 0.75, maxDim * 0.7 + Float(height / 1000), target.z + maxDim * 0.95)
-        cam.look(at: target)
+        let fov: Float = 50
+        cam.camera?.fieldOfView = CGFloat(fov)
+        cam.camera?.projectionDirection = .vertical
+        target = base + size / 2
+        let offset = SIMD3<Float>(maxDim * 0.75, maxDim * 0.7 + size.y / 2, maxDim * 0.95)
+        cam.simdPosition = target + offset
+        cam.simdLook(at: target, up: [0, 1, 0], localFront: [0, 0, -1])
+
+        // 確認画面は操作パネルの間、再生画面は専用の表示領域に合わせる。
+        if previewContainer == nil, !sceneFrame.isEmpty {
+            let area = availableFrame.intersection(sceneFrame)
+            let frame = area.height > 40 ? area : sceneFrame
+            let deck = Float(max(c.deckMM, 20) / 1000)
+            target.y -= deck / 2
+            var half = size / 2
+            half.y += deck / 2
+            let focal = Float(sceneFrame.height) / (2 * tan(fov * .pi / 360))
+            let scaleX = Float(frame.width) * 0.46 / focal
+            let scaleY = Float(frame.height) * 0.46 / focal
+            let shift = Float(sceneFrame.midY - frame.midY) / focal
+            let back = simd_normalize(offset)
+            let up = cam.simdWorldUp
+            let right = cam.simdWorldRight
+            // 透視投影で手前の角ほど大きく映るため、床板を含む8頂点ごとに必要な距離を求める。
+            var distance: Float = 0
+            for x in [-half.x, half.x] {
+                for y in [-half.y, half.y] {
+                    for z in [-half.z, half.z] {
+                        let corner = SIMD3<Float>(x, y, z)
+                        let depth = simd_dot(corner, back)
+                        let dx = abs(simd_dot(corner, right)) / scaleX
+                        let dy = abs(simd_dot(corner, up) + shift * depth) / scaleY
+                        distance = max(distance, depth + max(dx, dy))
+                    }
+                }
+            }
+            target -= up * (shift * distance)
+            cam.simdPosition = target + back * distance
+            cam.camera?.zFar = max(500, Double(distance + maxDim * 2))
+        }
         scene.rootNode.childNodes.filter { $0.camera != nil }.forEach { $0.removeFromParentNode() }
         scene.rootNode.addChildNode(cam)
         view.pointOfView = cam
-        self.target = SIMD3<Float>(target.x, target.y, target.z)
         autoFramePlayback = true
         fitPlayback()
+        if includeAdditional { autoFrame = false }
     }
 
     private func edge(_ a: SIMD3<Float>, _ b: SIMD3<Float>, color: UIColor, width: CGFloat = 0.012) -> SCNNode {
@@ -1193,6 +1235,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     /// 画面を1本指でなぞったとき：全体を上下左右に動かす
     private func panCamera(by d: CGPoint) {
+        autoFrame = false
         guard let cam = view.pointOfView else { return }
         let right = cam.simdWorldRight, up = cam.simdWorldUp
         let a = view.projectPoint(SCNVector3(target.x, target.y, target.z))
@@ -1206,6 +1249,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     /// 回転ボタンをドラッグしたとき：左右で水平に回り、上下で見下ろす角度を変える
     func orbit(dx: CGFloat, dy: CGFloat) {
+        autoFrame = false
         guard let cam = view.pointOfView else { return }
         var offset = cam.simdWorldPosition - target
         let dist = simd_length(offset)
@@ -1260,6 +1304,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
         case .changed:
             guard let p = pinchPoint, g.scale > 0 else { return }
+            autoFrame = false
             if previewContainer != nil { autoFramePlayback = false }
             let factor = Float(g.scale / lastPinchScale)
             lastPinchScale = g.scale
