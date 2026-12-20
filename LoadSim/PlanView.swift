@@ -533,6 +533,7 @@ struct ProposalView: View {
                     Section {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { i, c in
                             Button { use(c) } label: { row(c, recommended: i == 0, missing: 0) }
+                                .listRowInsets(proposalInsets)
                         }
                     } header: {
                         Text(tr("積める：\(g.label)", "Fits: \(g.label)"))
@@ -548,12 +549,14 @@ struct ProposalView: View {
                 Section {
                     ForEach(notFitting.sorted { $0.volumeM3 < $1.volumeM3 }) { c in
                         Button { confirm = c } label: { row(c, recommended: false, missing: total - (results[c.id] ?? 0)) }
+                            .listRowInsets(proposalInsets)
                     }
                 } header: {
                     Text(tr("積みきれない輸送機器", "Doesn't fit everything"))
                 }
             }
         }
+        .environment(\.defaultMinListRowHeight, 44)
         .themedList()
         .navigationTitle(tr("輸送機器の提案", "Suggested transport"))
         .task(id: store.cargo) { await compute() }
@@ -569,26 +572,43 @@ struct ProposalView: View {
         }
     }
 
+    private var proposalInsets: EdgeInsets {
+        EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+    }
+
     private func row(_ c: ContainerSpec, recommended: Bool, missing: Int) -> some View {
-        HStack(spacing: 10) {
-            TransportThumbnail(spec: c)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(c.name).font(.headline).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-                    if recommended {
-                        Text(tr("おすすめ", "Best")).font(.caption2).bold()
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.green.opacity(0.2), in: Capsule()).foregroundStyle(.green)
-                    }
-                }
-                Text("\(c.sizeText)・\(Fmt.kg(c.maxLoadKg))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        let size = c.sizeText.replacingOccurrences(of: " × ", with: "×")
+        let details = size + "・" + Fmt.kg(c.maxLoadKg)
+        return HStack(spacing: 5) {
+            VStack(spacing: 0) {
+                TransportThumbnail(spec: c)
                 if missing > 0 {
-                    Text(tr("\(missing) 個積めません", "\(missing) won't fit")).font(.caption).foregroundStyle(.orange)
+                    Text(tr("\(missing)個積めません", "\(missing) won't fit"))
+                        .font(.caption).foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if recommended {
+                    Text(tr("おすすめ", "Best")).font(.caption2).bold()
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.green.opacity(0.2), in: Capsule()).foregroundStyle(.green)
                 }
             }
-            Spacer()
+            .frame(width: 88)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(c.name).font(.headline).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    Text(details).fixedSize(horizontal: true, vertical: false)
+                    Text(details.replacingOccurrences(of: Locale.current.groupingSeparator ?? " ", with: ""))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
         }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private func use(_ c: ContainerSpec) {
