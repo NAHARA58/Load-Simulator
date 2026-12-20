@@ -159,6 +159,9 @@ struct CargoPart: Codable, Equatable {
     var cylinder: Bool? = nil
     var bulkBag: Bool? = nil
     var drum: Bool? = nil
+    // 新しいパレットセットでは荷姿と回転前の寸法も保存する。
+    var modelLabel: String? = nil
+    var modelSize: SIMD3<Double>? = nil
 }
 
 enum CargoShape: String, Codable, CaseIterable, Identifiable {

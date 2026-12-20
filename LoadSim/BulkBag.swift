@@ -37,18 +37,30 @@ enum BulkBagModel {
 
     // 吊りベルトも指定寸法の内側に収める。SceneKit の単位は m。
     static func addLoops(to node: SCNNode, diameter: Double, height: Double) {
-        let loop = SCNTorus(ringRadius: 0.1, pipeRadius: 0.018)
-        loop.ringSegmentCount = 20
-        loop.pipeSegmentCount = 6
-        loop.firstMaterial?.diffuse.contents = UIColor(white: 0.94, alpha: 1)
         let d = Float(diameter / 1000), h = Float(height / 1000)
-        for i in 0..<4 {
-            let angle = Float(i) * Float.pi / 2 + Float.pi / 4
-            let strap = SCNNode(geometry: loop)
-            strap.scale = SCNVector3(d, d, h)
-            strap.eulerAngles = SCNVector3(Float.pi / 2, angle, 0)
-            strap.position = SCNVector3(0.37 * d * sin(angle), 0.38 * h, 0.37 * d * cos(angle))
-            node.addChildNode(strap)
+        for side: Float in [-1, 1] {
+            var vertices: [SCNVector3] = []
+            var indices: [Int32] = []
+            for i in 0...16 {
+                let a = Float(i) * .pi / 16
+                for edge: Float in [-1, 1] {
+                    let x = 0.335 - (0.18 + edge * 0.026) * sin(a)
+                    let z = (0.266 + edge * 0.026) * cos(a)
+                    let radius = hypot(x,z)
+                    let y = 0.427 - 0.17 * radius - max(0, radius - 0.38) * 1.25
+                    vertices.append(SCNVector3(side * x * d, y * h, z * d))
+                }
+                let j = Int32(i * 2)
+                if i > 0 { indices += [j-2,j-1,j,j-1,j+1,j] }
+            }
+            let g = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices)],
+                                elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+            let m = SCNMaterial()
+            m.isDoubleSided = true
+            m.lightingModel = .constant
+            m.diffuse.contents = UIColor(white: 0.97, alpha: 1)
+            g.materials = [m]
+            node.addChildNode(SCNNode(geometry: g))
         }
     }
 }
@@ -56,12 +68,10 @@ enum BulkBagModel {
 enum CargoSurface {
     // 上下端を内側に丸め、積み重ねても縁の法線に沿って明暗が付くようにする。
     static func drum(radius: CGFloat, height: CGFloat) -> SCNGeometry {
-        let bevel = min(radius * 2, height) * 0.035
-        let r = Float(bevel / radius)
-        let h = Float(bevel / height)
         let bottom: [(Float, Float)] = [
-            (0, -0.5), (1 - r, -0.5), (1 - 0.29 * r, -0.5 + 0.29 * h),
-            (1, -0.5 + h), (1, -0.5 + 2 * h)
+            (0,-0.488),(0.91,-0.488),(0.935,-0.5),(0.985,-0.5),(1,-0.49),
+            (1,-0.478),(0.963,-0.466),(0.963,-0.2),(0.965,-0.185),
+            (0.996,-0.176),(1,-0.166),(0.996,-0.156),(0.965,-0.147),(0.963,-0.13)
         ]
         let top = bottom.reversed().map { ($0.0, -$0.1) }
         return revolve(bottom + top, radius: radius, height: height, ripple: 0)

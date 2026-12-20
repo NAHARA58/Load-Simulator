@@ -1,5 +1,6 @@
 import SwiftUI
 import SceneKit
+import simd
 
 /// 3D 表示と手動配置（タップで選択、ドラッグで移動）
 @MainActor
@@ -210,7 +211,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             lastExtras = store.extras
         }
         if force || store.placed != lastPlaced || store.cargo != lastCargo {
-            if store.cargo != lastCargo { geometryCache.removeAll() }
+            if store.cargo != lastCargo { geometryCache.removeAll(); modelCache.removeAll() }
             buildCargo(store)
             lastPlaced = store.placed
             lastCargo = store.cargo
@@ -449,7 +450,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     private func geometry(for p: Placed, type t: CargoType) -> SCNGeometry {
-        let key = "\(t.id)-\(Int(p.dx))-\(Int(p.dy))-\(Int(p.dz))"
+        let key = "\(t.cargoLabel?.names.en ?? t.name)-\(t.hue)-\(t.packingShape)-\(t.isBulkBag)-\(p.dx)-\(p.dy)-\(p.dz)"
         if let g = geometryCache[key] { return g }
         let m = SCNMaterial()
         m.diffuse.contents = t.uiColor
@@ -474,7 +475,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                        chamferRadius: CGFloat(min(p.dx, p.dy, p.dz) / 1000 * 0.03))
         }
         g.materials = [m]
-        if t.cargoLabel == .fruit, g is SCNBox, let top = m.copy() as? SCNMaterial {
+        switch t.cargoLabel {
+        case .fruit, .carton60, .carton80, .carton100, .carton120, .carton140, .carton160:
+            guard g is SCNBox, let top = m.copy() as? SCNMaterial else { return g }
             // 上面に直接描き、積み重ねたときに線が隣の箱に突き出ないようにする。
             let canvas = CGRect(x: 0, y: 0, width: 128, height: 128)
             top.diffuse.contents = UIGraphicsImageRenderer(size: canvas.size).image { context in
@@ -485,6 +488,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                                          : canvas.insetBy(dx: 63, dy: 0))
             }
             g.materials = [m, m, m, m, top, m]
+        default: break
         }
         geometryCache[key] = g
         return g
@@ -504,6 +508,19 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             let y = rotated ? t.lengthMM - part.x - part.dx : part.y
             let dx = rotated ? part.dy : part.dx
             let dy = rotated ? part.dx : part.dy
+            if let label = part.modelLabel, let size = part.modelSize, !part.deck {
+                let type = CargoType(name: label, shape: part.cylinder == true ? .cylinder : .box,
+                                     lengthMM: size.x, widthMM: size.y, heightMM: size.z,
+                                     weightKg: 0, hue: part.hue)
+                let item = Placed(typeID: type.id, x: x, y: y, z: part.z, dx: dx, dy: dy, dz: part.dz)
+                let child = makeNode(item, type: type)
+                child.name = nil
+                child.position = SCNVector3(Float((x + dx / 2 - p.dx / 2) / 1000),
+                                            Float((part.z + part.dz / 2 - p.dz / 2) / 1000),
+                                            Float((y + dy / 2 - p.dy / 2) / 1000))
+                root.addChildNode(child)
+                continue
+            }
             let m = SCNMaterial()
             m.diffuse.contents = part.deck
                 ? UIColor(red: 0.72, green: 0.55, blue: 0.36, alpha: 1)
@@ -553,8 +570,38 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return root
     }
 
+    private var modelCache: [String: SCNNode] = [:]
+
+    private func cargoModel(_ p: Placed, type t: CargoType) -> SCNNode? {
+        guard let label = t.cargoLabel else { return nil }
+        switch label {
+        case .tote, .squareCan, .pail, .beer, .crate, .powder, .rice: break
+        default: return nil
+        }
+        let key = "\(label.names.en)-\(t.hue)"
+        if modelCache[key] == nil { modelCache[key] = CargoModel(t.uiColor).build(label) }
+        guard let detail = modelCache[key]?.clone() else { return nil }
+        let wrapper = SCNNode()
+        wrapper.addChildNode(detail)
+        // 軸を入れ替えても外形は積載計算の寸法に一致させる。
+        let dims = [p.dx, p.dz, p.dy]
+        let original = [t.lengthMM, t.heightMM, t.widthMM]
+        let permutations = [[0,1,2],[2,1,0],[0,2,1],[2,0,1],[1,0,2],[1,2,0]]
+        let axes = permutations.first { order in
+            (0..<3).allSatisfy { abs(dims[order[$0]] - original[$0]) < 0.5 }
+        } ?? [0,1,2]
+        let basis = matrix_identity_float3x3
+        let x = basis[axes[0]], y = basis[axes[1]]
+        wrapper.simdOrientation = simd_quatf(simd_float3x3(columns: (x, y, simd_cross(x,y))))
+        wrapper.simdScale = SIMD3<Float>(Float(dims[axes[0]]/1000), Float(dims[axes[1]]/1000),
+                                         Float(dims[axes[2]]/1000))
+        let parent = SCNNode()
+        parent.addChildNode(wrapper)
+        return parent
+    }
+
     private func makeNode(_ p: Placed, type t: CargoType) -> SCNNode {
-        if let n = partsNode(p, type: t) {
+        if let n = partsNode(p, type: t) ?? cargoModel(p, type: t) {
             n.name = p.id.uuidString
             n.position = scenePos(p)
             return n
@@ -593,9 +640,17 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             n.isHidden = isFilteredOut(p.typeID)
             // パレットごとの荷物（中身の形つき）は、中の箱をまとめて光らせる
             if n.geometry == nil {
-                for c in n.childNodes {
-                    c.geometry?.firstMaterial?.emission.contents =
-                        selection.contains(id) ? UIColor.systemYellow.withAlphaComponent(0.6) : UIColor.black
+                let selected = selection.contains(id)
+                n.enumerateChildNodes { child, _ in
+                    guard let source = child.geometry, (source.name == "sel") != selected,
+                          let g = source.copy() as? SCNGeometry else { return }
+                    g.materials = source.materials.map { original in
+                        let m = (original.copy() as? SCNMaterial) ?? SCNMaterial()
+                        m.emission.contents = selected ? UIColor.systemYellow.withAlphaComponent(0.6) : UIColor.black
+                        return m
+                    }
+                    g.name = selected ? "sel" : nil
+                    child.geometry = g
                 }
                 continue
             }

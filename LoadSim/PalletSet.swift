@@ -41,7 +41,9 @@ struct PalletSet: Identifiable, Codable {
                                        dx: p.dx, dy: p.dy, dz: p.dz, hue: t?.hue ?? 0.5,
                                        cylinder: t?.packingShape == .cylinder ? true : nil,
                                        bulkBag: t?.isBulkBag == true ? true : nil,
-                                       drum: t?.isDrum == true))
+                                       drum: t?.isDrum == true,
+                                       modelLabel: t?.cargoLabel?.names.en,
+                                       modelSize: t.map { SIMD3($0.lengthMM, $0.widthMM, $0.heightMM) }))
             }
             // 同じ積み姿・重さのものは数量で持ち、部品データを重複させない。
             if let i = pallets.firstIndex(where: {
