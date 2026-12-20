@@ -425,6 +425,7 @@ final class PlanStore: ObservableObject {
             // 以前の不具合で外に浮いたままの荷物を床（または下の荷物の上）に下ろす
             placed = Placed.dropOutside(placed)
             customContainer = fixed(customContainer)
+            reuseEmptyPallets()
         } else {
             container = Catalog.containers.first { $0.id == "truck-4t-wing" } ?? Catalog.containers[0]
             cargo = [
@@ -507,6 +508,7 @@ final class PlanStore: ObservableObject {
         placed = p.placed
         extras = p.extras ?? []
         syncPlacedWithCargo()
+        reuseEmptyPallets()
         undoStack.removeAll()
         redoStack.removeAll()
     }
@@ -524,6 +526,7 @@ final class PlanStore: ObservableObject {
         // 切り替え前の追加車両も復元する。荷物の編集後は古い割当を使わない。
         extras = cargo == s.cargo ? s.extras : []
         syncPlacedWithCargo()
+        reuseEmptyPallets()
     }
 
     // MARK: 外に出す
@@ -706,6 +709,22 @@ final class PlanStore: ObservableObject {
         placed = outside
     }
 
+    /// 先頭が空なら同一規格の積載済みパレットを先頭に移す。
+    /// 「全部出す」で全て空にした状態や、異なる規格への積み替えは維持する。
+    private func reuseEmptyPallets() {
+        guard container.category == .pallet,
+              let first = extras.firstIndex(where: {
+                  $0.container == container && !$0.placed.isEmpty
+              }) else { return }
+        var remaining = extras
+        if inside.isEmpty {
+            let loaded = remaining.remove(at: first)
+            placed.append(contentsOf: loaded.placed)
+        }
+        remaining.removeAll { $0.container == container && $0.placed.isEmpty }
+        if remaining.count != extras.count { extras = remaining }
+    }
+
     /// 追加車両に移した分を外から除き、残りを床に並べる。まとめて一度で元に戻せるようにする。
     func finishAdditionalLoad(_ units: [LoadUnit]) {
         guard !units.isEmpty else {
@@ -721,6 +740,7 @@ final class PlanStore: ObservableObject {
         }
         if rest.count != placed.count { placed = Placed.dropOutside(rest) }
         extras.append(contentsOf: units)
+        reuseEmptyPallets()
         stageRemainder()
     }
 

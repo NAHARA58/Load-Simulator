@@ -729,6 +729,7 @@ struct LoadView: View {
         let spec = store.container
         let types = self.types
         let left = leftoverCargo()
+        let before = store.snapshot
         busy = true
         Task.detached(priority: .userInitiated) {
             var remaining = left
@@ -746,6 +747,7 @@ struct LoadView: View {
             }
             let done = units
             await MainActor.run {
+                guard before == store.snapshot else { busy = false; return }
                 finishAdditionalLoad(done)
                 if done.isEmpty {
                     scene.message = tr("この輸送機器には積めません。寸法と重量を確認してください。",
@@ -762,10 +764,12 @@ struct LoadView: View {
     private func addUnit(_ spec: ContainerSpec) {
         let types = self.types
         let left = leftoverCargo()
+        let before = store.snapshot
         busy = true
         Task.detached(priority: .userInitiated) {
             let placed = Packer(container: spec, types: types, mode: PackMode.saved).pack(left).placed
             await MainActor.run {
+                guard before == store.snapshot else { busy = false; return }
                 finishAdditionalLoad(placed.isEmpty ? [] : [LoadUnit(container: spec, placed: placed)])
                 if placed.isEmpty {
                     scene.message = tr("その輸送機器には入りませんでした", "Nothing fits that transport")
