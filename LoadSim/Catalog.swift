@@ -163,7 +163,7 @@ enum CargoLabel: CaseIterable {
         case .carton160: return ("段ボール 160サイズ", "Carton 160 size")
         case .fruit: return ("みかん箱（約）", "Fruit box (approx.)")
         case .powder: return ("紙袋 25kg（粉体）", "Paper sack 25 kg (powder)")
-        case .rice: return ("米袋 30kg", "Rice sack 30 kg")
+        case .rice: return ("紙袋 30kg", "Paper sack 30 kg")
         case .bulk: return ("フレコンバッグ 1t", "Bulk bag (FIBC) 1 t")
         case .drum200: return ("ドラム缶 200L", "Steel drum 200 L")
         case .drum100: return ("ドラム缶 100L", "Steel drum 100 L")
@@ -180,7 +180,10 @@ enum CargoLabel: CaseIterable {
     var localized: String { tr(names.ja, names.en) }
 
     static let byName: [String: CargoLabel] = {
-        var labels: [String: CargoLabel] = ["Drum 200 L": .drum200]
+        var labels: [String: CargoLabel] = [
+            "Drum 200 L": .drum200,
+            "米袋 30kg": .rice, "Rice sack 30 kg": .rice
+        ]
         for label in allCases {
             labels[label.names.ja] = label
             labels[label.names.en] = label
