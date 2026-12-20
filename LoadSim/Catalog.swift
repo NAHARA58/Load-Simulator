@@ -93,11 +93,11 @@ enum Catalog {
                       noteJa: "積載重量は国の重量規制により異なります（総重量40〜44t）。", noteEn: "Payload depends on national limits (GCW 40–44 t)."),
         ContainerSpec(id: "eu-mega", category: .overseasTrailer, nameJa: "欧州 メガトレーラー", nameEn: "EU mega trailer",
                       lengthMM: 13600, widthMM: 2450, heightMM: 3000, maxLoadKg: 24000, accuracy: .typical),
+        ContainerSpec(id: "us-48", category: .overseasTrailer, nameJa: "米国 48ft ドライバン", nameEn: "US 48 ft dry van",
+                      lengthMM: 14478, widthMM: 2489, heightMM: 2743, maxLoadKg: 20400, accuracy: .typical),
         ContainerSpec(id: "us-53", category: .overseasTrailer, nameJa: "米国 53ft ドライバン", nameEn: "US 53 ft dry van",
                       lengthMM: 16000, widthMM: 2489, heightMM: 2743, maxLoadKg: 20400, accuracy: .typical,
                       noteJa: "内寸の例：長さ52ft6in・幅98〜101in・高さ108〜110in。最大積載量は約45,000lb。", noteEn: "Example inner size: 52'6\" × 98–101\" × 108–110\". Max payload about 45,000 lb."),
-        ContainerSpec(id: "us-48", category: .overseasTrailer, nameJa: "米国 48ft ドライバン", nameEn: "US 48 ft dry van",
-                      lengthMM: 14478, widthMM: 2489, heightMM: 2743, maxLoadKg: 20400, accuracy: .typical),
     ]
 
     static let customDefault = ContainerSpec(
