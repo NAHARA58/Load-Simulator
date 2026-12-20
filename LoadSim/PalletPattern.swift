@@ -159,11 +159,33 @@ struct PalletPattern {
 }
 
 extension Packer {
-    /// パレットに1種類の段ボールだけを積むとき、組み付け（ハイ組）で積む。できなければ nil
-    func palletInterlock(_ cargo: [CargoType]) -> Result? {
-        guard container.category == .pallet else { return nil }
-        let active = cargo.filter { $0.quantity > 0 }
-        guard active.count == 1, let t = active.first, t.packingShape == .box, t.stackable else { return nil }
+    /// 混載でも同じ箱が複数段になる場合は、単品と同じ組み付けを土台にする。
+    /// 明示した積載順を追い越さず、指定がなければ缶などの小口の荷物は後から積む。
+    func mixedPalletBase(_ order: [CargoType]) -> [Placed] {
+        let explicitOrder = options.byWeight || options.byVolume || options.byQuantity
+        for t in order {
+            // ケースや袋も衝突判定は箱だが、混載時の段ボールの土台には含めない。
+            switch t.cargoLabel {
+            case .carton60, .carton80, .carton100, .carton120, .carton140, .carton160, .fruit, .box, nil:
+                if t.parts == nil, t.quantity >= 3, let result = palletInterlock(t),
+                   result.placed.contains(where: { $0.z > 0 }) {
+                    return result.placed
+                }
+            default: break
+            }
+            if explicitOrder && t.weightKg <= container.maxLoadKg + 0.001 &&
+                t.orientations.contains(where: {
+                    $0.x <= container.lengthMM + 0.5 && $0.y <= container.widthMM + 0.5 &&
+                    $0.z <= container.heightMM + 0.5
+                }) { break }
+        }
+        return []
+    }
+
+    /// 1種類分の組み付け（レンガ積み・風車積み）を計算する。
+    func palletInterlock(_ t: CargoType) -> Result? {
+        guard container.category == .pallet, t.packingShape == .box, t.stackable,
+              t.lengthMM > 0, t.widthMM > 0 else { return nil }
         let a = t.lengthMM, b = t.widthMM, h = t.heightMM
         guard abs(a - b) > 0.5, h > 0 else { return nil }   // 正方形の箱は向きを変えても同じ
         let L = container.lengthMM, W = container.widthMM

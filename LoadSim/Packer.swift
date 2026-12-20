@@ -43,19 +43,6 @@ struct Packer {
 
     /// すべて積み直す
     func pack(_ cargo: [CargoType], keep existing: [Placed] = []) -> Result {
-        // パレットに段ボール1種類だけなら、できるだけ組み付け（ハイ組）で積む
-        if existing.isEmpty, let r = palletInterlock(cargo) { return r }
-        var placed = existing
-        var weight = existing.reduce(0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
-        // 重心の計算用（重さ × 中心位置の合計）
-        var momentX = existing.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.x + $1.dx / 2) }
-        var momentY = existing.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.y + $1.dy / 2) }
-        var points = Self.initialPoints(placed)
-        var unplaced: [UUID: Int] = [:]
-        // 近くの荷物だけを調べるための升目（荷物が多いときの計算を速くする）
-        let grid = SpatialGrid(cell: max(100, min(L, W) / 12))
-        for p in placed { grid.add(p) }
-
         // 大きい（体積→底面積）順
         // 「平らにバランスよく」は重い荷物から（下の段に重いものが来る）。それ以外は大きい（体積）順
         let order = cargo.sorted {
@@ -68,10 +55,28 @@ struct Packer {
            let groups = groupedRows(order) {
             return Result(placed: groups, unplaced: [:])
         }
+        var base = existing
+        if existing.isEmpty, container.category == .pallet {
+            let active = order.filter { $0.quantity > 0 }
+            if active.count == 1, let result = palletInterlock(active[0]) { return result }
+            if active.count > 1 { base = mixedPalletBase(active) }
+        }
+        // 組み付け済みの箱も重量、衝突判定、次の配置候補に反映する。
+        var placed = base
+        var weight = base.reduce(0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
+        // 重心の計算用（重さ × 中心位置の合計）
+        var momentX = base.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.x + $1.dx / 2) }
+        var momentY = base.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.y + $1.dy / 2) }
+        var points = Self.initialPoints(placed)
+        var unplaced: [UUID: Int] = [:]
+        // 近くの荷物だけを調べるための升目（荷物が多いときの計算を速くする）
+        let grid = SpatialGrid(cell: max(100, min(L, W) / 12))
+        for p in placed { grid.add(p) }
+
         for t in order {
             // 種類ごとに積む：同じ種類どうしが面で接してひとかたまりになる場所を優先する
             var same: [Placed] = placed.filter { $0.typeID == t.id }
-            let already = existing.filter { $0.typeID == t.id }.count
+            let already = base.filter { $0.typeID == t.id }.count
             var left = max(0, t.quantity - already)
             // この種類がもう入らないと分かった候補点（ぶつかる・はみ出す）。荷物は増える一方なので二度と試さない
             var dead = Set<SIMD3<Double>>()
