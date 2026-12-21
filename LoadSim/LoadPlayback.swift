@@ -112,17 +112,15 @@ struct LoadPlayback: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button(tr("閉じる", "Close")) { dismiss() }
-                Spacer()
-                Text(tr("積付手順", "Loading sequence")).font(.headline)
-                Spacer()
-                Button { scene.resetCamera() } label: {
-                    Image(systemName: "camera.metering.center.weighted").frame(width: 44, height: 44)
+            Text(tr("積付手順", "Loading sequence"))
+                .font(.headline)
+                .padding(.horizontal, 68)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .overlay(alignment: .leading) {
+                    Button(tr("閉じる", "Close")) { dismiss() }
+                        .frame(minHeight: 44)
                 }
-                .accessibilityLabel(tr("視点を戻す", "Reset view"))
-            }
-            .padding(.horizontal)
+                .padding(.horizontal)
             SceneContainerView(controller: scene)
                 .background {
                     GeometryReader { area in
@@ -150,8 +148,12 @@ struct LoadPlayback: View {
                     .padding(8)
                 }
                 .overlay(alignment: .bottom) {
-                    RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
-                        .padding(12)
+                    HStack {
+                        ResetViewButton { scene.resetCamera() }
+                        RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
+                        Color.clear.frame(width: 48, height: 48).allowsHitTesting(false)
+                    }
+                    .padding(.bottom, 12)
                 }
             controls
         }

@@ -90,21 +90,7 @@ struct LoadView: View {
                         }
                         .buttonStyle(.plain)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        Button { scene.resetCamera() } label: {
-                            ZStack {
-                                Image(systemName: "viewfinder")
-                                    .font(.system(size: 30, weight: .medium))
-                                Image(systemName: "cube")
-                                    .font(.system(size: 16, weight: .semibold))
-                            }
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 48, height: 48)
-                            .background(Circle().fill(.white))
-                            .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1.5))
-                            .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(tr("視点を戻して全体表示", "Reset view to fit transport"))
+                        ResetViewButton { scene.resetCamera() }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
@@ -1179,5 +1165,28 @@ private struct CargoLegend: View {
                 if let filter, newCounts[filter] == nil { self.filter = nil }
             }
         }
+    }
+}
+
+
+struct ResetViewButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) label: {
+            ZStack {
+                Image(systemName: "viewfinder")
+                    .font(.system(size: 30, weight: .medium))
+                Image(systemName: "cube")
+                    .font(.system(size: 16, weight: .semibold))
+            }
+            .foregroundStyle(Theme.accent)
+            .frame(width: 48, height: 48)
+            .background(Circle().fill(.white))
+            .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1.5))
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tr("視点を戻して全体表示", "Reset view to fit transport"))
     }
 }
