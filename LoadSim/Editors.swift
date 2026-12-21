@@ -59,7 +59,7 @@ enum Limits {
     static let containerLoad: Double = 50_000     // kg
     static let cargoSize: Double = 20_000         // mm（長さ・幅・直径・高さ）
     static let cargoWeight: Double = 50_000       // kg
-    static let cargoQuantity = 2_000              // 個（1種類あたり）
+    static let cargoQuantity = 5_000              // 個（1種類あたり）
 
     static var note: String {
         let l = Fmt.length(containerLength), w = Fmt.length(containerWidth)
@@ -69,8 +69,8 @@ enum Limits {
     }
     static var cargoNote: String {
         let size = Fmt.length(cargoSize), weight = Fmt.kg(cargoWeight)
-        return tr("入力できる上限：各寸法\(size)・重さ\(weight)・個数2,000個",
-                  "Limits: each size \(size), weight \(weight), quantity 2,000")
+        return tr("入力できる上限：各寸法\(size)・重さ\(weight)・個数5,000個",
+                  "Limits: each size \(size), weight \(weight), quantity 5,000")
     }
 }
 
