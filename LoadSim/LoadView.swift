@@ -7,6 +7,7 @@ struct LoadView: View {
     @State private var showPlayback = false
     @State private var showUnplaced = false
     @State private var showPackOptions = false
+    @AppStorage("packMode") private var selectedPackMode: PackMode = .wall
     /// 積み方の条件を開く前の設定（変わっていたら閉じたときに積み直す）
     @State private var optionsBefore = PackOptions.saved
     // 追加積込み
@@ -442,7 +443,10 @@ struct LoadView: View {
                 .buttonStyle(.bordered)
                 Menu {
                     ForEach(PackMode.allCases) { m in
-                        Button { autoPack(m) } label: { Label(m.label, systemImage: m.icon) }
+                        Button { autoPack(m) } label: {
+                            Label(m.label, systemImage: selectedPackMode == m ? "checkmark.square.fill" : "square")
+                        }
+                        .accessibilityAddTraits(selectedPackMode == m ? .isSelected : [])
                     }
                     Divider()
                     Button { optionsBefore = PackOptions.saved; showPackOptions = true } label: {
@@ -845,7 +849,7 @@ struct LoadView: View {
 
     private func autoPack(_ mode: PackMode, into target: ContainerSpec? = nil, palletSet: PalletSet? = nil) {
         guard !busy else { return }
-        UserDefaults.standard.set(mode.rawValue, forKey: "packMode")
+        selectedPackMode = mode
         let before = store.snapshot
         let container = target ?? before.container
         let cargo = palletSet?.makeCargo() ?? before.cargo
