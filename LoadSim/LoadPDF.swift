@@ -120,7 +120,7 @@ private struct LoadPDF: FileDocument {
         let units = [LoadUnit(container: store.container, placed: store.inside)] + store.extras
         let renderer = SceneController()
         let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
-        let labels = [tr("左斜め上", "Left angle"), tr("真上", "Top"), tr("右斜め上", "Right angle")]
+        let viewsHeight: CGFloat = 180 + 12
         data = UIGraphicsPDFRenderer(bounds: paper).pdfData { context in
             var page = 0
             var y: CGFloat = 0
@@ -156,13 +156,12 @@ private struct LoadPDF: FileDocument {
                     if showViews, let unit {
                         autoreleasepool {
                             let images = renderer.pdfViews(for: unit, types: types)
-                            for (i, image) in images.enumerated() {
+                            for (i, image) in images.reversed().enumerated() {
                                 let x = 32 + CGFloat(i) * 180
-                                line(labels[i], x, y, 171, 11, bold: true)
-                                image.draw(in: CGRect(x: x, y: y + 18, width: 171, height: 180))
+                                image.draw(in: CGRect(x: x, y: y, width: 171, height: 180))
                             }
                         }
-                        y += 210
+                        y += viewsHeight
                     }
                     tint.setFill()
                     UIRectFill(CGRect(x: 32, y: y, width: 531, height: 25))
@@ -173,7 +172,7 @@ private struct LoadPDF: FileDocument {
                     line(tr("合計重量", "Weight"), 479, y + 5, 83, bold: true)
                     y += 26
                 }
-                if y + 98 + (unit == nil ? 0 : 210) > 794 { begin() }
+                if y + 98 + (unit == nil ? 0 : viewsHeight) > 794 { begin() }
                 header(showViews: true)
                 for (item, count) in rows {
                     if y + 26 > 794 { begin(); header() }
