@@ -231,17 +231,38 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         fitPlayback()
     }
 
+    /// PDF専用のインスタンスで撮影し、操作中の視点や選択状態を維持する。
+    func pdfViews(for unit: LoadUnit, types: [UUID: CargoType]) -> [UIImage] {
+        view.frame = CGRect(x: 0, y: 0, width: 342, height: 360)
+        view.contentScaleFactor = 2
+        view.layoutIfNeeded()
+        playbackSize = view.bounds.size
+        stageRoot.isHidden = true
+        preparePlayback(unit, types: types)
+        showSteps(unit.placed.count)
+        guard let node = view.pointOfView else { return [] }
+        let directions: [SIMD3<Float>] = [[0.7, 0.64, -1], [0, 1, 0], [0.7, 0.64, 1]]
+        return directions.map { direction in
+            // 真上では扉側（+X）が紙面の下になるようにする。
+            let up: SIMD3<Float> = direction.z == 0 ? [-1, 0, 0] : [0, 1, 0]
+            node.simdPosition = direction
+            node.simdLook(at: .zero, up: up, localFront: [0, 0, -1])
+            fitPlayback(forPDF: true)
+            return view.snapshot()
+        }
+    }
+
     /// 再生中の機器の八隅をカメラ座標に変換し、全てが収まる最短距離を求める。
     /// 荷物が増えても画角が変わらないように、最初から積付上限と板の厚みを含める。
-    private func fitPlayback() {
+    private func fitPlayback(forPDF: Bool = false) {
         guard autoFramePlayback, let spec = previewContainer, let node = view.pointOfView,
               let camera = node.camera, playbackSize.width > 0, playbackSize.height > 0 else { return }
         camera.projectionDirection = .vertical
         let w = Float(playbackSize.width), h = Float(playbackSize.height)
         let tangent = tan(Float(camera.fieldOfView) * .pi / 360)
         // 左右は6pt、上下は機器名と回転ボタンの領域を確保。
-        let sx = tangent * max(1, w - 12) / h
-        let sy = tangent * (1 - min(0.48, 124 / h))
+        let sx = tangent * max(1, w - (forPDF ? 24 : 12)) / h
+        let sy = tangent * (1 - min(0.48, (forPDF ? 24 : 124) / h))
         let bottom = -Float(spec.deckMM > 0 ? spec.deckMM / 1000 : 0.02)
         let center = SIMD3<Float>(0, (Float(H / 1000) + bottom) / 2, 0)
         let half = SIMD3<Float>(Float(L / 2000), center.y - bottom, Float(W / 2000))

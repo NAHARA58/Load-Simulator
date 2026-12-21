@@ -161,7 +161,7 @@ struct LoadView: View {
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                PlanSaveMenu(scene: scene) {
+                PlanSaveMenu {
                     planName = store.container.name + " " + Date().formatted(date: .numeric, time: .shortened)
                     askPlanName = true
                 }

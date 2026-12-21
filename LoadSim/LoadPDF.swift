@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 
 struct PlanSaveMenu: View {
     @EnvironmentObject private var store: PlanStore
-    let scene: SceneController
     let save: () -> Void
     @State private var document: LoadPDF?
     @State private var exporting = false
@@ -13,8 +12,7 @@ struct PlanSaveMenu: View {
 
     private func preparePDF(share: Bool) {
         do {
-            guard !scene.view.bounds.isEmpty else { throw CocoaError(.fileWriteUnknown) }
-            let pdf = LoadPDF(store: store, image: scene.view.snapshot())
+            let pdf = LoadPDF(store: store)
             if share {
                 sharedPDF = try SharedPDF(data: pdf.data)
             } else {
@@ -113,13 +111,16 @@ private struct LoadPDF: FileDocument {
     }
 
     @MainActor
-    init(store: PlanStore, image: UIImage) {
+    init(store: PlanStore) {
         let paper = CGRect(x: 0, y: 0, width: 595, height: 842)
         let ink = UIColor(red: 0.06, green: 0.19, blue: 0.31, alpha: 1)
         let tint = UIColor(red: 0.89, green: 0.96, blue: 1, alpha: 1)
         let date = Date().formatted(date: .abbreviated, time: .shortened)
         let cargo = store.cargo
         let units = [LoadUnit(container: store.container, placed: store.inside)] + store.extras
+        let renderer = SceneController()
+        let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
+        let labels = [tr("左斜め上", "Left angle"), tr("真上", "Top"), tr("右斜め上", "Right angle")]
         data = UIGraphicsPDFRenderer(bounds: paper).pdfData { context in
             var page = 0
             var y: CGFloat = 0
@@ -140,22 +141,29 @@ private struct LoadPDF: FileDocument {
                 y = 68
             }
             begin()
-            let scale = min(531 / image.size.width, 354 / image.size.height)
-            let w = image.size.width * scale
-            let h = image.size.height * scale
-            image.draw(in: CGRect(x: (595 - w) / 2, y: y, width: w, height: h))
-            y += h + 16
             let loaded = units.reduce(0) { $0 + $1.placed.count }
             line(tr("積載 \(loaded) / \(store.totalCount) 個　未積載 \(store.totalCount - loaded) 個",
                     "Loaded \(loaded) / \(store.totalCount)    Unloaded \(store.totalCount - loaded)"),
                  32, y, 531, 14, bold: true)
             y += 34
 
-            func table(_ title: String, _ detail: String, _ rows: [(CargoType, Int)]) {
-                func header() {
+            @MainActor func table(_ title: String, _ detail: String, _ rows: [(CargoType, Int)],
+                       unit: LoadUnit? = nil) {
+                @MainActor func header(showViews: Bool = false) {
                     line(title, 32, y, 531, 14, bold: true)
                     line(detail, 32, y + 22, 531)
                     y += 44
+                    if showViews, let unit {
+                        autoreleasepool {
+                            let images = renderer.pdfViews(for: unit, types: types)
+                            for (i, image) in images.enumerated() {
+                                let x = 32 + CGFloat(i) * 180
+                                line(labels[i], x, y, 171, 11, bold: true)
+                                image.draw(in: CGRect(x: x, y: y + 18, width: 171, height: 180))
+                            }
+                        }
+                        y += 210
+                    }
                     tint.setFill()
                     UIRectFill(CGRect(x: 32, y: y, width: 531, height: 25))
                     line(tr("荷物", "Cargo"), 52, y + 5, 133, bold: true)
@@ -165,8 +173,8 @@ private struct LoadPDF: FileDocument {
                     line(tr("合計重量", "Weight"), 479, y + 5, 83, bold: true)
                     y += 26
                 }
-                if y + 98 > 794 { begin() }
-                header()
+                if y + 98 + (unit == nil ? 0 : 210) > 794 { begin() }
+                header(showViews: true)
                 for (item, count) in rows {
                     if y + 26 > 794 { begin(); header() }
                     item.uiColor.setFill()
@@ -199,7 +207,7 @@ private struct LoadPDF: FileDocument {
                 let count = unit.placed.count
                 table("\(index + 1)   \(c.name)   ·   \(c.sizeText)",
                       tr("積載 \(count) 個　重量 / 最大積載量  \(load)　容積率 \(ratio)",
-                         "Loaded \(count)    Weight / Capacity  \(load)    Volume \(ratio)"), rows)
+                         "Loaded \(count)    Weight / Capacity  \(load)    Volume \(ratio)"), rows, unit: unit)
             }
             let remaining = cargo.map { ($0, store.notLoaded(of: $0)) }.filter { $0.1 > 0 }
             if !remaining.isEmpty {
