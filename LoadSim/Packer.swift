@@ -59,8 +59,51 @@ struct Packer {
         if existing.isEmpty, container.category == .pallet {
             let active = order.filter { $0.quantity > 0 }
             if active.count == 1, let result = palletInterlock(active[0]) { return result }
+            if options.groupByType && active.count > 1 { return groupedPallet(active) }
             if active.count > 1 { base = mixedPalletBase(active) }
         }
+        return place(order, base: base, center: existing.isEmpty)
+    }
+
+    /// types は入力時の総数、order はこの台に回ってきた残数。
+    /// 分割する種類を一度に一つに絞り、次の台ではその続きを最初に積む。
+    private func groupedPallet(_ order: [CargoType]) -> Result {
+        func continued(_ t: CargoType) -> Bool {
+            (types[t.id]?.quantity ?? t.quantity) > t.quantity
+        }
+        let priority = order.filter(continued) + order.filter { !continued($0) }
+        // 続きがあるときは、別の段ボールのレンガ積みで土台を先取りしない。
+        var placed = mixedPalletBase(continued(priority[0]) ? [priority[0]] : priority)
+        let baseID = placed.first?.typeID
+        var split = priority.contains { $0.id == baseID && $0.quantity > placed.count }
+        var deferred: [CargoType] = []
+        for t in priority where t.id != baseID {
+            let trial = place([t], base: placed, center: false)
+            guard trial.placed.count > placed.count else { continue }
+            if trial.unplaced.isEmpty || placed.isEmpty {
+                placed = trial.placed
+                split = split || !trial.unplaced.isEmpty
+            } else if !split {
+                deferred.append(t)
+            }
+        }
+        // まとまる種類を確定してから、単独でも一台に収まらない種類だけで隙間を埋める。
+        if !split {
+            for t in deferred {
+                guard !pack([t]).unplaced.isEmpty else { continue }
+                let trial = place([t], base: placed, center: false)
+                if trial.placed.count > placed.count {
+                    placed = trial.placed
+                    break
+                }
+            }
+        }
+        var remaining = Dictionary(uniqueKeysWithValues: order.map { ($0.id, $0.quantity) })
+        for p in placed { remaining[p.typeID, default: 0] -= 1 }
+        return Result(placed: centered(placed), unplaced: remaining.filter { $0.value > 0 })
+    }
+
+    private func place(_ order: [CargoType], base: [Placed], center: Bool) -> Result {
         // 組み付け済みの箱も重量、衝突判定、次の配置候補に反映する。
         var placed = base
         var weight = base.reduce(0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
@@ -108,7 +151,7 @@ struct Packer {
             }
             if left > 0 { unplaced[t.id] = left }
         }
-        if (mode == .flat || container.category == .pallet) && existing.isEmpty { placed = centered(placed) }
+        if (mode == .flat || container.category == .pallet) && center { placed = centered(placed) }
         return Result(placed: placed, unplaced: unplaced)
     }
 
@@ -240,6 +283,7 @@ struct Packer {
         let total = weight + t.weightKg
         // 候補（置き方, 重心のずれ, 周りとの接し具合, 同じ種類と接する面積）
         var cands: [(Placed, Double, Double, Double)] = []
+        let preferTouch = container.category == .pallet && same?.isEmpty == false
         var level: Double?
         for pt in sorted where !dead.contains(pt) {
             if let lv = level, pt.z > lv + 0.5 { break }   // 一段上の候補までは見ない
@@ -250,15 +294,20 @@ struct Packer {
                 if blocked(c, placed: local) { continue }
                 allBlocked = false
                 guard supported(c, placed: local) else { continue }
-                if level == nil { level = pt.z }
+                if level == nil && !preferTouch { level = pt.z }
                 let gx = total > 0 ? (momentX + t.weightKg * (c.x + c.dx / 2)) / total : c.x + c.dx / 2
                 let gy = total > 0 ? (momentY + t.weightKg * (c.y + c.dy / 2)) / total : c.y + c.dy / 2
                 // 重心のずれ（入れ物の大きさで割ってそろえる）
                 let dev = ((gx - cx) / L * (gx - cx) / L + (gy - cy) / W * (gy - cy) / W).squareRoot()
-                let sameArea = same.map { s in
+                let sameArea = same.map { _ in
                     sameFaceArea(c, grid.near(c.x - 1, c.y - 1, c.maxX + 1, c.maxY + 1).filter { $0.typeID == t.id })
-                        + (s.isEmpty ? 0 : 0)
                 } ?? 0
+                // 同じ種類に接する候補が見つかるまでは、上の段も調べる。
+                if preferTouch && sameArea > 0 && level == nil {
+                    cands.removeAll()
+                    level = pt.z
+                }
+                if preferTouch && level != nil && sameArea == 0 { continue }
                 cands.append((c, dev, contact(c, grid: grid), sameArea))
             }
             if allBlocked { dead.insert(pt) }
