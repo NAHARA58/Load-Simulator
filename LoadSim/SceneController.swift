@@ -1325,7 +1325,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     @objc private func panned(_ g: UIPanGestureRecognizer) {
         if previewContainer != nil {
             let delta = g.translation(in: view)
-            orbit(dx: delta.x, dy: delta.y)
+            autoFramePlayback = false
+            panCamera(by: delta)
             g.setTranslation(.zero, in: view)
             return
         }
