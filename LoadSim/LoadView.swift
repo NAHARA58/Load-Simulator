@@ -76,18 +76,36 @@ struct LoadView: View {
                     scene.availableFrame = $0
                 }
                 HStack(alignment: .center) {
-                    // 複数選択のオン・オフ
-                    Button { scene.multiSelect.toggle() } label: {
-                        Label(scene.multiSelect ? tr("複数選択 ON", "Multi ON") : tr("複数選択 OFF", "Multi OFF"),
-                              systemImage: scene.multiSelect ? "checkmark.circle.fill" : "circle")
-                            .font(.caption.bold())
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .padding(.horizontal, 10)
-                            .frame(height: 36)
-                            .background(scene.multiSelect ? Theme.accent : Theme.card, in: Capsule())
-                            .foregroundStyle(scene.multiSelect ? .white : Theme.ink)
+                    HStack(spacing: 6) {
+                        // 複数選択のオン・オフ
+                        Button { scene.multiSelect.toggle() } label: {
+                            Label(scene.multiSelect ? tr("複数選択 ON", "Multi ON") : tr("複数選択 OFF", "Multi OFF"),
+                                  systemImage: scene.multiSelect ? "checkmark.circle.fill" : "circle")
+                                .font(.caption.bold())
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
+                                .background(scene.multiSelect ? Theme.accent : Theme.card, in: Capsule())
+                                .foregroundStyle(scene.multiSelect ? .white : Theme.ink)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Button { scene.resetCamera() } label: {
+                            ZStack {
+                                Image(systemName: "viewfinder")
+                                    .font(.system(size: 30, weight: .medium))
+                                Image(systemName: "cube")
+                                    .font(.system(size: 16, weight: .semibold))
+                            }
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 48, height: 48)
+                            .background(Circle().fill(.white))
+                            .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1.5))
+                            .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(tr("視点を戻して全体表示", "Reset view to fit transport"))
                     }
-                    .buttonStyle(.plain)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
                     ZStack { palletRegistration }
@@ -173,7 +191,6 @@ struct LoadView: View {
                 Button { store.redo(); scene.selected = nil } label: { Image(systemName: "arrow.uturn.forward") }
                     .disabled(busy || store.redoStack.isEmpty)
                     .accessibilityLabel(tr("進む", "Redo"))
-                Button { scene.resetCamera() } label: { Image(systemName: "camera.metering.center.weighted") }
             }
         }
         .onAppear {
