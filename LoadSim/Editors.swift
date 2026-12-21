@@ -4,7 +4,7 @@ import SwiftUI
 struct NumberField: View {
     let label: String
     @Binding var value: Double
-    var unit: DisplayUnits.Quantity = .length
+    var unit: InputUnit = .length
     var minValue: Double = 1
     var maxValue: Double = Limits.containerLength
     /// 指定すると −／＋ ボタンが付き、この幅で増減する（押し続けると連続で変わる）
@@ -19,11 +19,11 @@ struct NumberField: View {
 
     var body: some View {
         if let step {
-            let increment = DisplayUnits.imperial ? 1.0 : step
+            let increment = step
             HStack {
                 Text(label)
                 Spacer()
-                field(width: 76)
+                field(width: 88)
                 Text(unit.symbol).foregroundStyle(.secondary)
                     .lineLimit(1).fixedSize()   // 「mm」を縦に折り返さない
                 FastStepper {
@@ -43,7 +43,8 @@ struct NumberField: View {
     }
 
     private func field(width: CGFloat) -> some View {
-        TextField(label, value: clamped, format: .number.precision(.fractionLength(0...(DisplayUnits.imperial ? 2 : 1))))
+        TextField(label, value: clamped, format: .number.precision(.fractionLength(0...(step == nil ? (DisplayUnits.imperial ? 2 : 1) : unit.digits))))
+            .id(unit)
             .keyboardType(.decimalPad)
             .multilineTextAlignment(.trailing)
             .frame(width: width)
@@ -67,8 +68,8 @@ enum Limits {
         return tr("入力できる上限：長さ\(l)・幅\(w)・高さ\(h)・積載重量\(load)",
                   "Limits: length \(l), width \(w), height \(h), max load \(load)")
     }
-    static var cargoNote: String {
-        let size = Fmt.length(cargoSize), weight = Fmt.kg(cargoWeight)
+    static func cargoNote(length: InputUnit, mass: InputUnit) -> String {
+        let size = length.formatted(cargoSize), weight = mass.formatted(cargoWeight)
         return tr("入力できる上限：各寸法\(size)・重さ\(weight)・個数5,000個",
                   "Limits: each size \(size), weight \(weight), quantity 5,000")
     }
@@ -557,13 +558,41 @@ struct CargoEditor: View {
     @State private var registeredMessage: String?
     @State private var confirmOverwrite = false
 
+    @State private var lengthUnit = InputUnit.length
+    @State private var weightUnit = InputUnit.weight
+
+    private func unitHeader(_ title: String, _ selection: Binding<InputUnit>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Menu {
+                Picker(title, selection: selection) {
+                    ForEach(selection.wrappedValue.choices, id: \.self) { option in
+                        Text(option.symbol).tag(option)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(selection.wrappedValue.symbol)
+                    Image(systemName: "chevron.down")
+                }
+                .font(.subheadline.bold())
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Theme.accent.opacity(0.1), in: Capsule())
+            }
+            .textCase(nil)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section(tr("名前", "Name")) {
                     TextField(tr("名前", "Name"), text: $cargo.displayName)
                 }
-                Section(tr("形と大きさ", "Shape & size")) {
+                Section {
                     // 形を選べるのはフリーの荷物だけ（プリセットは形が決まっている）
                     if cargo.custom == true {
                         Picker(tr("形", "Shape"), selection: $cargo.shape) {
@@ -572,17 +601,19 @@ struct CargoEditor: View {
                         .pickerStyle(.segmented)
                     }
                     if cargo.packingShape == .box {
-                        NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM, maxValue: Limits.cargoSize, step: 10)
-                        NumberField(label: tr("幅", "Width"), value: $cargo.widthMM, maxValue: Limits.cargoSize, step: 10)
+                        NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM, unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment)
+                        NumberField(label: tr("幅", "Width"), value: $cargo.widthMM, unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment)
                     } else {
                         NumberField(label: tr("直径", "Diameter"), value: Binding(
-                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0 }), maxValue: Limits.cargoSize, step: 10)
+                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0 }), unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment)
                     }
-                    NumberField(label: tr("高さ", "Height"), value: $cargo.heightMM, maxValue: Limits.cargoSize, step: 10)
+                    NumberField(label: tr("高さ", "Height"), value: $cargo.heightMM, unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment)
                     ScaleButtons(cargo: $cargo)
+                } header: {
+                    unitHeader(tr("形と大きさ", "Shape & size"), $lengthUnit)
                 }
                 Section {
-                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: .weight, minValue: 0, maxValue: Limits.cargoWeight, step: 1)
+                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: weightUnit, minValue: 0, maxValue: Limits.cargoWeight, step: weightUnit.increment)
                     HStack {
                         Text(tr("個数", "Quantity"))
                         Spacer()
@@ -598,9 +629,9 @@ struct CargoEditor: View {
                         }
                     }
                 } header: {
-                    Text(tr("重さと数", "Weight & quantity"))
+                    unitHeader(tr("重さと数", "Weight & quantity"), $weightUnit)
                 } footer: {
-                    Text(Limits.cargoNote)
+                    Text(Limits.cargoNote(length: lengthUnit, mass: weightUnit))
                 }
                 Section {
                     Toggle(tr("横倒しにしてよい", "Can be laid on its side"), isOn: $cargo.allowTipping)
