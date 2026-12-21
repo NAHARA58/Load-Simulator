@@ -1173,7 +1173,7 @@ struct ResetViewButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) label: {
+        Button(action: action) {
             ZStack {
                 Image(systemName: "viewfinder")
                     .font(.system(size: 30, weight: .medium))
