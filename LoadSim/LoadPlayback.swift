@@ -58,6 +58,14 @@ struct LoadPlayback: View {
         return types[unit.placed[step - 1].typeID]
     }
 
+    private var previousUnit: Int? {
+        units.indices[..<unitIndex].last { !units[$0].placed.isEmpty }
+    }
+
+    private var nextUnit: Int? {
+        units.indices[(unitIndex + 1)...].first { !units[$0].placed.isEmpty }
+    }
+
     private func selectUnit(_ index: Int) {
         unitIndex = index
         step = 0
@@ -87,7 +95,7 @@ struct LoadPlayback: View {
             try await Task.sleep(for: .milliseconds(350))
             while playing && !Task.isCancelled {
                 if step == count {
-                    guard let next = units.indices.first(where: { $0 > unitIndex && !units[$0].placed.isEmpty }) else {
+                    guard let next = nextUnit else {
                         playing = false
                         return
                     }
@@ -169,15 +177,31 @@ struct LoadPlayback: View {
                 Text("\(step) / \(count)").monospacedDigit()
             }
             .font(.subheadline.bold())
-            Slider(value: Binding(get: { Double(step) }, set: { seek(Int($0.rounded())) }),
-                   in: 0...Double(max(1, count)), step: 1)
-                .disabled(count == 0)
-                .accessibilityLabel(tr("積付位置", "Loading step"))
-            HStack {
-                Button { seek(0) } label: { Image(systemName: "backward.end.fill") }
-                    .accessibilityLabel(tr("最初に戻る", "Start over"))
+            HStack(spacing: 4) {
+                Button { seek(0) } label: {
+                    Image(systemName: "arrow.counterclockwise").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(tr("最初に戻る", "Start over"))
+                Slider(value: Binding(get: { Double(step) }, set: { seek(Int($0.rounded())) }),
+                       in: 0...Double(max(1, count)), step: 1)
+                    .disabled(count == 0)
+                    .accessibilityLabel(tr("積付位置", "Loading step"))
+                Menu {
+                    ForEach([0.5, 1, 2, 4, 8], id: \.self) { rate in
+                        Button("\(rate.formatted())×") { speed = rate }
+                    }
+                } label: { Text("\(speed.formatted())×").font(.headline).frame(minWidth: 44, minHeight: 44) }
+                .accessibilityLabel(tr("再生速度", "Playback speed"))
+                .accessibilityValue("\(speed.formatted())×")
+            }
+            HStack(spacing: 0) {
+                Button { if let previousUnit { selectUnit(previousUnit) } } label: {
+                    Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
+                }
+                .disabled(previousUnit == nil)
+                .accessibilityLabel(tr("前の積み付け", "Previous load"))
                 Spacer()
-                Button { seek(step - 1) } label: { Image(systemName: "backward.frame.fill") }
+                Button { seek(step - 1) } label: { Image(systemName: "backward.frame.fill").frame(width: 44, height: 44) }
                     .disabled(step == 0)
                     .accessibilityLabel(tr("1個戻る", "Previous item"))
                 Spacer()
@@ -187,15 +211,15 @@ struct LoadPlayback: View {
                 }
                 .accessibilityLabel(playing ? tr("一時停止", "Pause") : tr("再生", "Play"))
                 Spacer()
-                Button { seek(step + 1) } label: { Image(systemName: "forward.frame.fill") }
+                Button { seek(step + 1) } label: { Image(systemName: "forward.frame.fill").frame(width: 44, height: 44) }
                     .disabled(step == count)
                     .accessibilityLabel(tr("1個進む", "Next item"))
                 Spacer()
-                Menu {
-                    ForEach([0.5, 1, 2, 4, 8], id: \.self) { rate in
-                        Button("\(rate.formatted())×") { speed = rate }
-                    }
-                } label: { Text("\(speed.formatted())×").font(.headline) }
+                Button { if let nextUnit { selectUnit(nextUnit) } } label: {
+                    Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+                }
+                .disabled(nextUnit == nil)
+                .accessibilityLabel(tr("次の積み付け", "Next load"))
             }
             .font(.title3)
             .buttonStyle(.borderless)
