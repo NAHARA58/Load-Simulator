@@ -300,16 +300,16 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         var base = origin
         // 追加積込み直後に限り、追加機器と外に並べた荷物も見せる。
         if includeAdditional, let store, previewContainer == nil {
-            for unit in store.extras {
-                let span = Float(unit.container.widthMM / 1000) + 1
-                base.z -= span
-                size.y = max(size.y, Float(unit.container.heightMM / 1000))
-                size.x = max(size.x, Float(unit.container.lengthMM / 1000))
+            var minimum = SIMD3<Float>.zero
+            for slot in extraSlots {
+                minimum = simd_min(minimum, slot.min)
+                size = simd_max(size, slot.max)
             }
             for p in store.placed where p.outside {
                 size = simd_max(size, SIMD3<Float>(Float(p.maxX/1000), Float(p.maxZ/1000), Float(p.maxY/1000)))
             }
-            size.z += origin.z - base.z
+            base += minimum
+            size -= minimum
         }
         let maxDim = max(size.x, size.y, size.z)
         let cam = SCNNode()
@@ -416,8 +416,11 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     /// 床と四方の壁。壁は内側からだけ見えるので、外からのぞいても邪魔にならない
+    private var stageSize: Float = 60
+
     private func buildStage() {
-        let size: Float = 60, wallH: Float = 16, tile: Float = 4
+        stageRoot.childNodes.forEach { $0.removeFromParentNode() }
+        let size = stageSize, wallH: Float = 16, tile: Float = 4
         let image = Self.gridImage()
         func material(_ w: Float, _ h: Float, shade: CGFloat) -> SCNMaterial {
             let mat = SCNMaterial()
@@ -470,18 +473,63 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private var extraCargoGroups: [(UUID, SCNNode)] = []
     private var lastExtras: [LoadUnit]?
 
+    // 機器名を含む区画。座標は最初の機器の奥の角を基準にする。
+    private struct ExtraSlot {
+        let min, max: SIMD3<Float>
+    }
+    private var extraSlots: [ExtraSlot] = []
+
+    private func layoutExtras(_ units: [LoadUnit]) {
+        let span = max(4.5, Float(units.map { $0.container.lengthMM }.max() ?? 0) / 1000)
+        let pitch = span + 1
+        let center = Float(L / 2000)
+        // 一列で奥の壁に届く場合は、中央・左・右の順に列を増やす。
+        // 長さの違う機器でも、各列の奥行きと左右の端が壁の内側に収まる配置を選ぶ。
+        var bestRadius = Float.infinity
+        var best: [ExtraSlot] = []
+        for columns in stride(from: 1, through: max(1, units.count + 1), by: 2) {
+            let rows = max(1, (units.count + columns - 1) / columns)
+            var z: Float = 0
+            var radius: Float = 0
+            var slots: [ExtraSlot] = []
+            for (i, unit) in units.enumerated() {
+                if i % rows == 0 { z = 0 }
+                let column = i / rows
+                let side = column.isMultiple(of: 2) ? 1 : -1
+                let x = center + Float(side * ((column + 1) / 2)) * pitch
+                let end = z
+                z -= Float(unit.container.widthMM / 1000) + 1
+                let height = Float(unit.container.heightMM / 1000)
+                slots.append(ExtraSlot(min: [x - span / 2, 0, z], max: [x + span / 2, height, end]))
+                radius = max(radius, abs(origin.x + x) + span / 2, abs(origin.z + z))
+            }
+            if radius < bestRadius {
+                bestRadius = radius
+                best = slots
+            }
+            if radius <= 29 || Float(columns / 2 + 1) * pitch - abs(origin.x + center) >= bestRadius { break }
+        }
+        extraSlots = best
+        // 大型トレーラーなど、折り返しても足りない場合だけ床と壁を広げる。
+        let needed = max(60, (bestRadius + 1).rounded(.up) * 2)
+        if needed != stageSize {
+            stageSize = needed
+            buildStage()
+        }
+    }
+
     private func buildExtras(_ store: PlanStore) {
         if extrasRoot.parent == nil { scene.rootNode.addChildNode(extrasRoot) }
         extrasRoot.childNodes.forEach { $0.removeFromParentNode() }
-        // 輸送機器の奥側（外に出した荷物の置き場の反対側）に、1mずつ空けて並べる
-        var offset: Float = 0
+        layoutExtras(store.extras)
         extraCargoGroups.removeAll()
         for (i, u) in store.extras.enumerated() {
             let c = u.container
             let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000)
-            offset += w + 1.0
+            let slot = extraSlots[i]
+            let span = slot.max.x - slot.min.x
             let group = SCNNode()
-            group.simdPosition = SIMD3<Float>(0, 0, -offset)
+            group.simdPosition = [slot.min.x + (span - l) / 2, 0, slot.min.z]
             let shape = SCNNode()
             shape.simdPosition = origin + SIMD3<Float>(l / 2, 0, w / 2)
             containerShape(c, into: shape)
@@ -500,7 +548,15 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             label.firstMaterial?.diffuse.contents = Theme.accentUI
             label.flatness = 0.05
             let ln = SCNNode(geometry: label)
-            ln.simdPosition = origin + SIMD3<Float>(0, 0.02, w + 0.45)
+            // 実際の文字幅で縮尺を決め、機器間の1mの帯に中央揃えする。
+            let bounds = ln.boundingBox
+            let textWidth = max(0.001, bounds.max.x - bounds.min.x)
+            let textHeight = max(0.001, bounds.max.y - bounds.min.y)
+            let scale = min(1, span / textWidth, 0.7 / textHeight)
+            ln.simdScale = SIMD3<Float>(repeating: scale)
+            let dx = (bounds.min.x + bounds.max.x) * scale / 2
+            let dz = (bounds.min.y + bounds.max.y) * scale / 2
+            ln.simdPosition = origin + SIMD3<Float>(l / 2 - dx, 0.02, w + 0.5 + dz)
             ln.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
             group.addChildNode(ln)
             // 触っても荷物・床として扱わない（見るだけ）

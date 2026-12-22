@@ -696,8 +696,8 @@ struct LoadView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tr("追加積込み", "Load the rest")).font(.subheadline).bold()
                     if !store.extras.isEmpty {
-                        Text(tr("追加：\(store.extras.count)（\(store.extrasTotal)個）を横に表示中",
-                                "Added: \(store.extras.count) (\(store.extrasTotal) items) shown alongside"))
+                        Text(tr("追加：\(store.extras.count)（\(store.extrasTotal)個）を表示中",
+                                "Added: \(store.extras.count) (\(store.extrasTotal) items) displayed"))
                             .font(.caption)
                     }
                 }
