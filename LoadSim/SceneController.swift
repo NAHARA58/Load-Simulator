@@ -18,9 +18,6 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         didSet {
             selection = []
             containerSelected = false
-            for (id, group) in extraCargoGroups {
-                group.isHidden = isFilteredOut(id)
-            }
         }
     }
 
@@ -83,7 +80,6 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     // ドラッグ中の状態
     private var dragOriginal: Placed?
-    private var dragStartPoint: SIMD3<Double>?
     /// つかんだ位置と荷物の中心のずれ（mm、床の上の向き）
     private var dragGrabOffset = SIMD2<Double>(0, 0)
     // 複数をまとめて動かしているときの状態
@@ -207,7 +203,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             updateHandles()
         }
         if force || containerChanged || store.extras != lastExtras || store.cargo != lastCargo {
-            buildExtras(store)
+            buildExtras(store, rebuild: force || containerChanged || store.cargo != lastCargo)
             lastExtras = store.extras
         }
         if force || store.placed != lastPlaced || store.cargo != lastCargo {
@@ -216,8 +212,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             lastPlaced = store.placed
             lastCargo = store.cargo
         }
-        let ids = Set(store.placed.map(\.id))
-        if !selection.isSubset(of: ids) { selection = selection.intersection(ids) }
+        let valid = selection.filter { nodes[$0] != nil || extraNodes[$0] != nil }
+        if valid != selection { selection = valid }
         updateHighlight()
     }
 
@@ -467,10 +463,23 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         containerShape(c, into: containerRoot)
     }
 
-    // MARK: - 追加積込み（2台目以降を横に並べる。見るだけ）
+    // MARK: - 追加積込み（2台目以降を横に並べる）
 
     private let extrasRoot = SCNNode()
-    private var extraCargoGroups: [(UUID, SCNNode)] = []
+    private var extraNodes: [UUID: SCNNode] = [:]
+    private var extraRoots: [UUID: SCNNode] = [:]
+    private var beds: [ExtraBed] = []
+    private var drop: CargoDrop?
+    private var dragSource: UUID?
+
+    var selectedUnit: UUID? {
+        guard let id = selection.first else { return nil }
+        return store?.unitID(of: id)
+    }
+
+    private func bed(for unit: UUID?) -> ExtraBed? {
+        beds.first { $0.id == unit }
+    }
     private var lastExtras: [LoadUnit]?
 
     // 機器名を含む区画。座標は最初の機器の奥の角を基準にする。
@@ -548,11 +557,35 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return SCNNode(geometry: plane)
     }
 
-    private func buildExtras(_ store: PlanStore) {
+    private func buildExtraCargo(_ unit: LoadUnit, into root: SCNNode, store: PlanStore) {
+        for p in unit.placed {
+            guard let type = store.type(p.typeID) else { continue }
+            let node = makeNode(p, type: type)
+            root.addChildNode(node)
+            extraNodes[p.id] = node
+        }
+    }
+
+    private func buildExtras(_ store: PlanStore, rebuild: Bool) {
+        // 移動だけなら、変更のない車両を作り直さない。積み替え時は移動元を先に片付ける。
+        if !rebuild, let old = lastExtras, old.count == store.extras.count,
+           zip(old, store.extras).allSatisfy({ $0.id == $1.id && $0.container == $1.container }) {
+            let changed = old.indices.filter { old[$0].placed != store.extras[$0].placed }
+            for i in changed {
+                for p in old[i].placed { extraNodes.removeValue(forKey: p.id)?.removeFromParentNode() }
+            }
+            for i in changed {
+                let unit = store.extras[i]
+                if let root = extraRoots[unit.id] { buildExtraCargo(unit, into: root, store: store) }
+            }
+            return
+        }
         if extrasRoot.parent == nil { scene.rootNode.addChildNode(extrasRoot) }
         extrasRoot.childNodes.forEach { $0.removeFromParentNode() }
         layoutExtras(store.extras)
-        extraCargoGroups.removeAll()
+        extraNodes.removeAll()
+        extraRoots.removeAll()
+        beds.removeAll()
         for (i, u) in store.extras.enumerated() {
             let c = u.container
             let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000)
@@ -564,22 +597,16 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             shape.simdPosition = origin + SIMD3<Float>(l / 2, 0, w / 2)
             containerShape(c, into: shape)
             group.addChildNode(shape)
-            for (id, placements) in Dictionary(grouping: u.placed, by: \.typeID) {
-                guard let t = store.type(id) else { continue }
-                let cargo = SCNNode()
-                cargo.isHidden = isFilteredOut(id)
-                for p in placements { cargo.addChildNode(makeNode(p, type: t)) }
-                group.addChildNode(cargo)
-                extraCargoGroups.append((id, cargo))
-            }
+            let offset = SIMD2(Double(group.simdPosition.x), Double(group.simdPosition.z)) * 1000
+            beds.append(ExtraBed(id: u.id, offset: offset, container: c))
+            extraRoots[u.id] = group
+            buildExtraCargo(u, into: group, store: store)
             // 「2台目」などの名前
             let title = tr("\(i + 2)台目：\(c.name)", "#\(i + 2): \(c.name)")
             let ln = transportLabel(title, span: CGFloat(span))
             ln.simdPosition = origin + SIMD3<Float>(l / 2, 0.02, w + 0.5)
             ln.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
             group.addChildNode(ln)
-            // 触っても荷物・床として扱わない（見るだけ）
-            group.enumerateHierarchy { n, _ in n.name = nil }
             extrasRoot.addChildNode(group)
         }
     }
@@ -853,13 +880,23 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
     }
 
+    private var highlighted: Set<UUID> = []
+
     private func updateHighlight() {
-        for p in store?.placed ?? [] {
+        guard let store else { return }
+        highlight(store.placed, in: nodes, store: store)
+        for unit in store.extras { highlight(unit.placed, in: extraNodes, store: store) }
+        highlighted = selection
+    }
+
+    private func highlight(_ items: [Placed], in nodes: [UUID: SCNNode], store: PlanStore) {
+        for p in items {
             let id = p.id
             guard let n = nodes[id] else { continue }
             // 密着した箱を半透明で重ねると視点によって描画順が変わる。
             // 通常の面は不透明のまま、選択した荷物の発光で区別する。
             n.isHidden = isFilteredOut(p.typeID)
+            guard selection.contains(id) || highlighted.contains(id) else { continue }
             // パレットごとの荷物（中身の形つき）は、中の箱をまとめて光らせる
             if n.geometry == nil {
                 let selected = selection.contains(id)
@@ -887,8 +924,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                     g.name = "sel"
                     n.geometry = g
                 }
-            } else if n.geometry?.name == "sel", let store, let p = store.placed.first(where: { $0.id == id }),
-                      let t = store.type(p.typeID) {
+            } else if n.geometry?.name == "sel", let t = store.type(p.typeID) {
                 n.geometry = geometry(for: modelPose(p, type: t).local, type: t)
             }
         }
@@ -1058,11 +1094,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     // MARK: - 操作
 
     private func hitCargo(at pt: CGPoint) -> UUID? {
-        let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .rootNode: cargoRoot])
+        let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue])
         for h in hits {
             var n: SCNNode? = h.node
             while let c = n {
-                if !c.isHidden, let name = c.name, let id = UUID(uuidString: name) { return id }
+                if !c.isHidden, let name = c.name, let id = UUID(uuidString: name),
+                   nodes[id] === c || extraNodes[id] === c { return id }
                 n = c.parent
             }
         }
@@ -1073,7 +1110,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         guard previewContainer == nil else { return }
         let pt = g.location(in: view)
         if let id = hitCargo(at: pt) {
-            if multiSelect {
+            if multiSelect && selectedUnit == store?.unitID(of: id) {
+                // 同じ荷台の荷物だけをまとめて動かす。別の車両なら選択を切り替える。
                 // 複数選択オン：選んでいる荷物をタップすると外し、ほかの荷物をタップすると追加する
                 if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
             } else {
@@ -1112,33 +1150,63 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
     }
 
-    /// 荷物を (x, y) に置いたときの位置。中なら中の積付ルールで、外なら外の荷物との重なりだけを見る。置けなければ nil
-    func settle(_ c0: Placed, ignoring id: UUID) -> Placed? {
+    /// 回転・横倒しも、その荷物のある車両内で判定する。
+    func adjusted(_ item: Placed, in unit: UUID?, search: Bool = false) -> Placed? {
         guard let store else { return nil }
-        var c = c0
-        let packer = Packer(container: store.container, types: Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }))
-        let eps = 0.5
-        let fullyInside = c.x >= -eps && c.y >= -eps && c.maxX <= L + eps && c.maxY <= W + eps
-        let touchesContainer = c.x < L - eps && c.maxX > eps && c.y < W - eps && c.maxY > eps
-        if fullyInside {
-            c.outside = false
-            let inside = store.inside
-            c.z = packer.restingZ(for: c, placed: inside, ignoring: id)
-            guard packer.fits(c, placed: inside, ignoring: id) else { return nil }
-            // 外から入れるときは積載可能重量も確かめる
-            if c0.outside || (store.placed.first { $0.id == id }?.outside ?? false),
-               let t = store.type(c.typeID), store.placedWeight + t.weightKg > store.container.maxLoadKg + 0.001 {
-                message = tr("積載可能重量を超えます", "Exceeds the max load")
-                return nil
-            }
-            return c
+        var target = CargoDrop(store: store, bed: bed(for: unit), beds: beds, moving: [item])
+        target.allowFloor = item.outside
+        var c = item
+        if !c.outside {
+            c.x = max(0, min(c.x, target.container.lengthMM - c.dx))
+            c.y = max(0, min(c.y, target.container.widthMM - c.dy))
         }
-        // 輸送機器の壁をまたぐ位置には置かない
-        guard !touchesContainer else { return nil }
-        c.outside = true
-        let outside = store.outsideItems
-        c.z = packer.restingZ(for: c, placed: outside, ignoring: id)
-        if outside.contains(where: { $0.id != id && c.overlaps($0) }) { return nil }
+        if let result = target.settle(c) { return result }
+        return search ? nearestValid(c, target: target) : nil
+    }
+
+    private var invalidDropMessage: String {
+        drop?.overweight == true ? tr("積載可能重量を超えます", "Exceeds the max load")
+            : tr("そこには置けません", "Can't place it there")
+    }
+
+    private func beginDrag(_ p: Placed, at pt: CGPoint, store: PlanStore) {
+        dragSource = selectedUnit
+        let source = bed(for: dragSource)
+        let offset = source?.offset ?? .zero
+        let f = surfacePoint(pt, excluding: selection)
+        dragGrabOffset = offset + SIMD2(p.x + p.dx / 2 - f.x, p.y + p.dy / 2 - f.y)
+        let moving = selection.count == 1 ? [p] : store.items(in: dragSource).filter { selection.contains($0.id) }
+        if moving.count > 1 {
+            groupOriginal = moving
+            groupCurrent = moving
+            groupLeader = p
+        } else {
+            dragOriginal = p
+            dragCurrent = p
+        }
+        drop = CargoDrop(store: store, bed: source, beds: beds, moving: moving)
+        slots = buildSlots(dx: p.dx, dy: p.dy)
+        for q in moving { (nodes[q.id] ?? extraNodes[q.id])?.isHidden = true }
+        showGhost(moving, valid: true)
+    }
+
+    /// 指の下のワールド座標を、移動先の荷台のローカル座標に変換する。
+    private func dragCandidate(_ p: Placed, surface: SIMD3<Double>, store: PlanStore) -> Placed {
+        let center = SIMD2(surface.x, surface.y) + dragGrabOffset
+        let destination = beds.first { $0.contains(center) }
+        if destination?.id != drop?.bed?.id {
+            let moving = groupOriginal.isEmpty ? [p] : groupOriginal
+            drop = CargoDrop(store: store, bed: destination, beds: beds, moving: moving)
+            slots = buildSlots(dx: p.dx, dy: p.dy)
+        }
+        // 荷台の上で空きがない場合、近傍探索で勝手に壁の外へ降ろさない。
+        let overMain = center.x >= 0 && center.x <= store.container.lengthMM &&
+            center.y >= 0 && center.y <= store.container.widthMM
+        drop?.allowFloor = !overMain && destination == nil
+        let local = center - (destination?.offset ?? .zero)
+        var c = p
+        c.x = local.x - c.dx / 2
+        c.y = local.y - c.dy / 2
         return c
     }
 
@@ -1166,11 +1234,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     /// 近くの荷物や壁の端に 5cm 以内なら、ぴったりそろえる
     private func snapped(_ c0: Placed) -> Placed {
-        guard let store else { return c0 }
+        guard let drop else { return c0 }
+        let L = drop.container.lengthMM, W = drop.container.widthMM
         var c = c0
         let tol = 50.0
         var xs: [Double] = [0, L], ys: [Double] = [0, W]
-        let pool = c.outside ? store.outsideItems : store.inside
+        let pool = drop.fitsOutside(c) ? drop.outside : drop.inside
         for p in pool where p.id != c.id { xs += [p.x, p.maxX]; ys += [p.y, p.maxY] }
         func best(_ lo: Double, _ size: Double, _ edges: [Double]) -> Double {
             var out = lo, bestD = tol
@@ -1185,18 +1254,15 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return c
     }
 
-    /// 置けないときは、少しずつ周りをずらして一番近い置ける場所を探す（段差でも引っかからないように）
     /// 選んだ荷物をまとめて (tx, ty) だけ動かした結果。並びと高さの差はそのままにする。置けなければ nil
     private func movedGroup(_ tx: Double, _ ty: Double) -> [Placed]? {
-        guard let store else { return nil }
-        let ids = Set(groupOriginal.map(\.id))
+        guard let drop else { return nil }
         var moved = groupOriginal.map { var q = $0; q.x += tx; q.y += ty; return q }
-        let eps = 0.5
-        let allInside = moved.allSatisfy { $0.x >= -eps && $0.y >= -eps && $0.maxX <= L + eps && $0.maxY <= W + eps }
-        let allOutside = moved.allSatisfy { !($0.x < L - eps && $0.maxX > eps && $0.y < W - eps && $0.maxY > eps) }
-        guard allInside || allOutside else { return nil }
-        let pool = (allInside ? store.inside : store.outsideItems).filter { !ids.contains($0.id) }
-        let packer = Packer(container: store.container, types: Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }))
+        let allInside = moved.allSatisfy { drop.fitsInside($0) }
+        let allOutside = moved.allSatisfy { drop.fitsOutside($0) }
+        guard allInside ? !drop.overweight : allOutside else { return nil }
+        let pool = allInside ? drop.inside : drop.outside
+        let packer = drop.packer
         let base = groupOriginal.map(\.z).min() ?? 0
         var newBase = 0.0
         for q in moved { newBase = max(newBase, packer.restingZ(for: q, placed: pool, ignoring: nil) - (q.z - base)) }
@@ -1212,14 +1278,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
         for q in moved where pool.contains(where: { q.overlaps($0) }) { return nil }
         if allInside {
-            if moved.contains(where: { $0.maxZ > H + eps }) { return nil }
+            if moved.contains(where: { $0.maxZ > drop.container.heightMM + 0.5 }) { return nil }
             for q in moved where !packer.supported(q, placed: pool + moved, ignoring: q.id) { return nil }
-            // 外から入れる分の重さ
-            let incoming = groupOriginal.filter(\.outside).reduce(0.0) { $0 + (store.type($1.typeID)?.weightKg ?? 0) }
-            if incoming > 0 && store.placedWeight + incoming > store.container.maxLoadKg + 0.001 {
-                message = tr("積載可能重量を超えます", "Exceeds the max load")
-                return nil
-            }
         }
         return moved
     }
@@ -1241,10 +1301,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         guard let store, !selection.isEmpty else { return nil }
         let margin: CGFloat = 36
         var best: (UUID, CGFloat)?
-        for p in store.placed where selection.contains(p.id) {
+        let unit = selectedUnit
+        let offset = bed(for: unit)?.offset ?? .zero
+        for p in store.items(in: unit) where selection.contains(p.id) {
             var minX = CGFloat.infinity, maxX = -CGFloat.infinity, minY = CGFloat.infinity, maxY = -CGFloat.infinity
             for cx in [p.x, p.maxX] { for cy in [p.y, p.maxY] { for cz in [p.z, p.maxZ] {
-                let w = SCNVector3(origin.x + Float(cx / 1000), origin.y + Float(cz / 1000), origin.z + Float(cy / 1000))
+                let w = SCNVector3(origin.x + Float((cx + offset.x) / 1000), origin.y + Float(cz / 1000), origin.z + Float((cy + offset.y) / 1000))
                 let s = view.projectPoint(w)
                 minX = min(minX, CGFloat(s.x)); maxX = max(maxX, CGFloat(s.x))
                 minY = min(minY, CGFloat(s.y)); maxY = max(maxY, CGFloat(s.y))
@@ -1262,6 +1324,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private func showGhost(_ items: [Placed], valid: Bool) {
         ghostRoot.childNodes.forEach { $0.removeFromParentNode() }
         guard let store else { return }
+        let offset = drop?.bed?.offset ?? .zero
+        ghostRoot.simdPosition = SIMD3(Float(offset.x / 1000), 0, Float(offset.y / 1000))
         let color = valid ? Theme.accentUI : UIColor.systemRed
         for p in items {
             guard let t = store.type(p.typeID) else { continue }
@@ -1291,10 +1355,11 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     /// 吸い付き先の候補：輸送機器の四隅と、ほかの荷物の角にぴったり付く位置・真上に重ねる位置
-    private func buildSlots(dx: Double, dy: Double, excluding ids: Set<UUID>) -> [SIMD2<Double>] {
-        guard let store else { return [] }
+    private func buildSlots(dx: Double, dy: Double) -> [SIMD2<Double>] {
+        guard let drop else { return [] }
+        let L = drop.container.lengthMM, W = drop.container.widthMM
         var s: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(L - dx, 0), SIMD2(0, W - dy), SIMD2(L - dx, W - dy)]
-        for q in store.placed where !ids.contains(q.id) {
+        for q in drop.inside + drop.outside {
             s += [SIMD2(q.x, q.y),                         // 真上にそろえて重ねる
                   SIMD2(q.maxX - dx, q.maxY - dy),         // 真上（反対の角でそろえる）
                   SIMD2(q.maxX, q.y), SIMD2(q.x - dx, q.y),  // 前後にくっつける
@@ -1310,7 +1375,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     /// 指の位置の近くにある吸い付き先のうち、置けるもので一番近いもの
-    private func slotPick(_ c: Placed, ignoring id: UUID) -> Placed? {
+    private func slotPick(_ c: Placed) -> Placed? {
         let r = max(150, max(c.dx, c.dy) * 0.5)
         let near = slots.map { ($0, hypot($0.x - c.x, $0.y - c.y)) }
             .filter { $0.1 <= r }
@@ -1319,7 +1384,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         for (s, _) in near {
             var t = c
             t.x = s.x; t.y = s.y
-            if let ok = settle(t, ignoring: id) { return ok }
+            if let ok = drop?.settle(t) { return ok }
         }
         return nil
     }
@@ -1336,7 +1401,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return nil
     }
 
-    func nearestValid(_ c: Placed, ignoring id: UUID) -> Placed? {
+    private func nearestValid(_ c: Placed, target: CargoDrop) -> Placed? {
         let maxR = max(c.dx, c.dy) * 1.0
         var r = 20.0
         let dirs: [(Double, Double)] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
@@ -1344,7 +1409,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             for (ux, uy) in dirs {
                 var t = c
                 t.x += ux * r; t.y += uy * r
-                if let ok = settle(t, ignoring: id) { return ok }
+                if let ok = target.settle(t) { return ok }
             }
             r *= 1.6
         }
@@ -1480,37 +1545,17 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 return nearSelected(pt)
             }()
             guard editMode, let id = grabbed,
-                  let p = store.placed.first(where: { $0.id == id }) else {
+                  let p = store.items(in: selectedUnit).first(where: { $0.id == id }) else {
                 cameraPanning = true
                 lastPanPoint = pt
                 return
             }
             // 抜き取り禁止：上に荷物が載っている荷物は動かせない
-            if store.hasLoadOnTop(selection) {
+            if store.hasLoadOnTop(selection, in: selectedUnit) {
                 message = PlanStore.loadOnTopMessage
                 return
             }
-            if selection.count > 1 {
-                // 複数選んでいるときはまとめて動かす
-                groupOriginal = store.placed.filter { selection.contains($0.id) }
-                groupCurrent = groupOriginal
-                groupLeader = p
-                let f = surfacePoint(pt, excluding: selection)
-                dragGrabOffset = SIMD2(p.x + p.dx / 2 - f.x, p.y + p.dy / 2 - f.y)
-                slots = buildSlots(dx: p.dx, dy: p.dy, excluding: selection)
-                for q in groupOriginal { nodes[q.id]?.isHidden = true }
-                showGhost(groupOriginal, valid: true)
-                return
-            }
-            dragOriginal = p
-            dragCurrent = p
-            dragStartPoint = floorPoint(pt, planeY: Float(p.z / 1000))
-            let f = surfacePoint(pt, excluding: [id])
-            dragGrabOffset = SIMD2(p.x + p.dx / 2 - f.x, p.y + p.dy / 2 - f.y)
-            slots = buildSlots(dx: p.dx, dy: p.dy, excluding: [id])
-            // 元の荷物と影を同じ位置に重ねず、移動中は影だけを描画する
-            nodes[id]?.isHidden = true
-            showGhost([p], valid: true)
+            beginDrag(p, at: pt, store: store)
         case .changed:
             if cameraPanning {
                 panCamera(by: CGPoint(x: pt.x - lastPanPoint.x, y: pt.y - lastPanPoint.y))
@@ -1520,30 +1565,26 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if resizeCorner != nil { resizeChanged(g); return }
             if let leader = groupLeader {
                 let f = surfacePoint(pt, excluding: selection)
-                var l = leader
-                l.x = f.x + dragGrabOffset.x - l.dx / 2
-                l.y = f.y + dragGrabOffset.y - l.dy / 2
+                let l = dragCandidate(leader, surface: f, store: store)
                 let tx = l.x - leader.x, ty = l.y - leader.y
                 if let moved = slotPickGroup(leader, l.x, l.y) ?? movedGroup(tx, ty) ?? nearestGroup(tx, ty) {
                     groupCurrent = moved
                     showGhost(moved, valid: true)
                     message = nil
                 } else {
-                    groupCurrent = groupOriginal   // 置けない場所で離したら動かさない
+                    groupCurrent = []   // 置けない場所で離したら動かさない
                     showGhost(groupOriginal.map { var q = $0; q.x += tx; q.y += ty; return q }, valid: false)
-                    message = tr("そこには置けません", "Can't place it there")
+                    message = invalidDropMessage
                 }
                 return
             }
             guard let orig = dragOriginal else { return }
             // 指の下にある面（荷物の上面・床）に、つかんだ位置がついてくるように置く
             let f = surfacePoint(pt, excluding: [orig.id])
-            var c = orig
-            c.x = f.x + dragGrabOffset.x - c.dx / 2
-            c.y = f.y + dragGrabOffset.y - c.dy / 2
-            // 近くの吸い付き先 → 指の位置そのまま → 近くの置ける場所 の順に探す
-            if let ok = slotPick(c, ignoring: orig.id) ?? settle(snapped(c), ignoring: orig.id)
-                ?? nearestValid(snapped(c), ignoring: orig.id) {
+            let c = dragCandidate(orig, surface: f, store: store)
+            guard let drop else { return }
+            let aligned = snapped(c)
+            if let ok = slotPick(c) ?? drop.settle(aligned) ?? nearestValid(aligned, target: drop) {
                 dragCurrent = ok
                 showGhost([ok], valid: true)
                 message = nil
@@ -1552,37 +1593,30 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 var bad = c
                 bad.z = max(0, f.z)
                 showGhost([bad], valid: false)
-                message = tr("そこには置けません", "Can't place it there")
+                message = invalidDropMessage
             }
         case .ended, .cancelled, .failed:
             if cameraPanning { cameraPanning = false; return }
+            if resizeCorner != nil { resizeEnded(); return }
+            guard let target = drop else { return }
+            if g.state == .ended {
+                if groupLeader != nil, !groupCurrent.isEmpty {
+                    store.move(groupCurrent, from: dragSource, to: target.bed?.id)
+                } else if let c = dragCurrent {
+                    store.move([c], from: dragSource, to: target.bed?.id)
+                }
+            }
             clearGhost()
             slots = []
-            if groupLeader != nil {
-                if groupCurrent != groupOriginal {
-                    store.record()
-                    for q in groupCurrent {
-                        if let i = store.placed.firstIndex(where: { $0.id == q.id }) { store.placed[i] = q }
-                    }
-                }
-                groupLeader = nil
-                groupOriginal = []
-                groupCurrent = []
-                message = nil
-                updateHighlight()   // 非表示にした荷物を元に戻す（位置は store の変更で作り直される）
-                return
-            }
-            if resizeCorner != nil { resizeEnded(); return }
-            let wasDragging = dragOriginal != nil
-            if let c = dragCurrent, let i = store.placed.firstIndex(where: { $0.id == c.id }), store.placed[i] != c {
-                store.record()
-                store.placed[i] = c
-            }
+            groupLeader = nil
+            groupOriginal = []
+            groupCurrent = []
             dragOriginal = nil
             dragCurrent = nil
-            dragStartPoint = nil
+            dragSource = nil
+            drop = nil
             message = nil
-            if wasDragging { updateHighlight() }
+            updateHighlight()
         default:
             break
         }

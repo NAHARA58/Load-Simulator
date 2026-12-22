@@ -283,6 +283,7 @@ struct Placed: Codable, Identifiable, Equatable {
     // 自動配置後の手動回転。寸法から判別できない正方形や180°の向きも保存する。
     var quarterTurns: Int? = nil
     var homeTurns: Int? = nil
+    var homeUnit: UUID? = nil
 
     mutating func turnRight() {
         swap(&dx, &dy)
@@ -322,7 +323,7 @@ struct Placed: Codable, Identifiable, Equatable {
 }
 
 extension Placed {
-    private enum Keys: String, CodingKey { case id, typeID, x, y, z, dx, dy, dz, outside, home, quarterTurns, homeTurns }
+    private enum Keys: String, CodingKey { case id, typeID, x, y, z, dx, dy, dz, outside, home, quarterTurns, homeTurns, homeUnit }
     // 以前に保存したデータ（outside がない）も読めるようにする
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -338,6 +339,7 @@ extension Placed {
         home = try c.decodeIfPresent([Double].self, forKey: .home)
         quarterTurns = try c.decodeIfPresent(Int.self, forKey: .quarterTurns)
         homeTurns = try c.decodeIfPresent(Int.self, forKey: .homeTurns)
+        homeUnit = try c.decodeIfPresent(UUID.self, forKey: .homeUnit)
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
@@ -348,6 +350,7 @@ extension Placed {
         try c.encodeIfPresent(home, forKey: .home)
         try c.encodeIfPresent(quarterTurns, forKey: .quarterTurns)
         try c.encodeIfPresent(homeTurns, forKey: .homeTurns)
+        try c.encodeIfPresent(homeUnit, forKey: .homeUnit)
     }
 }
 
@@ -542,7 +545,7 @@ final class PlanStore: ObservableObject {
         // 切り替え前の追加車両も復元する。荷物の編集後は古い割当を使わない。
         extras = cargo == s.cargo ? s.extras : []
         syncPlacedWithCargo()
-        reuseEmptyPallets()
+        // 手動で空にした荷台も含め、履歴と同じ台数・配置を復元する。
     }
 
     // MARK: 外に出す
@@ -601,9 +604,60 @@ final class PlanStore: ObservableObject {
     private var stagingOffsetY: Double { container.widthMM + Self.outsideGap }
     private var typeMap: [UUID: CargoType] { Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) }) }
 
+    // nil は1台目と共通の仮置き場。追加分は同じ規格でも LoadUnit.id で区別する。
+    func items(in unit: UUID?) -> [Placed] {
+        guard let unit else { return placed }
+        return extras.first { $0.id == unit }?.placed ?? []
+    }
+
+    func unitID(of item: UUID) -> UUID? {
+        extras.first { unit in unit.placed.contains { $0.id == item } }?.id
+    }
+
+    /// 移動元・移動先を一度の操作として記録。座標はそれぞれの荷台が基準。
+    func move(_ items: [Placed], from source: UUID?, to target: UUID?) {
+        guard !items.isEmpty else { return }
+        let originals = self.items(in: source)
+        let changes = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let old = originals.filter { changes[$0.id] != nil }
+        guard old.count == items.count, source != target || old.contains(where: { changes[$0.id] != $0 }),
+              target == nil || extras.contains(where: { $0.id == target }) else { return }
+        var updated = changes
+        for p in old {
+            guard var q = changes[p.id] else { continue }
+            if q.outside && !p.outside {
+                q.home = [p.x, p.y, p.z, p.dx, p.dy, p.dz]
+                q.homeTurns = p.quarterTurns
+                q.homeUnit = source
+            } else if !q.outside {
+                q.home = nil
+                q.homeTurns = nil
+                q.homeUnit = nil
+            }
+            updated[p.id] = q
+        }
+        let remaining = originals.compactMap { p -> Placed? in
+            guard let q = updated[p.id] else { return p }
+            return source == target ? q : nil
+        }
+        var units = extras
+        var main = placed
+        if let i = units.firstIndex(where: { $0.id == source }) { units[i].placed = remaining }
+        else { main = remaining }
+        if source != target {
+            let moved = items.compactMap { updated[$0.id] }
+            if let i = units.firstIndex(where: { $0.id == target }) { units[i].placed += moved }
+            else { main += moved }
+        }
+        record()
+        if source == nil || target == nil { placed = main }
+        if source != nil || target != nil { extras = units }
+    }
+
     /// 上に別の荷物が載っている（抜き取りになる）荷物があれば true。
     /// ids の中どうしで載っているものは一緒に動くので数えない
-    func hasLoadOnTop(_ ids: Set<UUID>) -> Bool {
+    func hasLoadOnTop(_ ids: Set<UUID>, in unit: UUID? = nil) -> Bool {
+        let placed = items(in: unit)
         let sel = placed.filter { ids.contains($0.id) }
         for p in sel {
             for q in placed where !ids.contains(q.id) && q.outside == p.outside {
@@ -620,30 +674,23 @@ final class PlanStore: ObservableObject {
 
     /// 選んだ荷物を外に出す（まとめて「戻す」で戻せる）。出せた個数を返す
     @discardableResult
-    func takeOut(_ ids: [UUID]) -> Int {
-        var work = placed
-        var moved = 0
-        for id in ids {
-            guard let i = work.firstIndex(where: { $0.id == id }), !work[i].outside,
-                  let t = type(work[i].typeID) else { continue }
-            let others = work.filter(\.outside).map { var q = $0; q.y -= stagingOffsetY; return q }
-            var one = t
+    func takeOut(_ ids: [UUID], from unit: UUID? = nil) -> Int {
+        let selected = Set(ids)
+        var others = outsideItems.map { var q = $0; q.y -= stagingOffsetY; return q }
+        let packer = Packer(container: stagingArea, types: typeMap)
+        var moved: [Placed] = []
+        for p in items(in: unit).filter({ selected.contains($0.id) && !$0.outside }).sorted(by: { $0.z > $1.z }) {
+            guard var one = type(p.typeID) else { continue }
             one.allowTipping = false
-            guard var spot = Packer(container: stagingArea, types: typeMap).placeOne(one, placed: others) else { continue }
-            spot.id = id
+            guard var spot = packer.placeOne(one, placed: others) else { return 0 }
+            spot.id = p.id
+            others.append(spot)
             spot.y += stagingOffsetY
             spot.outside = true
-            let o = work[i]
-            spot.homeTurns = o.quarterTurns
-            spot.home = [o.x, o.y, o.z, o.dx, o.dy, o.dz]
-            work[i] = spot
-            moved += 1
+            moved.append(spot)
         }
-        if moved > 0 {
-            record()
-            placed = work
-        }
-        return moved
+        move(moved, from: unit, to: nil)
+        return moved.count
     }
 
     /// 外に出した荷物を輸送機器に戻す。元の場所が空いていればそこへ、なければ空いている場所へ。
@@ -652,13 +699,23 @@ final class PlanStore: ObservableObject {
     func putBack(_ ids: [UUID]) -> Int {
         var work = placed
         var moved = 0
-        var weight = placedWeight
-        let packer = Packer(container: container, types: typeMap)
-        for id in ids {
+        var units = extras
+        let types = typeMap
+        let selected = Set(ids)
+        guard !hasLoadOnTop(selected) else { return 0 }
+        let ordered = work.filter { selected.contains($0.id) && $0.outside }.sorted {
+            ($0.home?.dropFirst(2).first ?? 0) < ($1.home?.dropFirst(2).first ?? 0)
+        }
+        for item in ordered {
+            let id = item.id
             guard let i = work.firstIndex(where: { $0.id == id }), work[i].outside,
                   let t = type(work[i].typeID) else { continue }
-            guard weight + t.weightKg <= container.maxLoadKg + 0.001 else { continue }
-            let inside = work.filter { !$0.outside }
+            let index = units.firstIndex { $0.id == item.homeUnit }
+            let destination = index.map { units[$0].container } ?? container
+            let inside = index.map { units[$0].placed } ?? work.filter { !$0.outside }
+            let weight = inside.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
+            guard weight + t.weightKg <= destination.maxLoadKg + 0.001 else { continue }
+            let packer = Packer(container: destination, types: types)
             var spot: Placed?
             if let h = work[i].home, h.count == 6 {
                 var c = work[i]
@@ -676,13 +733,19 @@ final class PlanStore: ObservableObject {
             s.outside = false
             s.homeTurns = nil
             s.home = nil
-            work[i] = s
-            weight += t.weightKg
+            s.homeUnit = nil
+            if let index {
+                units[index].placed.append(s)
+                work.remove(at: i)
+            } else {
+                work[i] = s
+            }
             moved += 1
         }
         if moved > 0 {
             record()
-            placed = work
+            placed = Placed.dropOutside(work)
+            if units != extras { extras = units }
         }
         return moved
     }
@@ -716,6 +779,7 @@ final class PlanStore: ObservableObject {
             q.y = nextY
             q.z = 0
             q.homeTurns = nil
+            q.homeUnit = nil
             q.home = nil
             q.outside = true
             outside.append(q)
@@ -741,7 +805,8 @@ final class PlanStore: ObservableObject {
             let loaded = remaining.remove(at: first)
             placed.append(contentsOf: loaded.placed)
         }
-        remaining.removeAll { $0.container == container && $0.placed.isEmpty }
+        let reserved = Set(outsideItems.compactMap(\.homeUnit))
+        remaining.removeAll { $0.container == container && $0.placed.isEmpty && !reserved.contains($0.id) }
         if remaining.count != extras.count { extras = remaining }
     }
 

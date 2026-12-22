@@ -385,7 +385,7 @@ struct LoadView: View {
             if scene.containerSelected {
                 containerPanel
             }
-            if let sid = scene.selected, let p = store.placed.first(where: { $0.id == sid }), let t = store.type(p.typeID) {
+            if let sid = scene.selected, let p = store.items(in: scene.selectedUnit).first(where: { $0.id == sid }), let t = store.type(p.typeID) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.displayName).font(.subheadline).bold()
@@ -421,7 +421,7 @@ struct LoadView: View {
                     if store.placed.contains(where: { scene.selection.contains($0.id) && $0.outside }) {
                         putBackButton
                     }
-                    if store.placed.contains(where: { scene.selection.contains($0.id) && !$0.outside }) {
+                    if store.items(in: scene.selectedUnit).contains(where: { scene.selection.contains($0.id) && !$0.outside }) {
                         Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
                             .accessibilityLabel(tr("外に出す", "Take out"))
                     }
@@ -982,21 +982,15 @@ struct LoadView: View {
     }
 
     private func rotateSelected() {
-        if store.hasLoadOnTop(scene.selection) {
+        if store.hasLoadOnTop(scene.selection, in: scene.selectedUnit) {
             scene.message = PlanStore.loadOnTopMessage
             return
         }
-        guard let sid = scene.selected, let i = store.placed.firstIndex(where: { $0.id == sid }) else { return }
-        var c = store.placed[i]
+        let unit = scene.selectedUnit
+        guard let sid = scene.selected, var c = store.items(in: unit).first(where: { $0.id == sid }) else { return }
         c.turnRight()
-        if !c.outside {
-            // はみ出す場合は輸送機器の内側に寄せる
-            c.x = max(0, min(c.x, store.container.lengthMM - c.dx))
-            c.y = max(0, min(c.y, store.container.widthMM - c.dy))
-        }
-        if let ok = scene.settle(c, ignoring: sid) {
-            store.record()
-            store.placed[i] = ok
+        if let ok = scene.adjusted(c, in: unit) {
+            store.move([ok], from: unit, to: unit)
             scene.message = nil
         } else {
             scene.message = tr("ここでは回転できません", "Can't rotate here")
@@ -1005,13 +999,13 @@ struct LoadView: View {
 
     /// 荷物の向きを変える（立てる・寝かせる）。「横倒しにしてよい」がオフの荷物は高さの向きを変えない
     private func tipSelected() {
-        if store.hasLoadOnTop(scene.selection) {
+        if store.hasLoadOnTop(scene.selection, in: scene.selectedUnit) {
             scene.message = PlanStore.loadOnTopMessage
             return
         }
-        guard let sid = scene.selected, let i = store.placed.firstIndex(where: { $0.id == sid }),
-              let t = store.type(store.placed[i].typeID) else { return }
-        var c = store.placed[i]
+        let unit = scene.selectedUnit
+        guard let sid = scene.selected, var c = store.items(in: unit).first(where: { $0.id == sid }),
+              let t = store.type(c.typeID) else { return }
         let list = t.orientations
         guard list.count > 2 else {
             scene.message = tr("横倒し不可の荷物です（荷物の設定で変えられます）", "This package can't be laid on its side (change it in the cargo settings)")
@@ -1027,13 +1021,8 @@ struct LoadView: View {
             c.quarterTurns = nil
             c.dx = d.x; c.dy = d.y; c.dz = d.z
             c.x = cx - d.x / 2; c.y = cy - d.y / 2
-            if !c.outside {
-                c.x = max(0, min(c.x, store.container.lengthMM - c.dx))
-                c.y = max(0, min(c.y, store.container.widthMM - c.dy))
-            }
-            if let ok = scene.settle(c, ignoring: sid) ?? scene.nearestValid(c, ignoring: sid) {
-                store.record()
-                store.placed[i] = ok
+            if let ok = scene.adjusted(c, in: unit, search: true) {
+                store.move([ok], from: unit, to: unit)
                 scene.message = nil
                 return
             }
@@ -1053,6 +1042,8 @@ struct LoadView: View {
         let ids = store.placed.filter { scene.selection.contains($0.id) && $0.outside }.map(\.id)
         guard !ids.isEmpty else { return }
         let n = store.putBack(ids)
+        // 戻し先が複数の車両に分かれる場合は選択を解除する。
+        if n > 0 && ids.count > 1 { scene.selection = [] }
         if n == 0 {
             scene.message = tr("戻せる場所がありません（重さか空きが足りません）", "No room to put it back (space or weight)")
         } else if n < ids.count {
@@ -1063,26 +1054,30 @@ struct LoadView: View {
     }
 
     private func takeOutSelected() {
-        if store.hasLoadOnTop(scene.selection) {
+        if store.hasLoadOnTop(scene.selection, in: scene.selectedUnit) {
             scene.message = PlanStore.loadOnTopMessage
             return
         }
-        let ids = store.placed.filter { scene.selection.contains($0.id) && !$0.outside }.map(\.id)
+        let ids = store.items(in: scene.selectedUnit).filter { scene.selection.contains($0.id) && !$0.outside }.map(\.id)
         guard !ids.isEmpty else { return }
-        if store.takeOut(ids) < ids.count {
+        if store.takeOut(ids, from: scene.selectedUnit) < ids.count {
             scene.message = tr("外に置く場所がありません", "No space outside")
         }
     }
 
     private func removeSelected() {
         guard !scene.selection.isEmpty else { return }
-        if store.hasLoadOnTop(scene.selection) {
+        if store.hasLoadOnTop(scene.selection, in: scene.selectedUnit) {
             scene.message = PlanStore.loadOnTopMessage
             return
         }
         store.record()
         let ids = scene.selection
-        store.placed.removeAll { ids.contains($0.id) }
+        if let i = store.extras.firstIndex(where: { $0.id == scene.selectedUnit }) {
+            store.extras[i].placed.removeAll { ids.contains($0.id) }
+        } else {
+            store.placed.removeAll { ids.contains($0.id) }
+        }
         scene.selection = []
     }
 }
