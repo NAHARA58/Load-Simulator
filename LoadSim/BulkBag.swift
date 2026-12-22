@@ -80,30 +80,51 @@ enum CargoSurface {
     static func revolve(_ profile: [(Float, Float)], radius: CGFloat, height: CGFloat,
                         ripple: Float) -> SCNGeometry {
         let steps = 48
+        var uv: [CGPoint] = []
         var vertices: [SCNVector3] = []
         var normals: [SCNVector3] = []
         var indices: [Int32] = []
+        var capVertices: [Int32: Int32] = [:]
+        // 天面と底面は円周方向に引き伸ばさず、上から投影する。
+        func capIndex(_ index: Int32) -> Int32 {
+            if let existing = capVertices[index] { return existing }
+            let result = Int32(vertices.count)
+            let v = vertices[Int(index)]
+            vertices.append(v)
+            normals.append(normals[Int(index)])
+            uv.append(CGPoint(x: 0.5 + CGFloat(v.x)/(2*radius), y: 0.5 + CGFloat(v.z)/(2*radius)))
+            capVertices[index] = result
+            return result
+        }
+        var capIndices: [Int32] = []
         for (i, point) in profile.enumerated() {
             let prev = profile[max(0, i - 1)]
             let next = profile[min(profile.count - 1, i + 1)]
             let dr = (next.0 - prev.0) * Float(radius)
             let dy = (next.1 - prev.1) * Float(height)
             let length = hypot(dr, dy)
-            for j in 0..<steps {
+            for j in 0...steps {
+                uv.append(CGPoint(x: CGFloat(j)/CGFloat(steps), y: 0.5 - CGFloat(point.1)))
                 let angle = Float(j) * 2 * Float.pi / Float(steps)
                 let x = cos(angle), z = sin(angle)
                 let r = point.0 * Float(radius) * (1 - ripple + ripple * cos(12 * angle))
                 vertices.append(SCNVector3(r * x, point.1 * Float(height), r * z))
                 normals.append(SCNVector3(dy * x / length, -dr / length, dy * z / length))
-                if i > 0 {
-                    let a = Int32((i - 1) * steps + j)
-                    let b = Int32((i - 1) * steps + (j + 1) % steps)
-                    let c = a + Int32(steps), d = b + Int32(steps)
-                    indices += [a, c, b, b, c, d]
+                if i > 0 && j < steps {
+                    let a = Int32((i - 1) * (steps + 1) + j)
+                    let b = a + 1
+                    let c = a + Int32(steps + 1), d = c + 1
+                    if abs(point.0 - prev.0) > abs(point.1 - prev.1) * 2 {
+                        capIndices += [a, c, b, b, c, d]
+                    } else {
+                        indices += [a, c, b, b, c, d]
+                    }
                 }
             }
         }
-        return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
-                           elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+        let caps = capIndices.map(capIndex)
+        return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals), SCNGeometrySource(textureCoordinates: uv)],
+                           elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles),
+                                      SCNGeometryElement(indices: caps, primitiveType: .triangles)])
     }
 }

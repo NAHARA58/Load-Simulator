@@ -39,6 +39,7 @@ struct PalletSet: Identifiable, Codable {
                 weight += t?.weightKg ?? 0
                 parts.append(CargoPart(x: p.x, y: p.y, z: p.z + c.deckMM,
                                        dx: p.dx, dy: p.dy, dz: p.dz, hue: t?.hue ?? 0.5,
+                                       pattern: t?.pattern,
                                        cylinder: t?.packingShape == .cylinder ? true : nil,
                                        bulkBag: t?.isBulkBag == true ? true : nil,
                                        drum: t?.isDrum == true,

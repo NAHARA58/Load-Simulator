@@ -651,7 +651,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     private func geometry(for p: Placed, type t: CargoType) -> SCNGeometry {
-        let key = "\(t.cargoLabel?.names.en ?? t.name)-\(t.hue)-\(t.packingShape)-\(t.isBulkBag)-\(p.dx)-\(p.dy)-\(p.dz)"
+        let key = "\(t.cargoLabel?.names.en ?? t.name)-\(t.hue)-\(t.pattern?.rawValue ?? "")-\(t.packingShape)-\(t.isBulkBag)-\(p.dx)-\(p.dy)-\(p.dz)"
         if let g = geometryCache[key] { return g }
         let m = SCNMaterial()
         m.diffuse.contents = t.uiColor
@@ -691,6 +691,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             g.materials = [m, m, m, m, top, m]
         default: break
         }
+        PatternPaint(t.pattern, color: t.uiColor, span: CGFloat(max(p.dx,p.dy,p.dz)/1000))?.apply(g, base: m)
         geometryCache[key] = g
         return g
     }
@@ -712,7 +713,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if let label = part.modelLabel, let size = part.modelSize, !part.deck {
                 let type = CargoType(name: label, shape: part.cylinder == true ? .cylinder : .box,
                                      lengthMM: size.x, widthMM: size.y, heightMM: size.z,
-                                     weightKg: 0, hue: part.hue)
+                                     weightKg: 0, hue: part.hue, pattern: t.pattern ?? part.pattern)
                 let item = Placed(typeID: type.id, x: x, y: y, z: part.z, dx: dx, dy: dy, dz: part.dz)
                 let child = makeNode(item, type: type)
                 child.name = nil
@@ -752,6 +753,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                                     chamferRadius: CGFloat(min(dx, dy, part.dz) / 1000 * 0.03))
             }
             c.geometry?.materials = [m]
+            if !part.deck, let g = c.geometry, let color = m.diffuse.contents as? UIColor {
+                PatternPaint(t.pattern ?? part.pattern, color: color,
+                             span: CGFloat(max(dx,dy,part.dz)/1000))?.apply(g, base: m)
+            }
             // 親（荷物の中心）からの位置
             c.position = SCNVector3(Float((x + dx / 2 - p.dx / 2) / 1000),
                                     Float((part.z + part.dz / 2 - p.dz / 2) / 1000),
@@ -779,8 +784,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         case .tote, .squareCan, .pail, .beer, .crate, .powder, .rice: break
         default: return nil
         }
-        let key = "\(label.names.en)-\(t.hue)"
-        if modelCache[key] == nil { modelCache[key] = CargoModel(t.uiColor).build(label) }
+        let key = "\(label.names.en)-\(t.hue)-\(t.pattern?.rawValue ?? "")-\(t.lengthMM)-\(t.widthMM)-\(t.heightMM)"
+        if modelCache[key] == nil { modelCache[key] = CargoModel(t).build(label) }
         guard let detail = modelCache[key]?.clone() else { return nil }
         let wrapper = SCNNode()
         wrapper.addChildNode(detail)

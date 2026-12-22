@@ -11,7 +11,13 @@ final class CargoModel {
     private let dark = SCNMaterial()
     private let glass = SCNMaterial()
 
-    init(_ color: UIColor) {
+    private let pattern: PatternPaint?
+    private let dimensions: SIMD3<Double>
+
+    init(_ type: CargoType) {
+        let color = type.uiColor
+        dimensions = SIMD3(type.lengthMM, type.heightMM, type.widthMM)
+        pattern = PatternPaint(type.pattern, color: color, span: CGFloat(max(type.lengthMM, type.heightMM, type.widthMM)))
         paint.diffuse.contents = color
         metal.diffuse.contents = UIColor(white: 0.81, alpha: 1)
         dark.diffuse.contents = UIColor(white: 0.25, alpha: 1)
@@ -24,6 +30,7 @@ final class CargoModel {
 
     private func add(_ g: SCNGeometry, _ x: Float, _ y: Float, _ z: Float, _ m: SCNMaterial? = nil) {
         g.materials = [m ?? paint]
+        if m == nil { pattern?.apply(g, base: paint, scale: dimensions) }
         let n = SCNNode(geometry: g)
         n.position = SCNVector3(x, y, z)
         root.addChildNode(n)
@@ -156,6 +163,7 @@ final class CargoModel {
         var vertices: [SCNVector3] = []
         var normals: [SCNVector3] = []
         var indices: [Int32] = []
+        var uv: [CGPoint] = []
         let rings: [(Float, Float, Float)] = [
             (0,0.5,0.5),(0.24,0.49,0.49),(0.34,0.45,0.475),(0.41,0.34,0.45),
             (0.46,0.15,0.43),(0.48,0.023,0.43)]
@@ -163,20 +171,22 @@ final class CargoModel {
         for (i,s) in sections.enumerated() {
             let prev = sections[max(0,i-1)], next = sections[min(i+1,sections.count-1)]
             let slope = (prev.1 - next.1) / (next.0 - prev.0)
-            for j in 0..<32 {
+            for j in 0...32 {
+                uv.append(CGPoint(x: CGFloat(s.0)+0.5, y: CGFloat(j)/32))
                 let angle = Float(j) * .pi / 16
                 let y = cos(angle), z = sin(angle)
                 let wrinkle: Float = abs(s.0) > 0.35 ? 0.055 * sin(z * 25) : 0
                 vertices.append(SCNVector3(s.0, s.1 * y * (1 + wrinkle), s.2 * z))
                 normals.append(SCNVector3(simd_normalize(SIMD3<Float>(slope * y * y, y, z * s.1 / s.2))))
-                if i > 0 {
-                    let a = Int32((i-1)*32+j), b = Int32((i-1)*32+(j+1)%32)
-                    indices += [a,b,a+32,b,b+32,a+32]
+                if i > 0 && j < 32 {
+                    let a = Int32((i-1)*33+j), b = a+1
+                    indices += [a,b,a+33,b,b+33,a+33]
                 }
             }
         }
-        let g = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+        let g = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals), SCNGeometrySource(textureCoordinates: uv)],
                             elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+        g.name = "sack"
         add(g,0,0,0)
         for x: Float in [-0.488,0.488] { box(x,0,0,0.024,0.053,0.87,bevel: 0.006) }
     }

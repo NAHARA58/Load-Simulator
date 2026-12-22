@@ -705,6 +705,7 @@ struct CargoEditor: View {
                         HuePalette(hue: $cargo.hue)
                     }
                     .padding(.vertical, 4)
+                    CargoPatternPicker(cargo: $cargo)
                 } header: {
                     Text(tr("積み方", "Loading rules"))
                 } footer: {

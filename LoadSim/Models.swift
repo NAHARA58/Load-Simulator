@@ -153,6 +153,7 @@ struct ContainerSpec: Codable, Equatable, Identifiable {
 struct CargoPart: Codable, Equatable {
     var x, y, z, dx, dy, dz: Double
     var hue: Double
+    var pattern: CargoPattern? = nil
     /// パレットの板（木の色で描く）
     var deck = false
     /// 以前の保存データでは未指定（箱）
@@ -186,6 +187,7 @@ struct CargoType: Codable, Identifiable, Equatable {
     /// 上に他の荷物を積んでよい
     var stackable = true
     var hue: Double = Double.random(in: 0...1)
+    var pattern: CargoPattern? = nil
     /// 「四角柱（フリー）」「円柱（フリー）」から作った荷物。形（四角柱／円柱）を変えられるのはこれだけ
     /// （以前のデータにはないので Optional）
     var custom: Bool? = nil
