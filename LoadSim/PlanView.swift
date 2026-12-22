@@ -26,6 +26,8 @@ struct HomeView: View {
     @AppStorage(DisplayUnits.key) private var imperial = false
     @State private var page: TransportGroup = .truck
     @State private var path: [Route] = []
+    @State private var lastLoadCargo: [CargoType]?
+    @State private var visitedProposal = false
     @State private var showSavedPlans = false
 
     var body: some View {
@@ -97,12 +99,23 @@ struct HomeView: View {
                 case .picker(let g):
                     // 輸送機器を選んだら、荷物の入力へ進む（戻るとこの選択画面に戻る）
                     ContainerPicker(group: g, onPicked: { path.append(.cargo(.transportFirst)) }, pushed: true)
-                case .cargo(let flow): CargoListView(flow: flow, path: $path)
-                case .proposal: ProposalView(path: $path)
+                case .cargo(let flow): CargoListView(flow: flow, path: $path, lastLoadCargo: $lastLoadCargo, visitedProposal: $visitedProposal)
+                case .proposal: ProposalView(path: $path, lastLoadCargo: $lastLoadCargo)
                 case .load: LoadView()
                 }
             }
             .onAppear { page = TransportGroup.of(store.container.category) }
+        }
+        .onChange(of: path) { previous, current in
+            // 同じ荷物入力セッションの間だけ、戻った先から進めるようにする。
+            if !current.contains(.cargo(.cargoFirst)) && !current.contains(.cargo(.transportFirst)) {
+                visitedProposal = false
+                lastLoadCargo = nil
+            } else if previous.last == .load && current.last != .load {
+                lastLoadCargo = store.cargo
+            } else if previous.last == .proposal && current.last == .cargo(.cargoFirst) {
+                visitedProposal = true
+            }
         }
     }
 
@@ -282,10 +295,21 @@ enum CargoFlow: Hashable {
     case cargoFirst
 }
 
+private struct ForwardButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: "chevron.forward") }
+            .accessibilityLabel(tr("進む", "Forward"))
+    }
+}
+
 struct CargoListView: View {
     @EnvironmentObject var store: PlanStore
     let flow: CargoFlow
     @Binding var path: [Route]
+    @Binding var lastLoadCargo: [CargoType]?
+    @Binding var visitedProposal: Bool
     @State private var confirmDeleteAll = false
     @State private var showPresets = false
     @State private var editingID: UUID?
@@ -428,6 +452,20 @@ struct CargoListView: View {
         }
         .navigationTitle(tr("荷物の入力", "Cargo"))
         .toolbar {
+            if flow == .cargoFirst ? visitedProposal : lastLoadCargo != nil {
+                ToolbarItem(placement: .topBarLeading) {
+                    ForwardButton {
+                        if flow == .cargoFirst {
+                            path.append(.proposal)
+                        } else if lastLoadCargo == store.cargo {
+                            path.append(.load)
+                        } else {
+                            packAndShow()
+                        }
+                    }
+                    .disabled(store.cargo.isEmpty || busy)
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { confirmDeleteAll = true } label: {
                     Image(systemName: "trash")
@@ -513,6 +551,7 @@ struct CargoListView: View {
 struct ProposalView: View {
     @EnvironmentObject var store: PlanStore
     @Binding var path: [Route]
+    @Binding var lastLoadCargo: [CargoType]?
     /// 輸送機器ごとの「積めた個数」
     @State private var results: [String: Int] = [:]
     @State private var done = false
@@ -562,6 +601,20 @@ struct ProposalView: View {
         .environment(\.defaultMinListRowHeight, 44)
         .themedList()
         .navigationTitle(tr("輸送機器の提案", "Suggested transport"))
+        .toolbar {
+            if let lastLoadCargo {
+                ToolbarItem(placement: .topBarLeading) {
+                    ForwardButton {
+                        if lastLoadCargo == store.cargo {
+                            path.append(.load)
+                        } else {
+                            use(store.container)
+                        }
+                    }
+                    .disabled(store.cargo.isEmpty)
+                }
+            }
+        }
         .task(id: store.cargo) { await compute() }
         .alert(tr("積みきれませんがよろしいですか？", "Not everything fits. Continue?"),
                isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
