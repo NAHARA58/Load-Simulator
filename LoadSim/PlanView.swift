@@ -669,9 +669,7 @@ struct ContainerDetailSheet: View {
                     }
                     ContainerInfoRows(spec: store.container)
                 }
-                Section(tr("数値を調整", "Adjust numbers")) {
-                    ContainerAdjustView(spec: $store.container)
-                }
+                ContainerAdjustView(spec: $store.container)
             }
             .themedList()
             .navigationTitle(tr("輸送機器", "Transport"))

@@ -50,18 +50,57 @@ struct NumberField: View {
                 Text(label)
                 Spacer()
                 field(width: 110)
-                Text(unit.symbol).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+                Text(unit.symbol).foregroundStyle(.secondary).fixedSize().frame(minWidth: 28, alignment: .leading)
             }
         }
     }
 
     private func field(width: CGFloat) -> some View {
-        TextField(label, value: clamped, format: .number.precision(.fractionLength(0...(step == nil ? (DisplayUnits.imperial ? 2 : 1) : unit.digits))))
+        TextField(label, value: clamped, format: .number.precision(.fractionLength(0...(unit.digits))))
             .id(unit)
             .keyboardType(.decimalPad)
             .multilineTextAlignment(.trailing)
             .frame(width: width)
             .textFieldStyle(.roundedBorder)
+    }
+}
+
+private struct InputUnitMenu: View {
+    let title: String
+    @Binding var selection: InputUnit
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(selection.choices, id: \.self) { option in
+                    Text(option.symbol).tag(option)
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(selection.symbol)
+                Image(systemName: "chevron.down")
+            }
+            .font(.subheadline.bold())
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Theme.accent.opacity(0.1), in: Capsule())
+        }
+        .textCase(nil)
+    }
+}
+
+private struct TransportUnitButtons: View {
+    @Binding var length: InputUnit
+    @Binding var weight: InputUnit
+
+    var body: some View {
+        HStack(spacing: 6) {
+            InputUnitMenu(title: tr("長さ", "Length"), selection: $length)
+            InputUnitMenu(title: tr("重量", "Weight"), selection: $weight)
+        }
+        .fixedSize()
     }
 }
 
@@ -75,9 +114,9 @@ enum Limits {
     static let cargoWeight: Double = 50_000       // kg
     static let cargoQuantity = 5_000              // 個（1種類あたり）
 
-    static var note: String {
-        let l = Fmt.length(containerLength), w = Fmt.length(containerWidth)
-        let h = Fmt.length(containerHeight), load = Fmt.kg(containerLoad)
+    static func note(length: InputUnit, mass: InputUnit) -> String {
+        let l = length.formatted(containerLength), w = length.formatted(containerWidth)
+        let h = length.formatted(containerHeight), load = mass.formatted(containerLoad)
         return tr("入力できる上限：長さ\(l)・幅\(w)・高さ\(h)・積載重量\(load)",
                   "Limits: length \(l), width \(w), height \(h), max load \(load)")
     }
@@ -105,6 +144,8 @@ extension View {
 // MARK: - 入れ物を選ぶ
 
 struct ContainerPicker: View {
+    @State private var lengthUnit = InputUnit.length
+    @State private var weightUnit = InputUnit.weight
     @EnvironmentObject var store: PlanStore
     @Environment(\.dismiss) private var dismiss
     /// 指定すると、そのグループの種類だけを出す（ホーム画面のカードから開いたとき）
@@ -259,10 +300,10 @@ struct ContainerPicker: View {
     @ViewBuilder
     private var customForm: some View {
         Section {
-            NumberField(label: tr("奥行き（長さ）", "Length"), value: $store.customContainer.lengthMM)
-            NumberField(label: tr("幅", "Width"), value: $store.customContainer.widthMM, maxValue: Limits.containerWidth)
-            NumberField(label: tr("高さ", "Height"), value: $store.customContainer.heightMM, maxValue: Limits.containerHeight)
-            NumberField(label: tr("積載可能重量", "Max load"), value: $store.customContainer.maxLoadKg, unit: .weight, maxValue: Limits.containerLoad)
+            NumberField(label: tr("奥行き（長さ）", "Length"), value: $store.customContainer.lengthMM, unit: lengthUnit)
+            NumberField(label: tr("幅", "Width"), value: $store.customContainer.widthMM, unit: lengthUnit, maxValue: Limits.containerWidth)
+            NumberField(label: tr("高さ", "Height"), value: $store.customContainer.heightMM, unit: lengthUnit, maxValue: Limits.containerHeight)
+            NumberField(label: tr("積載可能重量", "Max load"), value: $store.customContainer.maxLoadKg, unit: weightUnit, maxValue: Limits.containerLoad)
             Button(tr("この寸法を使う", "Use this size")) {
                 // フリーはいつも壁ありの表示（以前オンにしたデータも戻す）
                 store.customContainer.openTop = false
@@ -277,12 +318,21 @@ struct ContainerPicker: View {
                 Label(tr("この寸法を登録", "Save this size"), systemImage: "square.and.arrow.down")
             }
         } header: {
-            HStack {
-                TransportThumbnail(spec: store.customContainer)
-                Text(tr("内寸を入力", "Enter inner size"))
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    TransportThumbnail(spec: store.customContainer)
+                    Text(tr("内寸を入力", "Enter inner size")).fixedSize()
+                    Spacer(minLength: 0)
+                    TransportUnitButtons(length: $lengthUnit, weight: $weightUnit)
+                }
+                HStack {
+                    Text(tr("内寸を入力", "Enter inner size"))
+                    Spacer(minLength: 0)
+                    TransportUnitButtons(length: $lengthUnit, weight: $weightUnit)
+                }
             }
         } footer: {
-            Text(Limits.note)
+            Text(Limits.note(length: lengthUnit, mass: weightUnit))
         }
         .alert(tr("名前をつけて登録", "Save with a name"), isPresented: $askName) {
             TextField(tr("例：4t 冷凍車", "e.g. 4t reefer"), text: $nameInput)
@@ -358,19 +408,27 @@ struct ContainerPicker: View {
 
 /// 選んだ入れ物の数値を調整する
 struct ContainerAdjustView: View {
+    @State private var lengthUnit = InputUnit.length
+    @State private var weightUnit = InputUnit.weight
     @Binding var spec: ContainerSpec
 
     var body: some View {
-        Group {
+        Section {
             NumberField(label: spec.category == .pallet ? tr("長さ", "Length") : tr("奥行き（長さ）", "Length"),
-                        value: edit(\.lengthMM))
-            NumberField(label: tr("幅", "Width"), value: edit(\.widthMM), maxValue: Limits.containerWidth)
+                        value: edit(\.lengthMM), unit: lengthUnit)
+            NumberField(label: tr("幅", "Width"), value: edit(\.widthMM), unit: lengthUnit, maxValue: Limits.containerWidth)
             NumberField(label: spec.category == .pallet ? tr("積み付け高さ", "Stack height") : tr("高さ", "Height"),
-                        value: edit(\.heightMM), maxValue: Limits.containerHeight)
-            NumberField(label: tr("積載可能重量", "Max load"), value: edit(\.maxLoadKg), unit: .weight, maxValue: Limits.containerLoad)
-            Text(Limits.note).font(.caption2).foregroundStyle(.secondary)
+                        value: edit(\.heightMM), unit: lengthUnit, maxValue: Limits.containerHeight)
+            NumberField(label: tr("積載可能重量", "Max load"), value: edit(\.maxLoadKg), unit: weightUnit, maxValue: Limits.containerLoad)
+            Text(Limits.note(length: lengthUnit, mass: weightUnit)).font(.caption2).foregroundStyle(.secondary)
             if spec.edited, let orig = Catalog.containers.first(where: { $0.id == spec.id }) {
                 Button(tr("元の数値に戻す", "Reset to preset")) { spec = orig }
+            }
+        } header: {
+            HStack {
+                Text(tr("数値を調整", "Adjust numbers"))
+                Spacer()
+                TransportUnitButtons(length: $lengthUnit, weight: $weightUnit)
             }
         }
     }
@@ -587,24 +645,7 @@ struct CargoEditor: View {
         HStack {
             Text(title)
             Spacer()
-            Menu {
-                Picker(title, selection: selection) {
-                    ForEach(selection.wrappedValue.choices, id: \.self) { option in
-                        Text(option.symbol).tag(option)
-                    }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(selection.wrappedValue.symbol)
-                    Image(systemName: "chevron.down")
-                }
-                .font(.subheadline.bold())
-                .foregroundStyle(Theme.accent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(Theme.accent.opacity(0.1), in: Capsule())
-            }
-            .textCase(nil)
+            InputUnitMenu(title: title, selection: selection)
         }
     }
 
