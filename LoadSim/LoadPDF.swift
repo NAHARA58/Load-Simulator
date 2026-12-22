@@ -135,13 +135,35 @@ private struct LoadDocument: FileDocument {
         let length = DisplayUnits.Quantity.length
         let weight = DisplayUnits.Quantity.weight
         let volume = DisplayUnits.Quantity.volume
-        func items(_ counts: [UUID: Int]) -> [LoadExcel.Item] {
-            cargo.compactMap { t in
+        // B列の幅100px、行高21pt（28px）に合わせて荷物ごとに一度だけ描く。
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = true
+        let size = CGSize(width: 100, height: 28)
+        let swatches = UIGraphicsImageRenderer(size: size, format: format)
+        var patterns: [UUID: Data] = [:]
+        func items(_ counts: [UUID: Int]) throws -> [LoadExcel.Item] {
+            try cargo.compactMap { t in
                 guard let n = counts[t.id], n > 0 else { return nil }
                 var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
                 t.uiColor.getRed(&red, green: &green, blue: &blue, alpha: nil)
                 let rgb = (UInt32(red * 255) << 16) | (UInt32(green * 255) << 8) | UInt32(blue * 255)
-                return LoadExcel.Item(name: t.displayName, pattern: t.pattern?.title ?? tr("なし", "None"),
+                if patterns[t.id] == nil {
+                    patterns[t.id] = swatches.image { ctx in
+                        t.uiColor.setFill()
+                        ctx.fill(CGRect(origin: .zero, size: size))
+                        if let pattern = t.pattern {
+                            let cg = ctx.cgContext
+                            cg.setStrokeColor(UIColor(white: 0.43, alpha: 1).cgColor)
+                            cg.setLineWidth(1.4)
+                            cg.setLineCap(.round)
+                            cg.addPath(pattern.path(in: size, unit: 5).cgPath)
+                            cg.strokePath()
+                        }
+                    }.pngData()
+                }
+                guard let png = patterns[t.id] else { throw CocoaError(.fileWriteUnknown) }
+                return LoadExcel.Item(name: t.displayName, patternPNG: png,
                     length: length.display(t.lengthMM), width: length.display(t.widthMM),
                     height: length.display(t.heightMM), weight: weight.display(t.weightKg),
                     volume: volume.display(t.unitVolumeM3), quantity: n, color: rgb,
@@ -149,7 +171,7 @@ private struct LoadDocument: FileDocument {
             }
         }
         var remaining = types.mapValues { $0.quantity }
-        let details = units.map { unit -> LoadExcel.Unit in
+        let details = try units.map { unit -> LoadExcel.Unit in
             let c = unit.container
             var counts: [UUID: Int] = [:]
             for p in unit.placed {
@@ -157,9 +179,9 @@ private struct LoadDocument: FileDocument {
                 remaining[p.typeID, default: 0] -= 1
             }
             return LoadExcel.Unit(name: c.name, size: c.sizeText, capacity: weight.display(c.maxLoadKg),
-                                  volume: volume.display(c.volumeM3), items: items(counts))
+                                  volume: volume.display(c.volumeM3), items: try items(counts))
         }
-        let workbook = LoadExcel(units: details, unloaded: items(remaining), kinds: cargo.count,
+        let workbook = LoadExcel(units: details, unloaded: try items(remaining), kinds: cargo.count,
                                  lengthSymbol: length.symbol, weightSymbol: weight.symbol, volumeSymbol: volume.symbol)
         let renderer = SceneController()
         let bytes = try await workbook.data { index in

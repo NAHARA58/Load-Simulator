@@ -5,7 +5,7 @@ import libxlsxwriter
 struct LoadExcel {
     struct Item {
         let name: String
-        let pattern: String
+        let patternPNG: Data
         let length, width, height, weight, volume: Double
         let quantity: Int
         let color: UInt32
@@ -105,9 +105,9 @@ struct LoadExcel {
         // 戻り値は合計の行番号（Excelの式で使う1始まり）と、再計算前の表示値。
         func table(_ s: Sheet, _ row: UInt32, _ items: [Item]) throws -> (row: UInt32, values: [Double]) {
             let suffix = " (" + lengthSymbol + ")"
-            try labels(s, row, [tr("荷物", "Cargo"), tr("長さ / 径", "L / Dia.") + suffix,
+            try labels(s, row, [tr("荷物", "Cargo"), tr("模様", "Pattern"), tr("長さ / 径", "L / Dia.") + suffix,
                                 tr("幅", "Width") + suffix, tr("高さ", "Height") + suffix,
-                                tr("単重", "Each") + " (" + weightSymbol + ")", qty, weight, volume, tr("模様", "Pattern")])
+                                tr("単重", "Each") + " (" + weightSymbol + ")", qty, weight, volume])
             var values = [0.0, 0.0, 0.0]
             var r = row + 1
             for item in items {
@@ -117,29 +117,32 @@ struct LoadExcel {
                     colors[item.color] = f
                 }
                 try text(s, r, 0, item.name, colors[item.color])
-                try text(s, r, 8, item.pattern, colors[item.color])
-                try number(s, r, 1, item.length, decimal)
-                if !item.round { try number(s, r, 2, item.width, decimal) }
-                try number(s, r, 3, item.height, decimal)
-                try number(s, r, 4, item.weight, decimal)
+                try item.patternPNG.withUnsafeBytes { buffer in
+                    try check(worksheet_embed_image_buffer(s, r, 1,
+                        buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count))
+                }
+                try number(s, r, 2, item.length, decimal)
+                if !item.round { try number(s, r, 3, item.width, decimal) }
+                try number(s, r, 4, item.height, decimal)
+                try number(s, r, 5, item.weight, decimal)
                 let n = Double(item.quantity)
                 let lineWeight = n * item.weight
                 let lineVolume = n * item.volume
-                try number(s, r, 5, n)
+                try number(s, r, 6, n)
                 let j = r + 1
-                try number(s, r, 6, lineWeight, decimal, "=E\(j)*F\(j)")
-                let base = item.round ? "PI()*(B\(j)/2)^2" : "B\(j)*C\(j)"
+                try number(s, r, 7, lineWeight, decimal, "=F\(j)*G\(j)")
+                let base = item.round ? "PI()*(C\(j)/2)^2" : "C\(j)*D\(j)"
                 let divisor = lengthSymbol == "in" ? 1728 : 1_000_000_000
-                try number(s, r, 7, lineVolume, decimal, "=\(base)*D\(j)*F\(j)/\(divisor)")
+                try number(s, r, 8, lineVolume, decimal, "=\(base)*E\(j)*G\(j)/\(divisor)")
                 values[0] += n
                 values[1] += lineWeight
                 values[2] += lineVolume
                 r += 1
             }
             try text(s, r, 0, sum, total)
-            for (i, col) in ["F", "G", "H"].enumerated() {
+            for (i, col) in ["G", "H", "I"].enumerated() {
                 let formula = items.isEmpty ? nil : "=SUM(\(col)\(row+2):\(col)\(r))"
-                try number(s, r, UInt16(5+i), values[i], i == 0 ? total : decimal, formula)
+                try number(s, r, UInt16(6+i), values[i], i == 0 ? total : decimal, formula)
             }
             return (r+1, values)
         }
@@ -150,14 +153,14 @@ struct LoadExcel {
             await Task.yield()
             try Task.checkCancellation()
             let name = "Load \(i+1)"
-            let s = try sheet(name, [245, 112, 92, 110, 120, 86, 140, 140, 116])
+            let s = try sheet(name, [245, 100, 112, 92, 110, 120, 86, 140, 140])
             try heading(s, 0, "\(i+1)   " + unit.name)
             try check(worksheet_merge_range(s, 1, 0, 1, 8, unit.size, header))
             try check(worksheet_set_row_pixels(s, 2, 275, nil))
             let views = try images(i)
             guard views.count == 3 else { throw failure }
             for (index, bytes) in views.enumerated() {
-                let col: UInt16 = [0, 2, 5][index]
+                let col: UInt16 = [0, 3, 6][index]
                 var options = lxw_image_options()
                 options.x_offset = 6
                 options.y_offset = 6
@@ -172,7 +175,7 @@ struct LoadExcel {
             let r = UInt32(i + 5)
             try text(summary, r, 0, unit.name)
             try text(summary, r, 1, name)
-            for (j, col) in ["F", "G", "H"].enumerated() {
+            for (j, col) in ["G", "H", "I"].enumerated() {
                 let dest: UInt16 = [2, 3, 6][j]
                 sums[j] += result.values[j]
                 try number(summary, r, dest, result.values[j], j == 0 ? nil : decimal, "='\(name)'!\(col)\(result.row)")
@@ -196,7 +199,7 @@ struct LoadExcel {
         let rest = try table(summary, last+3, unloaded)
         try number(summary, 2, 2, sums[0]+rest.values[0], total, "=D3+E3")
         try number(summary, 2, 3, sums[0], nil, "=C\(last+1)")
-        try number(summary, 2, 4, rest.values[0], nil, "=F\(rest.row)")
+        try number(summary, 2, 4, rest.values[0], nil, "=G\(rest.row)")
         closed = true
         try check(workbook_close(book))
         return try Data(contentsOf: file)
