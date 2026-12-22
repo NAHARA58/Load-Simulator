@@ -518,6 +518,36 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
     }
 
+    // 小さな立体文字で濁点や細い線が欠けないよう、余白付きの平面に描く。
+    private func transportLabel(_ title: String, span: CGFloat) -> SCNNode {
+        let font = UIFont.systemFont(ofSize: 64, weight: .bold)
+        let text = NSAttributedString(string: title, attributes: [
+            .font: font, .foregroundColor: Theme.accentUI
+        ])
+        let bounds = text.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude,
+                                                    height: CGFloat.greatestFiniteMagnitude),
+                                       options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).integral
+        let padded = bounds.insetBy(dx: -12, dy: -12)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(1, 2048 / max(padded.width, padded.height))
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: padded.size, format: format).image { _ in
+            text.draw(with: bounds.offsetBy(dx: -padded.minX, dy: -padded.minY),
+                      options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        }
+        // 機器間の1mの帯に収め、隣の列にはみ出さないようにする。
+        let scale = min(0.3 / font.pointSize, span / padded.width, 0.7 / padded.height)
+        let plane = SCNPlane(width: padded.width * scale, height: padded.height * scale)
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = image
+        material.diffuse.mipFilter = .linear
+        material.diffuse.maxAnisotropy = 8
+        material.writesToDepthBuffer = false
+        plane.materials = [material]
+        return SCNNode(geometry: plane)
+    }
+
     private func buildExtras(_ store: PlanStore) {
         if extrasRoot.parent == nil { scene.rootNode.addChildNode(extrasRoot) }
         extrasRoot.childNodes.forEach { $0.removeFromParentNode() }
@@ -543,20 +573,9 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 extraCargoGroups.append((id, cargo))
             }
             // 「2台目」などの名前
-            let label = SCNText(string: tr("\(i + 2)台目：\(c.name)", "#\(i + 2): \(c.name)"), extrusionDepth: 0.01)
-            label.font = .systemFont(ofSize: 0.3, weight: .bold)
-            label.firstMaterial?.diffuse.contents = Theme.accentUI
-            label.flatness = 0.05
-            let ln = SCNNode(geometry: label)
-            // 実際の文字幅で縮尺を決め、機器間の1mの帯に中央揃えする。
-            let bounds = ln.boundingBox
-            let textWidth = max(0.001, bounds.max.x - bounds.min.x)
-            let textHeight = max(0.001, bounds.max.y - bounds.min.y)
-            let scale = min(1, span / textWidth, 0.7 / textHeight)
-            ln.simdScale = SIMD3<Float>(repeating: scale)
-            let dx = (bounds.min.x + bounds.max.x) * scale / 2
-            let dz = (bounds.min.y + bounds.max.y) * scale / 2
-            ln.simdPosition = origin + SIMD3<Float>(l / 2 - dx, 0.02, w + 0.5 + dz)
+            let title = tr("\(i + 2)台目：\(c.name)", "#\(i + 2): \(c.name)")
+            let ln = transportLabel(title, span: CGFloat(span))
+            ln.simdPosition = origin + SIMD3<Float>(l / 2, 0.02, w + 0.5)
             ln.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
             group.addChildNode(ln)
             // 触っても荷物・床として扱わない（見るだけ）
