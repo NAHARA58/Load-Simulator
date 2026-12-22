@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// 数字の上下の余白をタップしても入力を開始できるようにする。
+private struct NumericTapArea: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { focused = true })
+    }
+}
+
 /// 数値入力欄（単位つき）
 struct NumberField: View {
     let label: String
@@ -23,7 +36,7 @@ struct NumberField: View {
             HStack {
                 Text(label)
                 Spacer()
-                field(width: 88)
+                field(width: 88).modifier(NumericTapArea())
                 Text(unit.symbol).foregroundStyle(.secondary)
                     .lineLimit(1).fixedSize()   // 「mm」を縦に折り返さない
                 FastStepper {
@@ -553,7 +566,16 @@ private struct PalletSetSection: View {
 }
 
 struct CargoEditor: View {
-    @Binding var cargo: CargoType
+    // 1文字ごとに全配置を保存しないよう、編集中の荷物だけを保持する。
+    @State private var cargo: CargoType
+    private let commit: (CargoType) -> Void
+    @Environment(\.scenePhase) private var phase
+
+    init(cargo: CargoType, commit: @escaping (CargoType) -> Void) {
+        _cargo = State(initialValue: cargo)
+        self.commit = commit
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var registeredMessage: String?
     @State private var confirmOverwrite = false
@@ -622,6 +644,7 @@ struct CargoEditor: View {
                                   format: .number)
                             .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
                             .textFieldStyle(.roundedBorder)
+                            .modifier(NumericTapArea())
                         FastStepper {
                             cargo.quantity = min(Limits.cargoQuantity, cargo.quantity + 1)
                         } onDecrement: {
@@ -684,6 +707,10 @@ struct CargoEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("完了", "Done")) { dismiss() } } }
             .keyboardDone()
+        }
+        .onDisappear { commit(cargo) }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { commit(cargo) }
         }
     }
 }

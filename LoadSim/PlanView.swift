@@ -480,8 +480,12 @@ struct CargoListView: View {
         }
         .sheet(item: $editingID) { id in
             if let i = store.cargo.firstIndex(where: { $0.id == id }) {
-                CargoEditor(cargo: $store.cargo[i])
-                    .onDisappear { store.syncPlacedWithCargo() }
+                CargoEditor(cargo: store.cargo[i]) { edited in
+                    guard let index = store.cargo.firstIndex(where: { $0.id == edited.id }),
+                          store.cargo[index] != edited else { return }
+                    store.cargo[index] = edited
+                    store.syncPlacedWithCargo()
+                }
             }
         }
     }
