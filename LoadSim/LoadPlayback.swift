@@ -10,6 +10,7 @@ struct LoadPlayback: View {
     @State private var playing = true
     private static let baseItemsPerSecond = 8.0
     @State private var speed = 1.0
+    @State private var showingSpeeds = false
     private let units: [LoadUnit]
     private let types: [UUID: CargoType]
 
@@ -155,6 +156,9 @@ struct LoadPlayback: View {
                     }
                     .padding(.bottom, 12)
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if showingSpeeds { speedChoices }
+                }
             controls
         }
         .background(Theme.background)
@@ -164,6 +168,30 @@ struct LoadPlayback: View {
             if newPhase != .active { seek(step) }
         }
         .task(id: playing) { await play() }
+    }
+
+    // 再生位置が更新され続けても選択できるよう、画面内のボタンで直接変更する。
+    private var speedChoices: some View {
+        HStack(spacing: 2) {
+            ForEach([0.5, 1, 2, 4, 8], id: \.self) { rate in
+                Button {
+                    speed = rate
+                    showingSpeeds = false
+                } label: {
+                    Text("\(rate.formatted())×")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(speed == rate ? Color.white : Theme.accent)
+                        .frame(width: 48, height: 44)
+                        .background(speed == rate ? Theme.accent : Color.clear, in: Capsule())
+                }
+                .accessibilityAddTraits(speed == rate ? .isSelected : [])
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(4)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.trailing, 16)
+        .padding(.bottom, 66)
     }
 
     private var controls: some View {
@@ -188,11 +216,10 @@ struct LoadPlayback: View {
                        in: 0...Double(max(1, count)), step: 1)
                     .disabled(count == 0)
                     .accessibilityLabel(tr("積付位置", "Loading step"))
-                Menu {
-                    ForEach([0.5, 1, 2, 4, 8], id: \.self) { rate in
-                        Button("\(rate.formatted())×") { speed = rate }
-                    }
-                } label: { Text("\(speed.formatted())×").font(.headline).frame(minWidth: 44, minHeight: 44) }
+                Button { showingSpeeds.toggle() } label: {
+                    Text("\(speed.formatted())×").font(.headline)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
                 .accessibilityLabel(tr("再生速度", "Playback speed"))
                 .accessibilityValue("\(speed.formatted())×")
             }
