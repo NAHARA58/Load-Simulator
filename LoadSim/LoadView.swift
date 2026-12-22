@@ -30,6 +30,7 @@ struct LoadView: View {
     @State private var busy = false
     /// 積みきれない荷物を運ぶのに、同じ輸送機器があと何台（基・枚）いるか
     @State private var extra: ExtraNeed?
+    @State private var calculatingExtra = false
     @State private var lastAutoLoad: PlanStore.Snapshot?
     @State private var editingSize: SizeField?
     @State private var sizeInput = ""
@@ -63,7 +64,7 @@ struct LoadView: View {
                 .ignoresSafeArea(edges: .bottom)
             VStack(spacing: 8) {
                 statsBar
-                if let e = extra { extraBanner(e) }
+                if extra != nil || (calculatingExtra && !busy) { extraBanner(extra) }
                 if hasPalletRemainder || extra != nil || !store.extras.isEmpty { addLoadBar }
                 if let m = scene.message {
                     Text(m).font(.footnote).padding(6)
@@ -652,45 +653,54 @@ struct LoadView: View {
         }
     }
 
-    private func extraBanner(_ e: ExtraNeed) -> some View {
+    private func extraBanner(_ e: ExtraNeed?) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tr("積みきれない荷物：\(e.leftover)個", "Not loaded: \(e.leftover) items")).font(.subheadline).bold()
-                let names = store.incompatibleCargo.map(\.displayName)
-                if !names.isEmpty {
-                    let warning = tr("この輸送機器では「\(names.joined(separator: "」、「"))」は積めません",
-                                     "This transport cannot carry: \(names.joined(separator: ", "))")
-                    ViewThatFits(in: .vertical) {
-                        Text(warning).fixedSize(horizontal: false, vertical: true)
-                        ScrollView { Text(warning).frame(maxWidth: .infinity, alignment: .leading) }
-                    }
-                    .font(.caption)
-                    .frame(maxHeight: 72, alignment: .topLeading)
-                    .fixedSize(horizontal: false, vertical: true)
-                } else if e.impossible && e.units == 99 {
-                    Text(tr("追加が100以上必要な可能性があります。", "More than 99 additional units may be needed."))
-                        .font(.caption)
-                } else if e.impossible {
-                    Text(tr("この輸送機器には入らない大きさ・重さの荷物があります。",
-                            "Some items can't fit this transport at all."))
-                        .font(.caption)
-                } else if e.weightLimited {
-                    let capacity = Fmt.kg(store.container.maxLoadKg)
-                    let remaining = Fmt.kg(max(0, store.container.maxLoadKg - store.placedWeight))
-                    Text(tr("重量制限：上限\(capacity)・残り\(remaining)",
-                            "Weight limit: \(capacity) · \(remaining) available"))
-                        .font(.caption)
-                } else {
-                    Text(tr("同じ「\(store.container.name)」での追加目安：\(unitWord(e.units))",
-                            "Estimated: \(unitWord(e.units)) \(store.container.name)"))
-                        .font(.caption)
-                }
+            if let e {
+                extraDetails(e)
+            } else {
+                Text(tr("積みきれない荷物計算中", "Calculating unloaded items…"))
+                    .font(.subheadline).bold()
             }
             Spacer()
         }
         .padding(10)
         .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func extraDetails(_ e: ExtraNeed) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(tr("積みきれない荷物：\(e.leftover)個", "Not loaded: \(e.leftover) items")).font(.subheadline).bold()
+            let names = store.incompatibleCargo.map(\.displayName)
+            if !names.isEmpty {
+                let warning = tr("この輸送機器では「\(names.joined(separator: "」、「"))」は積めません",
+                                 "This transport cannot carry: \(names.joined(separator: ", "))")
+                ViewThatFits(in: .vertical) {
+                    Text(warning).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { Text(warning).frame(maxWidth: .infinity, alignment: .leading) }
+                }
+                .font(.caption)
+                .frame(maxHeight: 72, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+            } else if e.impossible && e.units == 99 {
+                Text(tr("追加が100以上必要な可能性があります。", "More than 99 additional units may be needed."))
+                    .font(.caption)
+            } else if e.impossible {
+                Text(tr("この輸送機器には入らない大きさ・重さの荷物があります。",
+                        "Some items can't fit this transport at all."))
+                    .font(.caption)
+            } else if e.weightLimited {
+                let capacity = Fmt.kg(store.container.maxLoadKg)
+                let remaining = Fmt.kg(max(0, store.container.maxLoadKg - store.placedWeight))
+                Text(tr("重量制限：上限\(capacity)・残り\(remaining)",
+                        "Weight limit: \(capacity) · \(remaining) available"))
+                    .font(.caption)
+            } else {
+                Text(tr("同じ「\(store.container.name)」での追加目安：\(unitWord(e.units))",
+                        "Estimated: \(unitWord(e.units)) \(store.container.name)"))
+                    .font(.caption)
+            }
+        }
     }
 
     /// 青い「追加積込み」の帯：タップで、同じ／別の輸送機器に残りを積む
@@ -811,6 +821,8 @@ struct LoadView: View {
 
     /// 追加車両に割り当てた荷物を除き、今の輸送機器で運ぶ分だけを判定する。
     private func computeExtra() async {
+        guard !Task.isCancelled else { return }
+        calculatingExtra = false
         extra = nil
         guard !busy else { return }
         let plan = store.snapshot
@@ -865,12 +877,21 @@ struct LoadView: View {
                              leftover: count, units: units, impossible: !remaining.isEmpty,
                              weightLimited: overweight)
         }
+        // 短時間で終わるときは帯を点滅させない。計算自体は待たせない。
+        let notice = Task { @MainActor in
+            try await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, !busy, plan == store.snapshot else { return }
+            calculatingExtra = true
+        }
         let result = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
+            notice.cancel()
             task.cancel()
         }
+        notice.cancel()
         guard !Task.isCancelled, !busy, plan == store.snapshot else { return }
+        calculatingExtra = false
         extra = result
     }
 
