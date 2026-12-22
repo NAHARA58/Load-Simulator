@@ -52,18 +52,24 @@ enum CargoPattern: String, Codable, CaseIterable {
         }
     }
 
-    var preview: some View {
-        Canvas { ctx, size in
-            let step = CGSize(width: period.width * 10, height: period.height * 10)
-            var path = Path()
-            for x in stride(from: CGFloat.zero, to: size.width, by: step.width) {
-                for y in stride(from: CGFloat.zero, to: size.height, by: step.height) {
-                    lines { a, b, c, d in
-                        path.move(to: CGPoint(x: x+a*10, y: y+b*10))
-                        path.addLine(to: CGPoint(x: x+c*10, y: y+d*10))
-                    }
+    // 設定画面とPDFの色見本で同じ線を使い、PDFでは拡大しても鮮明なパスで描く。
+    func path(in size: CGSize, unit: CGFloat) -> Path {
+        let step = CGSize(width: period.width * unit, height: period.height * unit)
+        var path = Path()
+        for x in stride(from: CGFloat.zero, to: size.width, by: step.width) {
+            for y in stride(from: CGFloat.zero, to: size.height, by: step.height) {
+                lines { a, b, c, d in
+                    path.move(to: CGPoint(x: x+a*unit, y: y+b*unit))
+                    path.addLine(to: CGPoint(x: x+c*unit, y: y+d*unit))
                 }
             }
+        }
+        return path
+    }
+
+    var preview: some View {
+        Canvas { ctx, size in
+            let path = self.path(in: size, unit: 10)
             ctx.stroke(path, with: .color(Color(white: 0.43)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
         }
     }

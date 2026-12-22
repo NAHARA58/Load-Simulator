@@ -252,8 +252,21 @@ private struct LoadDocument: FileDocument {
                 header(showViews: true)
                 for (item, count) in rows {
                     if y + 26 > 794 { begin(); header() }
+                    let swatch = CGRect(x: 33, y: y + 6, width: 14, height: 14)
                     item.uiColor.setFill()
-                    UIRectFill(CGRect(x: 35, y: y + 7, width: 11, height: 11))
+                    UIRectFill(swatch)
+                    if let pattern = item.pattern {
+                        let cg = context.cgContext
+                        cg.saveGState()
+                        cg.clip(to: swatch)
+                        cg.translateBy(x: swatch.minX, y: swatch.minY)
+                        cg.setStrokeColor(UIColor(white: 0.43, alpha: 1).cgColor)
+                        cg.setLineWidth(0.6)
+                        cg.setLineCap(.round)
+                        cg.addPath(pattern.path(in: swatch.size, unit: 2.2).cgPath)
+                        cg.strokePath()
+                        cg.restoreGState()
+                    }
                     line(item.displayName, 52, y + 5, 132)
                     line(item.sizeText, 187, y + 5, 155, 10)
                     line(Fmt.kg(item.weightKg), 345, y + 5, 83)
