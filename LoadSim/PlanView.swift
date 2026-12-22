@@ -69,7 +69,7 @@ struct HomeView: View {
                 SavedPlansView { path = [.load] }
                     .environmentObject(store)
             }
-            .navigationTitle(tr("積付シミュレーター", "Load Simulator"))
+            .navigationTitle("Cargo Fit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
