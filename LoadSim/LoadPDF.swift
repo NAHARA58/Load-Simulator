@@ -2,26 +2,43 @@ import SwiftUI
 import SceneKit
 import UniformTypeIdentifiers
 
+private extension UTType {
+    static let loadWorkbook = UTType(filenameExtension: "xlsx") ?? UTType(importedAs: "org.openxmlformats.spreadsheetml.sheet")
+}
+
 struct PlanSaveMenu: View {
     @EnvironmentObject private var store: PlanStore
     let save: () -> Void
-    @State private var document: LoadPDF?
+    @State private var document: LoadDocument?
     @State private var exporting = false
-    @State private var sharedPDF: SharedPDF?
+    @State private var sharedFile: SharedPlanFile?
     @State private var errorMessage: String?
 
-    private func preparePDF(share: Bool) {
-        do {
-            let pdf = LoadPDF(store: store)
-            if share {
-                sharedPDF = try SharedPDF(data: pdf.data)
-            } else {
-                document = pdf
-                exporting = true
+    @State private var generating = false
+    @State private var excel = false
+
+    private func prepare(share: Bool, workbook: Bool = false) {
+        guard !generating else { return }
+        excel = workbook
+        generating = true
+        Task { @MainActor in
+            defer { generating = false }
+            do {
+                let file: LoadDocument
+                if workbook {
+                    file = try await LoadDocument.excel(store: store)
+                } else {
+                    file = LoadDocument(store: store)
+                }
+                if share {
+                    sharedFile = try SharedPlanFile(data: file.data, ext: workbook ? "xlsx" : "pdf")
+                } else {
+                    document = file
+                    exporting = true
+                }
+            } catch {
+                errorMessage = tr("ファイルを作成できませんでした", "Could not create file")
             }
-        } catch {
-            errorMessage = share ? tr("PDFを共有できませんでした", "Could not share PDF")
-                                 : tr("PDFを保存できませんでした", "Could not save PDF")
         }
     }
 
@@ -30,25 +47,34 @@ struct PlanSaveMenu: View {
             Button(action: save) {
                 Label(tr("積付状態を保存", "Save this plan"), systemImage: "tray.and.arrow.down")
             }
-            Button { preparePDF(share: true) } label: {
+            Button { prepare(share: true) } label: {
                 Label(tr("PDFを共有", "Share PDF"), systemImage: "square.and.arrow.up")
             }
-            Button { preparePDF(share: false) } label: {
+            Button { prepare(share: false) } label: {
                 Label(tr("PDFを書き出す", "Export PDF"), systemImage: "doc.richtext")
             }
+            Divider()
+            Button { prepare(share: true, workbook: true) } label: {
+                Label(tr("Excelを共有", "Share Excel"), systemImage: "square.and.arrow.up")
+            }
+            Button { prepare(share: false, workbook: true) } label: {
+                Label(tr("Excelを書き出す", "Export Excel"), systemImage: "tablecells")
+            }
         } label: {
-            Image(systemName: "square.and.arrow.down")
+            if generating { ProgressView() }
+            else { Image(systemName: "square.and.arrow.down") }
         }
-        .accessibilityLabel(tr("保存・PDF共有", "Save or share PDF"))
-        .fileExporter(isPresented: $exporting, document: document, contentType: .pdf,
+        .disabled(generating)
+        .accessibilityLabel(tr("保存・PDF・Excel共有", "Save or share PDF or Excel"))
+        .fileExporter(isPresented: $exporting, document: document, contentType: excel ? .loadWorkbook : .pdf,
                       defaultFilename: tr("積付図", "Load plan")) { result in
-            if case .failure = result { errorMessage = tr("PDFを保存できませんでした", "Could not save PDF") }
+            if case .failure = result { errorMessage = tr("ファイルを保存できませんでした", "Could not save file") }
             document = nil
         }
-        .sheet(item: $sharedPDF) { file in
-            PDFShareSheet(file: file) { error in
-                sharedPDF = nil
-                if error != nil { errorMessage = tr("PDFを共有できませんでした", "Could not share PDF") }
+        .sheet(item: $sharedFile) { file in
+            PlanShareSheet(file: file) { error in
+                sharedFile = nil
+                if error != nil { errorMessage = tr("ファイルを共有できませんでした", "Could not share file") }
             }
         }
         .alert(errorMessage ?? "", isPresented: Binding(
@@ -60,12 +86,12 @@ struct PlanSaveMenu: View {
 }
 
 /// 共有先がファイル名と形式を認識できるよう、共有中だけ専用の一時ファイルを保持。
-private final class SharedPDF: Identifiable {
+private final class SharedPlanFile: Identifiable {
     let url: URL
 
-    init(data: Data) throws {
+    init(data: Data, ext: String) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        url = directory.appendingPathComponent(tr("積付図.pdf", "Load plan.pdf"))
+        url = directory.appendingPathComponent(tr("積付図", "Load plan")).appendingPathExtension(ext)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         do {
             try data.write(to: url, options: .atomic)
@@ -80,8 +106,8 @@ private final class SharedPDF: Identifiable {
     }
 }
 
-private struct PDFShareSheet: UIViewControllerRepresentable {
-    let file: SharedPDF
+private struct PlanShareSheet: UIViewControllerRepresentable {
+    let file: SharedPlanFile
     let finish: (Error?) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -95,9 +121,59 @@ private struct PDFShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-private struct LoadPDF: FileDocument {
-    static var readableContentTypes: [UTType] { [.pdf] }
+private struct LoadDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.pdf, .loadWorkbook] }
     let data: Data
+
+    private init(data: Data) { self.data = data }
+
+    @MainActor
+    static func excel(store: PlanStore) async throws -> LoadDocument {
+        let cargo = store.cargo
+        let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
+        let units = [LoadUnit(container: store.container, placed: store.inside)] + store.extras
+        let length = DisplayUnits.Quantity.length
+        let weight = DisplayUnits.Quantity.weight
+        let volume = DisplayUnits.Quantity.volume
+        func items(_ counts: [UUID: Int]) -> [LoadExcel.Item] {
+            cargo.compactMap { t in
+                guard let n = counts[t.id], n > 0 else { return nil }
+                var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+                t.uiColor.getRed(&red, green: &green, blue: &blue, alpha: nil)
+                let rgb = (UInt32(red * 255) << 16) | (UInt32(green * 255) << 8) | UInt32(blue * 255)
+                return LoadExcel.Item(name: t.displayName,
+                    length: length.display(t.lengthMM), width: length.display(t.widthMM),
+                    height: length.display(t.heightMM), weight: weight.display(t.weightKg),
+                    volume: volume.display(t.unitVolumeM3), quantity: n, color: rgb,
+                    round: t.packingShape == .cylinder)
+            }
+        }
+        var remaining = types.mapValues { $0.quantity }
+        let details = units.map { unit -> LoadExcel.Unit in
+            let c = unit.container
+            var counts: [UUID: Int] = [:]
+            for p in unit.placed {
+                counts[p.typeID, default: 0] += 1
+                remaining[p.typeID, default: 0] -= 1
+            }
+            return LoadExcel.Unit(name: c.name, size: c.sizeText, capacity: weight.display(c.maxLoadKg),
+                                  volume: volume.display(c.volumeM3), items: items(counts))
+        }
+        let workbook = LoadExcel(units: details, unloaded: items(remaining), kinds: cargo.count,
+                                 lengthSymbol: length.symbol, weightSymbol: weight.symbol, volumeSymbol: volume.symbol)
+        let renderer = SceneController()
+        let bytes = try await workbook.data { index in
+            try autoreleasepool {
+                try renderer.pdfViews(for: units[index], types: types).reversed().map { image in
+                    guard let cg = image.cgImage, let png = UIImage(cgImage: cg).pngData() else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    return png
+                }
+            }
+        }
+        return LoadDocument(data: bytes)
+    }
 
     init(configuration: ReadConfiguration) throws {
         guard let bytes = configuration.file.regularFileContents else {

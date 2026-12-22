@@ -1,0 +1,202 @@
+import Foundation
+import libxlsxwriter
+
+/// シート名・式はアプリ内で生成する。ユーザー入力は必ず文字列セルに書く。
+struct LoadExcel {
+    struct Item {
+        let name: String
+        let length, width, height, weight, volume: Double
+        let quantity: Int
+        let color: UInt32
+        let round: Bool
+    }
+
+    struct Unit {
+        let name, size: String
+        let capacity, volume: Double
+        let items: [Item]
+    }
+
+    let units: [Unit]
+    let unloaded: [Item]
+    let kinds: Int
+    let lengthSymbol, weightSymbol, volumeSymbol: String
+
+    private typealias Sheet = UnsafeMutablePointer<lxw_worksheet>
+    private typealias Style = UnsafeMutablePointer<lxw_format>
+
+    @MainActor
+    func data(images: (Int) throws -> [Data]) async throws -> Data {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("xlsx")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let failure = CocoaError(.fileWriteUnknown)
+        let workbook = file.deletingLastPathComponent().path.withCString { dir in
+            var options = lxw_workbook_options()
+            options.tmpdir = dir
+            return workbook_new_opt(file.path, &options)
+        }
+        guard let book = workbook else { throw failure }
+        var closed = false
+        defer { if !closed { lxw_workbook_free(book) } }
+        func check(_ code: lxw_error) throws {
+            guard code == LXW_NO_ERROR else { throw failure }
+        }
+        func style(_ bg: UInt32? = nil, bold: Bool = false, number: String? = nil) throws -> Style {
+            guard let f = workbook_add_format(book) else { throw failure }
+            if let bg { format_set_bg_color(f, bg) }
+            if bold { format_set_bold(f) }
+            if let number { format_set_num_format(f, number) }
+            format_set_align(f, UInt8(LXW_ALIGN_VERTICAL_CENTER.rawValue))
+            return f
+        }
+        let title = try style(0x122C43, bold: true)
+        format_set_font_color(title, 0xFFFFFF)
+        format_set_font_size(title, 14)
+        let header = try style(0xDDEFFA, bold: true)
+        let total = try style(0xE4F5ED, bold: true)
+        let decimal = try style(number: "#,##0.0#####")
+        let percent = try style(number: "0.0%")
+        var colors: [UInt32: Style] = [:]
+        func sheet(_ name: String, _ widths: [UInt32]) throws -> Sheet {
+            guard let s = workbook_add_worksheet(book, name) else { throw failure }
+            for (i, width) in widths.enumerated() {
+                try check(worksheet_set_column_pixels(s, UInt16(i), UInt16(i), width, nil))
+            }
+            worksheet_set_landscape(s)
+            worksheet_fit_to_pages(s, 1, 0)
+            worksheet_set_default_row(s, 21, 0)
+            return s
+        }
+        func text(_ s: Sheet, _ r: UInt32, _ c: UInt16, _ value: String, _ f: Style? = nil) throws {
+            try check(worksheet_write_string(s, r, c, value, f))
+        }
+        func number(_ s: Sheet, _ r: UInt32, _ c: UInt16, _ value: Double,
+                    _ f: Style? = nil, _ formula: String? = nil) throws {
+            if let formula {
+                try check(worksheet_write_formula_num(s, r, c, formula, f, value))
+            } else {
+                try check(worksheet_write_number(s, r, c, value, f))
+            }
+        }
+        func heading(_ s: Sheet, _ r: UInt32, _ name: String) throws {
+            try check(worksheet_set_row(s, r, 30, nil))
+            try check(worksheet_merge_range(s, r, 0, r, 7, name, title))
+        }
+        func labels(_ s: Sheet, _ r: UInt32, _ values: [String]) throws {
+            for (i, value) in values.enumerated() { try text(s, r, UInt16(i), value, header) }
+        }
+        let qty = tr("個数", "Qty")
+        let weight = tr("重量", "Weight") + " (" + weightSymbol + ")"
+        let volume = tr("容積", "Volume") + " (" + volumeSymbol + ")"
+        let sum = tr("合計", "Total")
+        let summary = try sheet(tr("積み付け集計", "Summary"), [245, 100, 110, 126, 130, 106, 130, 110])
+        try heading(summary, 0, tr("積み付け集計", "Load summary"))
+        try labels(summary, 1, [tr("輸送機器数", "Units"), tr("種類", "Types"), tr("総個数", "All items"),
+                                tr("積載済み", "Loaded"), tr("未積載", "Unloaded"), "", "", ""])
+        try number(summary, 2, 0, Double(units.count))
+        try number(summary, 2, 1, Double(kinds))
+        try labels(summary, 4, [tr("輸送機器", "Transport"), tr("明細", "Sheet"), qty, weight,
+                                tr("積載上限", "Max load") + " (" + weightSymbol + ")",
+                                tr("重量率", "Load %"), volume, tr("容積率", "Volume %")])
+        worksheet_freeze_panes(summary, 5, 1)
+
+        // 戻り値は合計の行番号（Excelの式で使う1始まり）と、再計算前の表示値。
+        func table(_ s: Sheet, _ row: UInt32, _ items: [Item]) throws -> (row: UInt32, values: [Double]) {
+            let suffix = " (" + lengthSymbol + ")"
+            try labels(s, row, [tr("荷物", "Cargo"), tr("長さ / 径", "L / Dia.") + suffix,
+                                tr("幅", "Width") + suffix, tr("高さ", "Height") + suffix,
+                                tr("単重", "Each") + " (" + weightSymbol + ")", qty, weight, volume])
+            var values = [0.0, 0.0, 0.0]
+            var r = row + 1
+            for item in items {
+                if colors[item.color] == nil {
+                    let f = try style(item.color, number: "@")
+                    format_set_text_wrap(f)
+                    colors[item.color] = f
+                }
+                try text(s, r, 0, item.name, colors[item.color])
+                try number(s, r, 1, item.length, decimal)
+                if !item.round { try number(s, r, 2, item.width, decimal) }
+                try number(s, r, 3, item.height, decimal)
+                try number(s, r, 4, item.weight, decimal)
+                let n = Double(item.quantity)
+                let lineWeight = n * item.weight
+                let lineVolume = n * item.volume
+                try number(s, r, 5, n)
+                let j = r + 1
+                try number(s, r, 6, lineWeight, decimal, "=E\(j)*F\(j)")
+                let base = item.round ? "PI()*(B\(j)/2)^2" : "B\(j)*C\(j)"
+                let divisor = lengthSymbol == "in" ? 1728 : 1_000_000_000
+                try number(s, r, 7, lineVolume, decimal, "=\(base)*D\(j)*F\(j)/\(divisor)")
+                values[0] += n
+                values[1] += lineWeight
+                values[2] += lineVolume
+                r += 1
+            }
+            try text(s, r, 0, sum, total)
+            for (i, col) in ["F", "G", "H"].enumerated() {
+                let formula = items.isEmpty ? nil : "=SUM(\(col)\(row+2):\(col)\(r))"
+                try number(s, r, UInt16(5+i), values[i], i == 0 ? total : decimal, formula)
+            }
+            return (r+1, values)
+        }
+
+        var sums = [0.0, 0.0, 0.0]
+        var capacity = 0.0, space = 0.0
+        for (i, unit) in units.enumerated() {
+            await Task.yield()
+            try Task.checkCancellation()
+            let name = "Load \(i+1)"
+            let s = try sheet(name, [245, 112, 92, 110, 120, 86, 140, 140])
+            try heading(s, 0, "\(i+1)   " + unit.name)
+            try check(worksheet_merge_range(s, 1, 0, 1, 7, unit.size, header))
+            try check(worksheet_set_row_pixels(s, 2, 275, nil))
+            let views = try images(i)
+            guard views.count == 3 else { throw failure }
+            for (index, bytes) in views.enumerated() {
+                let col: UInt16 = [0, 2, 5][index]
+                var options = lxw_image_options()
+                options.x_offset = 6
+                options.y_offset = 6
+                options.x_scale = 0.25
+                options.y_scale = 0.25
+                try bytes.withUnsafeBytes { buffer in
+                    try check(worksheet_insert_image_buffer_opt(s, 2, col,
+                        buffer.bindMemory(to: UInt8.self).baseAddress, bytes.count, &options))
+                }
+            }
+            let result = try table(s, 3, unit.items)
+            let r = UInt32(i + 5)
+            try text(summary, r, 0, unit.name)
+            try text(summary, r, 1, name)
+            for (j, col) in ["F", "G", "H"].enumerated() {
+                let dest: UInt16 = [2, 3, 6][j]
+                sums[j] += result.values[j]
+                try number(summary, r, dest, result.values[j], j == 0 ? nil : decimal, "='\(name)'!\(col)\(result.row)")
+            }
+            capacity += unit.capacity
+            space += unit.volume
+            try number(summary, r, 4, unit.capacity, decimal)
+            try number(summary, r, 5, unit.capacity > 0 ? result.values[1]/unit.capacity : 0,
+                       percent, "=IFERROR(D\(r+1)/E\(r+1),0)")
+            try number(summary, r, 7, unit.volume > 0 ? result.values[2]/unit.volume : 0,
+                       percent, "=IFERROR(G\(r+1)/\(unit.volume),0)")
+        }
+        let last = UInt32(units.count + 5)
+        try text(summary, last, 0, sum, total)
+        for (col, letter, value) in [(2,"C",sums[0]), (3,"D",sums[1]), (4,"E",capacity), (6,"G",sums[2])] {
+            try number(summary, last, UInt16(col), value, col == 2 ? total : decimal, "=SUM(\(letter)6:\(letter)\(last))")
+        }
+        try number(summary, last, 5, capacity > 0 ? sums[1]/capacity : 0, percent, "=IFERROR(D\(last+1)/E\(last+1),0)")
+        try number(summary, last, 7, space > 0 ? sums[2]/space : 0, percent, "=IFERROR(G\(last+1)/\(space),0)")
+        try heading(summary, last+2, tr("未積載の荷物", "Unloaded cargo"))
+        let rest = try table(summary, last+3, unloaded)
+        try number(summary, 2, 2, sums[0]+rest.values[0], total, "=D3+E3")
+        try number(summary, 2, 3, sums[0], nil, "=C\(last+1)")
+        try number(summary, 2, 4, rest.values[0], nil, "=F\(rest.row)")
+        closed = true
+        try check(workbook_close(book))
+        return try Data(contentsOf: file)
+    }
+}

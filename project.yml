@@ -3,11 +3,17 @@ options:
   bundleIdPrefix: com.nahara
   deploymentTarget:
     iOS: "17.0"
+packages:
+  libxlsxwriter:
+    url: https://github.com/jmcnamara/libxlsxwriter.git
+    revision: 282500e0b792d2f8d26d21e75c077ee9a102db60
 targets:
   LoadSim:
     type: application
     platform: iOS
     sources: [LoadSim]
+    dependencies:
+      - package: libxlsxwriter
     scheme: {}
     info:
       path: LoadSim/Info.plist
