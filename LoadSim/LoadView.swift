@@ -34,7 +34,12 @@ struct LoadView: View {
     @State private var editingSize: SizeField?
     @State private var sizeInput = ""
 
-    struct ExtraNeed: Equatable {
+    private struct ExtraNeed {
+        // 見積もり時の配置は、入力と積み方が一致する間だけ再利用する。
+        let plan: PlanStore.Snapshot
+        let mode: PackMode
+        let options: PackOptions
+        let prepared: [LoadUnit]
         var leftover: Int
         var units: Int
         /// 1台に1個も入らない荷物がある
@@ -732,7 +737,18 @@ struct LoadView: View {
     }
 
     /// 同じ輸送機器を、全部積めるまで足していく
+    private var matchingExtras: [LoadUnit]? {
+        guard let extra, extra.mode == PackMode.saved, extra.options == PackOptions.saved,
+              extra.plan == store.snapshot else { return nil }
+        return extra.prepared
+    }
+
     private func addSameUnits() {
+        if let cached = matchingExtras, !cached.isEmpty {
+            extra = nil
+            finishAdditionalLoad(cached)
+            return
+        }
         let spec = store.container
         let types = self.types
         let left = leftoverCargo()
@@ -769,6 +785,11 @@ struct LoadView: View {
 
     /// 選んだ輸送機器を1つ足して、残りを積む
     private func addUnit(_ spec: ContainerSpec) {
+        if spec == store.container, let first = matchingExtras?.first {
+            extra = nil
+            finishAdditionalLoad([first])
+            return
+        }
         let types = self.types
         let left = leftoverCargo()
         let before = store.snapshot
@@ -828,15 +849,20 @@ struct LoadView: View {
             var remaining = pending(counts)
             guard !remaining.isEmpty else { return nil }
             var units = 0
+            var prepared: [LoadUnit] = []
             while !remaining.isEmpty && units < 99 {
                 if Task.isCancelled { return nil }
                 let placed = packer.pack(remaining).placed
                 if placed.isEmpty { break }
+                if prepared.count < 50 {
+                    prepared.append(LoadUnit(container: plan.container, placed: placed))
+                }
                 for p in placed { counts[p.typeID, default: 0] -= 1 }
                 remaining = pending(counts)
                 units += 1
             }
-            return ExtraNeed(leftover: count, units: units, impossible: !remaining.isEmpty,
+            return ExtraNeed(plan: plan, mode: packer.mode, options: packer.options, prepared: prepared,
+                             leftover: count, units: units, impossible: !remaining.isEmpty,
                              weightLimited: overweight)
         }
         let result = await withTaskCancellationHandler {

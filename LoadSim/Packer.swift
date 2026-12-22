@@ -110,7 +110,10 @@ struct Packer {
         // 重心の計算用（重さ × 中心位置の合計）
         var momentX = base.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.x + $1.dx / 2) }
         var momentY = base.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.y + $1.dy / 2) }
+        // 接触面積を比較する探索だけは、同点時の判定のため元の追加順を維持する。
+        let clustered = options.groupByType && mode == .wall && container.category != .pallet
         var points = Self.initialPoints(placed)
+        if !clustered { points.sort { score($0) < score($1) } }
         var unplaced: [UUID: Int] = [:]
         // 近くの荷物だけを調べるための升目（荷物が多いときの計算を速くする）
         let grid = SpatialGrid(cell: max(100, min(L, W) / 12))
@@ -118,7 +121,11 @@ struct Packer {
 
         for t in order {
             // 種類ごとに積む：同じ種類どうしが面で接してひとかたまりになる場所を優先する
-            var same: [Placed] = placed.filter { $0.typeID == t.id }
+            let dims = t.orientations
+            var bounds = TypeBounds()
+            if options.groupByType {
+                for p in placed where p.typeID == t.id { bounds.include(p) }
+            }
             let already = base.filter { $0.typeID == t.id }.count
             var left = max(0, t.quantity - already)
             // この種類がもう入らないと分かった候補点（ぶつかる・はみ出す）。荷物は増える一方なので二度と試さない
@@ -130,24 +137,29 @@ struct Packer {
                 if mode == .flat || container.category == .pallet {
                     // パレットはどちらの積み方でも、同じ段で隙間なく（周りの荷物やパレットの端にぴったり）並べる
                     // 平らに積む：高さをそろえるのが最優先。そのうえで種類ごとにまとめる
-                    spot = findBalancedSpot(t, grid: grid, points: points,
+                    spot = findBalancedSpot(t, dims: dims, grid: grid, points: points,
                                             weight: weight, momentX: momentX, momentY: momentY, dead: &dead,
-                                            same: options.groupByType ? same : nil)
+                                            hasSame: !bounds.empty)
                 } else {
-                    if options.groupByType, !same.isEmpty {
-                        spot = clusterSpot(t, grid: grid, points: points, same: same)
+                    if !bounds.empty {
+                        spot = clusterSpot(t, dims: dims, grid: grid, points: points, bounds: bounds, dead: &dead)
                     }
-                    if spot == nil { spot = findSpot(t, grid: grid, points: points, dead: &dead) }
+                    if spot == nil {
+                        let ordered = clustered ? points.sorted { score($0) < score($1) } : points
+                        spot = findSpot(t, dims: dims, grid: grid, points: ordered, dead: &dead)
+                    }
                 }
-                guard let p = spot else { break }
-                same.append(p)
+                guard var p = spot else { break }
+                // 候補には一時IDを使い、採用した荷物だけに一意なIDを発行する。
+                p.id = UUID()
+                if options.groupByType { bounds.include(p) }
                 placed.append(p)
                 grid.add(p)
                 weight += t.weightKg
                 momentX += t.weightKg * (p.x + p.dx / 2)
                 momentY += t.weightKg * (p.y + p.dy / 2)
                 left -= 1
-                addPoints(after: p, to: &points, grid: grid)
+                addPoints(after: p, to: &points, grid: grid, ordered: !clustered)
             }
             if left > 0 { unplaced[t.id] = left }
         }
@@ -224,7 +236,10 @@ struct Packer {
         var dead = Set<SIMD3<Double>>()
         let grid = SpatialGrid(cell: max(100, min(L, W) / 12))
         for p in placed { grid.add(p) }
-        return findSpot(t, grid: grid, points: Self.initialPoints(placed), dead: &dead)
+        let points = Self.initialPoints(placed).sorted { score($0) < score($1) }
+        guard var item = findSpot(t, dims: t.orientations, grid: grid, points: points, dead: &dead) else { return nil }
+        item.id = UUID()
+        return item
     }
 
     // MARK: - 候補点
@@ -237,7 +252,7 @@ struct Packer {
         return pts
     }
 
-    private func addPoints(after p: Placed, to points: inout [SIMD3<Double>], grid: SpatialGrid) {
+    private func addPoints(after p: Placed, to points: inout [SIMD3<Double>], grid: SpatialGrid, ordered: Bool) {
         var new: [SIMD3<Double>] = [[p.maxX, p.y, p.z], [p.x, p.maxY, p.z]]
         if types[p.typeID]?.stackable ?? true { new.append([p.x, p.y, p.maxZ]) }
         // 床や下の荷物の上に「落とした」位置も候補にする（浮いた角を減らす）
@@ -249,7 +264,15 @@ struct Packer {
         for q in new where q.x < L - 1 && q.y < W - 1 && q.z < H - 1 {
             // すでに荷物の中に入っている点は捨てる
             if grid.near(q.x - 1, q.y - 1, q.x + 1, q.y + 1).contains(where: { $0.x - 0.5 < q.x && q.x < $0.maxX - 0.5 && $0.y - 0.5 < q.y && q.y < $0.maxY - 0.5 && $0.z - 0.5 < q.z && q.z < $0.maxZ - 0.5 }) { continue }
-            if !points.contains(q) { points.append(q) }
+            if ordered {
+                var lo = 0, hi = points.count
+                let key = score(q)
+                while lo < hi {
+                    let mid = (lo + hi) / 2
+                    if score(points[mid]) < key { lo = mid + 1 } else { hi = mid }
+                }
+                if lo == points.count || points[lo] != q { points.insert(q, at: lo) }
+            } else if !points.contains(q) { points.append(q) }
         }
     }
 
@@ -270,26 +293,21 @@ struct Packer {
     }
 
     /// 一番低い段の置ける場所の中から、全体の重心が真ん中に一番近づく場所を選ぶ
-    private func findBalancedSpot(_ t: CargoType, grid: SpatialGrid, points: [SIMD3<Double>],
+    private func findBalancedSpot(_ t: CargoType, dims: [SIMD3<Double>], grid: SpatialGrid, points: [SIMD3<Double>],
                                   weight: Double, momentX: Double, momentY: Double,
-                                  dead: inout Set<SIMD3<Double>>, same: [Placed]? = nil) -> Placed? {
-        let sorted = points.sorted { a, b in
-            if a.z != b.z { return a.z < b.z }
-            if a.x != b.x { return a.x < b.x }
-            return a.y < b.y
-        }
-        let dims = t.orientations
+                                  dead: inout Set<SIMD3<Double>>, hasSame: Bool) -> Placed? {
         let cx = L / 2, cy = W / 2
         let total = weight + t.weightKg
         // 候補（置き方, 重心のずれ, 周りとの接し具合, 同じ種類と接する面積）
         var cands: [(Placed, Double, Double, Double)] = []
-        let preferTouch = container.category == .pallet && same?.isEmpty == false
+        let preferTouch = container.category == .pallet && hasSame
         var level: Double?
-        for pt in sorted where !dead.contains(pt) {
+        for pt in points where !dead.contains(pt) {
             if let lv = level, pt.z > lv + 0.5 { break }   // 一段上の候補までは見ない
             var allBlocked = true
             for d in dims {
-                let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                let c = Placed(id: t.id, typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                if c.maxX > L + 0.5 || c.maxY > W + 0.5 || c.maxZ > H + 0.5 { continue }
                 let local = grid.near(c.x, c.y, c.maxX, c.maxY)
                 if blocked(c, placed: local) { continue }
                 allBlocked = false
@@ -299,16 +317,15 @@ struct Packer {
                 let gy = total > 0 ? (momentY + t.weightKg * (c.y + c.dy / 2)) / total : c.y + c.dy / 2
                 // 重心のずれ（入れ物の大きさで割ってそろえる）
                 let dev = ((gx - cx) / L * (gx - cx) / L + (gy - cy) / W * (gy - cy) / W).squareRoot()
-                let sameArea = same.map { _ in
-                    sameFaceArea(c, grid.near(c.x - 1, c.y - 1, c.maxX + 1, c.maxY + 1).filter { $0.typeID == t.id })
-                } ?? 0
+                let neighbors = grid.near(c.x - 1, c.y - 1, c.maxX + 1, c.maxY + 1)
+                let sameArea = hasSame ? sameFaceArea(c, neighbors) : 0
                 // 同じ種類に接する候補が見つかるまでは、上の段も調べる。
                 if preferTouch && sameArea > 0 && level == nil {
                     cands.removeAll()
                     level = pt.z
                 }
                 if preferTouch && level != nil && sameArea == 0 { continue }
-                cands.append((c, dev, contact(c, grid: grid), sameArea))
+                cands.append((c, dev, contact(c, neighbors: neighbors), sameArea))
             }
             if allBlocked { dead.insert(pt) }
         }
@@ -319,7 +336,7 @@ struct Packer {
         // ② 重心のずれがほぼ同じ（種類ごとにまとめるときは大きさの5%以内、ふだんは2%以内）
         let bestDev = flat.map(\.1).min()!
         // パレットは隙間を作らないのを重心より優先（重心は最後にまとめて真ん中へ寄せる）
-        let ok = container.category == .pallet ? flat : flat.filter { $0.1 <= bestDev + (same == nil ? 0.02 : 0.05) }
+        let ok = container.category == .pallet ? flat : flat.filter { $0.1 <= bestDev + (options.groupByType ? 0.05 : 0.02) }
         // ③ 種類ごとにまとめるときは同じ種類と接する面積 → ④ 壁や周りの荷物によく接する（隙間を作らない）
         return ok.max { a, b in
             if abs(a.3 - b.3) > 1 { return a.3 < b.3 }
@@ -330,8 +347,8 @@ struct Packer {
     }
 
     /// 荷物の4つの側面のうち、壁やほかの荷物に接している長さの割合（0〜1）
-    private func contact(_ c: Placed, grid: SpatialGrid) -> Double {
-        let near = grid.near(c.x - 1, c.y - 1, c.maxX + 1, c.maxY + 1)
+    private func contact(_ c: Placed, neighbors: [Placed]) -> Double {
+        let near = neighbors
             .filter { $0.z < c.maxZ - 0.5 && c.z < $0.maxZ - 0.5 }
         func span(_ a0: Double, _ a1: Double, _ b0: Double, _ b1: Double) -> Double { max(0, min(a1, b1) - max(a0, b0)) }
         var touched = 0.0
@@ -370,19 +387,13 @@ struct Packer {
         return placed.map { var p = $0; p.x += sx; p.y += sy; return p }
     }
 
-    private func findSpot(_ t: CargoType, grid: SpatialGrid, points: [SIMD3<Double>],
+    private func findSpot(_ t: CargoType, dims: [SIMD3<Double>], grid: SpatialGrid, points: [SIMD3<Double>],
                           dead: inout Set<SIMD3<Double>>) -> Placed? {
-        let sorted = points.sorted { a, b in
-            let sa = score(a), sb = score(b)
-            if sa.0 != sb.0 { return sa.0 < sb.0 }
-            if sa.1 != sb.1 { return sa.1 < sb.1 }
-            return sa.2 < sb.2
-        }
-        let dims = t.orientations
-        for pt in sorted where !dead.contains(pt) {
+        for pt in points where !dead.contains(pt) {
             var allBlocked = true
             for d in dims {
-                let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                let c = Placed(id: t.id, typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                if c.maxX > L + 0.5 || c.maxY > W + 0.5 || c.maxZ > H + 0.5 { continue }
                 let local = grid.near(c.x, c.y, c.maxX, c.maxY)
                 if blocked(c, placed: local) { continue }
                 allBlocked = false
@@ -394,25 +405,36 @@ struct Packer {
         return nil
     }
 
+    private struct TypeBounds {
+        var low = SIMD3<Double>(repeating: .infinity)
+        var high = SIMD3<Double>(repeating: -.infinity)
+        var empty: Bool { low.x == .infinity }
+        mutating func include(_ p: Placed) {
+            low = [min(low.x, p.x), min(low.y, p.y), min(low.z, p.z)]
+            high = [max(high.x, p.maxX), max(high.y, p.maxY), max(high.z, p.maxZ)]
+        }
+    }
+
     /// 種類ごとに積む：同じ種類の荷物と接する面積がいちばん大きい置き場所（隙間も埋める）。
     /// 同じ種類に接する場所がなければ nil（いつもの置き方に任せる）
-    private func clusterSpot(_ t: CargoType, grid: SpatialGrid, points: [SIMD3<Double>], same: [Placed]) -> Placed? {
-        let dims = t.orientations
+    private func clusterSpot(_ t: CargoType, dims: [SIMD3<Double>], grid: SpatialGrid, points: [SIMD3<Double>], bounds: TypeBounds,
+                             dead: inout Set<SIMD3<Double>>) -> Placed? {
         let reach = dims.map { max($0.x, $0.y, $0.z) }.max() ?? 0
-        // 同じ種類のかたまりのまわりの候補点だけを見る
-        let minX = same.map(\.x).min()! - reach, maxX = same.map(\.maxX).max()! + reach
-        let minY = same.map(\.y).min()! - reach, maxY = same.map(\.maxY).max()! + reach
-        let minZ = same.map(\.z).min()! - reach, maxZ = same.map(\.maxZ).max()! + reach
-        let near = points.filter { $0.x >= minX && $0.x <= maxX && $0.y >= minY && $0.y <= maxY && $0.z >= minZ && $0.z <= maxZ }
+        let low = bounds.low - reach, high = bounds.high + reach
         var best: Placed?
         var bestArea = 0.0
         var bestKey = (Double.infinity, Double.infinity, Double.infinity)
-        for pt in near {
+        for pt in points where pt.x >= low.x && pt.x <= high.x && pt.y >= low.y && pt.y <= high.y
+            && pt.z >= low.z && pt.z <= high.z && !dead.contains(pt) {
+            var allBlocked = true
             for d in dims {
-                let c = Placed(typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                let c = Placed(id: t.id, typeID: t.id, x: pt.x, y: pt.y, z: pt.z, dx: d.x, dy: d.y, dz: d.z)
+                if c.maxX > L + 0.5 || c.maxY > W + 0.5 || c.maxZ > H + 0.5 { continue }
                 let local = grid.near(c.x - 1, c.y - 1, c.maxX + 1, c.maxY + 1)
-                if blocked(c, placed: local) || !supported(c, placed: local) { continue }
-                let area = sameFaceArea(c, local.filter { $0.typeID == t.id })
+                if blocked(c, placed: local) { continue }
+                allBlocked = false
+                guard supported(c, placed: local) else { continue }
+                let area = sameFaceArea(c, local)
                 guard area > 0 else { continue }
                 // 接する面積が大きい順。同じなら低い・奥・左を優先（隙間を下から埋める）
                 let key = (c.z, c.x, c.y)
@@ -420,6 +442,7 @@ struct Packer {
                     best = c; bestArea = area; bestKey = key
                 }
             }
+            if allBlocked { dead.insert(pt) }
         }
         return best
     }
@@ -428,7 +451,7 @@ struct Packer {
     private func sameFaceArea(_ c: Placed, _ others: [Placed]) -> Double {
         func ov(_ a0: Double, _ a1: Double, _ b0: Double, _ b1: Double) -> Double { max(0, min(a1, b1) - max(a0, b0)) }
         var a = 0.0
-        for o in others {
+        for o in others where o.typeID == c.typeID {
             if abs(o.maxX - c.x) < 0.5 || abs(c.maxX - o.x) < 0.5 { a += ov(c.y, c.maxY, o.y, o.maxY) * ov(c.z, c.maxZ, o.z, o.maxZ) }
             if abs(o.maxY - c.y) < 0.5 || abs(c.maxY - o.y) < 0.5 { a += ov(c.x, c.maxX, o.x, o.maxX) * ov(c.z, c.maxZ, o.z, o.maxZ) }
             if abs(o.maxZ - c.z) < 0.5 || abs(c.maxZ - o.z) < 0.5 { a += ov(c.x, c.maxX, o.x, o.maxX) * ov(c.y, c.maxY, o.y, o.maxY) }
