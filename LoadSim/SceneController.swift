@@ -18,6 +18,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         didSet {
             selection = []
             containerSelected = false
+            if visibleCargoID != oldValue, let store {
+                refreshContacts(store, in: nil)
+                for unit in store.extras { refreshContacts(store, in: unit.id) }
+            }
         }
     }
 
@@ -44,6 +48,30 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private let scene = SCNScene()
     private let containerRoot = SCNNode()
     private let cargoRoot = SCNNode()
+    private let contacts = ContactLayer()
+    private var extraContacts: [UUID: ContactLayer] = [:]
+
+    private func finishes(_ cargo: [CargoType]) -> [UUID: ContactShadows.Finish] {
+        var result: [UUID: ContactShadows.Finish] = [:]
+        for type in cargo where type.parts == nil && !isFilteredOut(type.id) {
+            result[type.id] = .init(hue: type.hue, round: type.packingShape == .cylinder)
+        }
+        return result
+    }
+
+    private func refreshContacts(_ store: PlanStore, in unit: UUID?, excluding ids: Set<UUID> = []) {
+        let layer: ContactLayer
+        if let unit {
+            guard let current = extraContacts[unit] else { return }
+            layer = current
+        } else {
+            layer = contacts
+        }
+        let items = store.items(in: unit)
+        layer.node.simdPosition = origin
+        layer.update(ids.isEmpty ? items : items.filter { !ids.contains($0.id) }, finishes: finishes(store.cargo))
+    }
+
     /// ドラッグ中に「離したらここに置かれる」場所を見せる半透明の影
     private let ghostRoot = SCNNode()
     /// ドラッグ中の吸い付き先の候補（荷物の左手前の角の x, y）
@@ -148,6 +176,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         buildContainer(unit.container)
         resetCamera()
         cargoRoot.childNodes.forEach { $0.removeFromParentNode() }
+        contacts.node.simdPosition = origin
+        contacts.update(unit.placed, finishes: finishes(Array(types.values)))
+        contacts.showSteps(0)
+        cargoRoot.addChildNode(contacts.node)
         visibleCount = 0
         previewNodes = unit.placed.map { p in
             guard let type = types[p.typeID] else { return SCNNode() }
@@ -165,6 +197,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         } else {
             for node in previewNodes[visibleCount..<count] { node.isHidden = false }
         }
+        contacts.showSteps(count)
         visibleCount = count
     }
 
@@ -558,6 +591,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     }
 
     private func buildExtraCargo(_ unit: LoadUnit, into root: SCNNode, store: PlanStore) {
+        if extraContacts[unit.id] == nil {
+            let layer = ContactLayer()
+            extraContacts[unit.id] = layer
+            root.addChildNode(layer.node)
+        }
+        refreshContacts(store, in: unit.id)
         for p in unit.placed {
             guard let type = store.type(p.typeID) else { continue }
             let node = makeNode(p, type: type)
@@ -585,6 +624,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         layoutExtras(store.extras)
         extraNodes.removeAll()
         extraRoots.removeAll()
+        extraContacts.removeAll()
         beds.removeAll()
         for (i, u) in store.extras.enumerated() {
             let c = u.container
@@ -729,8 +769,15 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         // セット全体の回転は親ノードで行い、中の荷物の位置と模様を一緒に回す。
         guard abs(p.dx - t.lengthMM) < 1, abs(p.dy - t.widthMM) < 1 else { return nil }
         let root = SCNNode()
+        var pieces: [Placed] = []
+        var paints: [UUID: ContactShadows.Finish] = [:]
         for part in parts {
             let x = part.x, y = part.y, dx = part.dx, dy = part.dy
+            if !part.deck {
+                let item = Placed(typeID: UUID(), x: x, y: y, z: part.z, dx: dx, dy: dy, dz: part.dz)
+                pieces.append(item)
+                paints[item.typeID] = .init(hue: part.hue, round: part.cylinder == true)
+            }
             if let size = part.modelSize, !part.deck {
                 let label = part.modelLabel ?? ""
                 let type = CargoType(name: label, shape: part.cylinder == true ? .cylinder : .box,
@@ -785,6 +832,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                                     Float((part.z + part.dz / 2 - p.dz / 2) / 1000),
                                     Float((y + dy / 2 - p.dy / 2) / 1000))
             root.addChildNode(c)
+        }
+        if pieces.count > 1 {
+            let layer = ContactLayer()
+            layer.update(pieces, finishes: paints)
+            layer.node.simdPosition = SIMD3(-Float(p.dx / 2000), -Float(p.dz / 2000), -Float(p.dy / 2000))
+            root.addChildNode(layer.node)
         }
         // 外形：うっすら透ける箱（形の欠けたところもタップで選べるように）
         let shell = SCNBox(width: CGFloat(p.dx / 1000), height: CGFloat(p.dz / 1000), length: CGFloat(p.dy / 1000), chamferRadius: 0)
@@ -872,6 +925,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private func buildCargo(_ store: PlanStore) {
         cargoRoot.childNodes.forEach { $0.removeFromParentNode() }
         nodes.removeAll()
+        refreshContacts(store, in: nil)
+        cargoRoot.addChildNode(contacts.node)
         for p in store.placed {
             guard let t = store.type(p.typeID) else { continue }
             let n = makeNode(p, type: t)
@@ -901,7 +956,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if n.geometry == nil {
                 let selected = selection.contains(id)
                 n.enumerateChildNodes { child, _ in
-                    guard let source = child.geometry, (source.name == "sel") != selected,
+                    guard child.categoryBitMask != 2, let source = child.geometry, (source.name == "sel") != selected,
                           let g = source.copy() as? SCNGeometry else { return }
                     g.materials = source.materials.map { original in
                         let m = (original.copy() as? SCNMaterial) ?? SCNMaterial()
@@ -1094,7 +1149,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     // MARK: - 操作
 
     private func hitCargo(at pt: CGPoint) -> UUID? {
-        let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue])
+        let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .categoryBitMask: 1])
         for h in hits {
             var n: SCNNode? = h.node
             while let c = n {
@@ -1187,6 +1242,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         drop = CargoDrop(store: store, bed: source, beds: beds, moving: moving)
         slots = buildSlots(dx: p.dx, dy: p.dy)
         for q in moving { (nodes[q.id] ?? extraNodes[q.id])?.isHidden = true }
+        refreshContacts(store, in: dragSource, excluding: selection)
         showGhost(moving, valid: true)
     }
 
@@ -1212,7 +1268,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     /// 指の下にある荷物の面か床の点（輸送機器の座標、mm）。つかんでいる荷物と壁・天井は無視する
     private func surfacePoint(_ pt: CGPoint, excluding ids: Set<UUID>) -> SIMD3<Double> {
-        let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue])
+        let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .categoryBitMask: 1])
         for h in hits {
             var n: SCNNode? = h.node
             var accept = false
@@ -1460,7 +1516,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     /// 指の下にある点（荷物・入れ物、なければ床の高さの面）
     private func worldPoint(at pt: CGPoint) -> SIMD3<Float>? {
-        if let h = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.closest.rawValue]).first {
+        if let h = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.closest.rawValue, .categoryBitMask: 1]).first {
             return h.simdWorldCoordinates
         }
         if let f = floorPoint(pt, planeY: 0) { return SIMD3<Float>(Float(f.x), Float(f.y), Float(f.z)) }
@@ -1613,6 +1669,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             groupCurrent = []
             dragOriginal = nil
             dragCurrent = nil
+            refreshContacts(store, in: dragSource)
             dragSource = nil
             drop = nil
             message = nil
