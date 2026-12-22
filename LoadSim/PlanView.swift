@@ -26,8 +26,7 @@ struct HomeView: View {
     @AppStorage(DisplayUnits.key) private var imperial = false
     @State private var page: TransportGroup = .truck
     @State private var path: [Route] = []
-    @State private var lastLoadCargo: [CargoType]?
-    @State private var visitedProposal = false
+    @State private var history = ForwardHistory()
     @State private var showSavedPlans = false
 
     var body: some View {
@@ -72,6 +71,11 @@ struct HomeView: View {
             .navigationTitle("Cargo Fit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let next = history.next {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ForwardButton { path.append(next) }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker(tr("単位", "Units"), selection: $imperial) {
@@ -99,23 +103,22 @@ struct HomeView: View {
                 case .picker(let g):
                     // 輸送機器を選んだら、荷物の入力へ進む（戻るとこの選択画面に戻る）
                     ContainerPicker(group: g, onPicked: { path.append(.cargo(.transportFirst)) }, pushed: true)
-                case .cargo(let flow): CargoListView(flow: flow, path: $path, lastLoadCargo: $lastLoadCargo, visitedProposal: $visitedProposal)
-                case .proposal: ProposalView(path: $path, lastLoadCargo: $lastLoadCargo)
+                        .toolbar {
+                            if history.next == .cargo(.transportFirst) {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    ForwardButton { path.append(.cargo(.transportFirst)) }
+                                }
+                            }
+                        }
+                case .cargo(let flow): CargoListView(flow: flow, path: $path, history: $history)
+                case .proposal: ProposalView(path: $path, history: $history)
                 case .load: LoadView()
                 }
             }
             .onAppear { page = TransportGroup.of(store.container.category) }
         }
         .onChange(of: path) { previous, current in
-            // 同じ荷物入力セッションの間だけ、戻った先から進めるようにする。
-            if !current.contains(.cargo(.cargoFirst)) && !current.contains(.cargo(.transportFirst)) {
-                visitedProposal = false
-                lastLoadCargo = nil
-            } else if previous.last == .load && current.last != .load {
-                lastLoadCargo = store.cargo
-            } else if previous.last == .proposal && current.last == .cargo(.cargoFirst) {
-                visitedProposal = true
-            }
+            history.update(from: previous, to: current, cargo: store.cargo, container: store.container)
         }
     }
 
@@ -295,21 +298,46 @@ enum CargoFlow: Hashable {
     case cargoFirst
 }
 
+private struct ForwardHistory {
+    private var routes: [Route] = []
+    private var cargo: [CargoType]?
+    private var container: ContainerSpec?
+    var next: Route? { routes.first }
+
+    mutating func update(from old: [Route], to new: [Route], cargo: [CargoType], container: ContainerSpec) {
+        if old.starts(with: new) {
+            // 長押しで複数画面を戻った場合も、通った順に進める。
+            routes.insert(contentsOf: old.dropFirst(new.count), at: 0)
+            if old.last == .load {
+                self.cargo = cargo
+                self.container = container
+            }
+        } else if let next, new == old + [next] {
+            routes.removeFirst()
+        } else {
+            self = ForwardHistory()
+        }
+    }
+
+    @MainActor func canResume(_ store: PlanStore) -> Bool {
+        cargo == store.cargo && container == store.container
+    }
+}
+
 private struct ForwardButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { Image(systemName: "chevron.forward") }
+        Button(action: action) { Image(systemName: "chevron.forward").foregroundStyle(.black) }
             .accessibilityLabel(tr("進む", "Forward"))
     }
 }
 
-struct CargoListView: View {
+private struct CargoListView: View {
     @EnvironmentObject var store: PlanStore
     let flow: CargoFlow
     @Binding var path: [Route]
-    @Binding var lastLoadCargo: [CargoType]?
-    @Binding var visitedProposal: Bool
+    @Binding var history: ForwardHistory
     @State private var confirmDeleteAll = false
     @State private var showPresets = false
     @State private var editingID: UUID?
@@ -452,12 +480,12 @@ struct CargoListView: View {
         }
         .navigationTitle(tr("荷物の入力", "Cargo"))
         .toolbar {
-            if flow == .cargoFirst ? visitedProposal : lastLoadCargo != nil {
+            if history.next != nil {
                 ToolbarItem(placement: .topBarLeading) {
                     ForwardButton {
                         if flow == .cargoFirst {
                             path.append(.proposal)
-                        } else if lastLoadCargo == store.cargo {
+                        } else if history.canResume(store) {
                             path.append(.load)
                         } else {
                             packAndShow()
@@ -548,10 +576,10 @@ struct CargoListView: View {
 
 // MARK: - 輸送機器の提案（荷物から始めたとき）
 
-struct ProposalView: View {
+private struct ProposalView: View {
     @EnvironmentObject var store: PlanStore
     @Binding var path: [Route]
-    @Binding var lastLoadCargo: [CargoType]?
+    @Binding var history: ForwardHistory
     /// 輸送機器ごとの「積めた個数」
     @State private var results: [String: Int] = [:]
     @State private var done = false
@@ -602,10 +630,10 @@ struct ProposalView: View {
         .themedList()
         .navigationTitle(tr("輸送機器の提案", "Suggested transport"))
         .toolbar {
-            if let lastLoadCargo {
+            if history.next == .load {
                 ToolbarItem(placement: .topBarLeading) {
                     ForwardButton {
-                        if lastLoadCargo == store.cargo {
+                        if history.canResume(store) {
                             path.append(.load)
                         } else {
                             use(store.container)
