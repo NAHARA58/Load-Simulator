@@ -5,6 +5,7 @@ import libxlsxwriter
 struct LoadExcel {
     struct Item {
         let name: String
+        let pattern: String
         let length, width, height, weight, volume: Double
         let quantity: Int
         let color: UInt32
@@ -81,7 +82,7 @@ struct LoadExcel {
         }
         func heading(_ s: Sheet, _ r: UInt32, _ name: String) throws {
             try check(worksheet_set_row(s, r, 30, nil))
-            try check(worksheet_merge_range(s, r, 0, r, 7, name, title))
+            try check(worksheet_merge_range(s, r, 0, r, 8, name, title))
         }
         func labels(_ s: Sheet, _ r: UInt32, _ values: [String]) throws {
             for (i, value) in values.enumerated() { try text(s, r, UInt16(i), value, header) }
@@ -90,7 +91,7 @@ struct LoadExcel {
         let weight = tr("重量", "Weight") + " (" + weightSymbol + ")"
         let volume = tr("容積", "Volume") + " (" + volumeSymbol + ")"
         let sum = tr("合計", "Total")
-        let summary = try sheet(tr("積み付け集計", "Summary"), [245, 100, 110, 126, 130, 106, 130, 110])
+        let summary = try sheet(tr("積み付け集計", "Summary"), [245, 100, 110, 126, 130, 106, 130, 110, 116])
         try heading(summary, 0, tr("積み付け集計", "Load summary"))
         try labels(summary, 1, [tr("輸送機器数", "Units"), tr("種類", "Types"), tr("総個数", "All items"),
                                 tr("積載済み", "Loaded"), tr("未積載", "Unloaded"), "", "", ""])
@@ -106,7 +107,7 @@ struct LoadExcel {
             let suffix = " (" + lengthSymbol + ")"
             try labels(s, row, [tr("荷物", "Cargo"), tr("長さ / 径", "L / Dia.") + suffix,
                                 tr("幅", "Width") + suffix, tr("高さ", "Height") + suffix,
-                                tr("単重", "Each") + " (" + weightSymbol + ")", qty, weight, volume])
+                                tr("単重", "Each") + " (" + weightSymbol + ")", qty, weight, volume, tr("模様", "Pattern")])
             var values = [0.0, 0.0, 0.0]
             var r = row + 1
             for item in items {
@@ -116,6 +117,7 @@ struct LoadExcel {
                     colors[item.color] = f
                 }
                 try text(s, r, 0, item.name, colors[item.color])
+                try text(s, r, 8, item.pattern, colors[item.color])
                 try number(s, r, 1, item.length, decimal)
                 if !item.round { try number(s, r, 2, item.width, decimal) }
                 try number(s, r, 3, item.height, decimal)
@@ -148,9 +150,9 @@ struct LoadExcel {
             await Task.yield()
             try Task.checkCancellation()
             let name = "Load \(i+1)"
-            let s = try sheet(name, [245, 112, 92, 110, 120, 86, 140, 140])
+            let s = try sheet(name, [245, 112, 92, 110, 120, 86, 140, 140, 116])
             try heading(s, 0, "\(i+1)   " + unit.name)
-            try check(worksheet_merge_range(s, 1, 0, 1, 7, unit.size, header))
+            try check(worksheet_merge_range(s, 1, 0, 1, 8, unit.size, header))
             try check(worksheet_set_row_pixels(s, 2, 275, nil))
             let views = try images(i)
             guard views.count == 3 else { throw failure }

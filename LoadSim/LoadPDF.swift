@@ -141,7 +141,7 @@ private struct LoadDocument: FileDocument {
                 var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
                 t.uiColor.getRed(&red, green: &green, blue: &blue, alpha: nil)
                 let rgb = (UInt32(red * 255) << 16) | (UInt32(green * 255) << 8) | UInt32(blue * 255)
-                return LoadExcel.Item(name: t.displayName,
+                return LoadExcel.Item(name: t.displayName, pattern: t.pattern?.title ?? tr("なし", "None"),
                     length: length.display(t.lengthMM), width: length.display(t.widthMM),
                     height: length.display(t.heightMM), weight: weight.display(t.weightKg),
                     volume: volume.display(t.unitVolumeM3), quantity: n, color: rgb,
