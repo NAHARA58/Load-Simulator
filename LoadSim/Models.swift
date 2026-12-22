@@ -163,6 +163,7 @@ struct CargoPart: Codable, Equatable {
     // 新しいパレットセットでは荷姿と回転前の寸法も保存する。
     var modelLabel: String? = nil
     var modelSize: SIMD3<Double>? = nil
+    var quarterTurns: Int? = nil
 }
 
 enum CargoShape: String, Codable, CaseIterable, Identifiable {
@@ -279,6 +280,15 @@ struct Placed: Codable, Identifiable, Equatable {
     var outside = false
     /// 外に出す前に積んであった位置（x, y, z, dx, dy, dz）。「戻す」で使う
     var home: [Double]? = nil
+    // 自動配置後の手動回転。寸法から判別できない正方形や180°の向きも保存する。
+    var quarterTurns: Int? = nil
+    var homeTurns: Int? = nil
+
+    mutating func turnRight() {
+        swap(&dx, &dy)
+        let count = ((quarterTurns ?? 0) + 1) % 4
+        quarterTurns = count == 0 ? nil : count
+    }
 
     var maxX: Double { x + dx }
     var maxY: Double { y + dy }
@@ -312,7 +322,7 @@ struct Placed: Codable, Identifiable, Equatable {
 }
 
 extension Placed {
-    private enum Keys: String, CodingKey { case id, typeID, x, y, z, dx, dy, dz, outside, home }
+    private enum Keys: String, CodingKey { case id, typeID, x, y, z, dx, dy, dz, outside, home, quarterTurns, homeTurns }
     // 以前に保存したデータ（outside がない）も読めるようにする
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -326,6 +336,8 @@ extension Placed {
         dz = try c.decode(Double.self, forKey: .dz)
         outside = try c.decodeIfPresent(Bool.self, forKey: .outside) ?? false
         home = try c.decodeIfPresent([Double].self, forKey: .home)
+        quarterTurns = try c.decodeIfPresent(Int.self, forKey: .quarterTurns)
+        homeTurns = try c.decodeIfPresent(Int.self, forKey: .homeTurns)
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
@@ -334,6 +346,8 @@ extension Placed {
         try c.encode(dx, forKey: .dx); try c.encode(dy, forKey: .dy); try c.encode(dz, forKey: .dz)
         try c.encode(outside, forKey: .outside)
         try c.encodeIfPresent(home, forKey: .home)
+        try c.encodeIfPresent(quarterTurns, forKey: .quarterTurns)
+        try c.encodeIfPresent(homeTurns, forKey: .homeTurns)
     }
 }
 
@@ -620,6 +634,7 @@ final class PlanStore: ObservableObject {
             spot.y += stagingOffsetY
             spot.outside = true
             let o = work[i]
+            spot.homeTurns = o.quarterTurns
             spot.home = [o.x, o.y, o.z, o.dx, o.dy, o.dz]
             work[i] = spot
             moved += 1
@@ -647,6 +662,7 @@ final class PlanStore: ObservableObject {
             var spot: Placed?
             if let h = work[i].home, h.count == 6 {
                 var c = work[i]
+                c.quarterTurns = c.homeTurns
                 c.x = h[0]; c.y = h[1]; c.z = h[2]; c.dx = h[3]; c.dy = h[4]; c.dz = h[5]
                 c.outside = false
                 c.z = packer.restingZ(for: c, placed: inside, ignoring: id)
@@ -658,6 +674,7 @@ final class PlanStore: ObservableObject {
             }
             guard var s = spot else { continue }
             s.outside = false
+            s.homeTurns = nil
             s.home = nil
             work[i] = s
             weight += t.weightKg
@@ -698,6 +715,7 @@ final class PlanStore: ObservableObject {
             q.x = 0
             q.y = nextY
             q.z = 0
+            q.homeTurns = nil
             q.home = nil
             q.outside = true
             outside.append(q)

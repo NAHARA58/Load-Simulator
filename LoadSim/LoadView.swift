@@ -988,7 +988,7 @@ struct LoadView: View {
         }
         guard let sid = scene.selected, let i = store.placed.firstIndex(where: { $0.id == sid }) else { return }
         var c = store.placed[i]
-        swap(&c.dx, &c.dy)
+        c.turnRight()
         if !c.outside {
             // はみ出す場合は輸送機器の内側に寄せる
             c.x = max(0, min(c.x, store.container.lengthMM - c.dx))
@@ -1024,6 +1024,7 @@ struct LoadView: View {
         for k in 1..<list.count {
             let d = list[(idx + k) % list.count]
             if abs(d.z - cur.z) < 1 { continue }
+            c.quarterTurns = nil
             c.dx = d.x; c.dy = d.y; c.dz = d.z
             c.x = cx - d.x / 2; c.y = cy - d.y / 2
             if !c.outside {

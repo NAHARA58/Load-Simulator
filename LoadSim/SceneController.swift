@@ -699,22 +699,18 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     /// パレットごと登録した荷物：板と中の荷物をまとめて描く
     private func partsNode(_ p: Placed, type t: CargoType) -> SCNNode? {
         guard t.packingShape == .box, let parts = t.parts, !parts.isEmpty, abs(p.dz - t.heightMM) < 1 else { return nil }
-        let rotated: Bool
-        if abs(p.dx - t.lengthMM) < 1 && abs(p.dy - t.widthMM) < 1 { rotated = false }
-        else if abs(p.dx - t.widthMM) < 1 && abs(p.dy - t.lengthMM) < 1 { rotated = true }
-        else { return nil }
+        // セット全体の回転は親ノードで行い、中の荷物の位置と模様を一緒に回す。
+        guard abs(p.dx - t.lengthMM) < 1, abs(p.dy - t.widthMM) < 1 else { return nil }
         let root = SCNNode()
         for part in parts {
-            // 置いた向きでの位置（90°回したときは x と y を入れ替える）
-            let x = rotated ? part.y : part.x
-            let y = rotated ? t.lengthMM - part.x - part.dx : part.y
-            let dx = rotated ? part.dy : part.dx
-            let dy = rotated ? part.dx : part.dy
-            if let label = part.modelLabel, let size = part.modelSize, !part.deck {
+            let x = part.x, y = part.y, dx = part.dx, dy = part.dy
+            if let size = part.modelSize, !part.deck {
+                let label = part.modelLabel ?? ""
                 let type = CargoType(name: label, shape: part.cylinder == true ? .cylinder : .box,
                                      lengthMM: size.x, widthMM: size.y, heightMM: size.z,
-                                     weightKg: 0, hue: part.hue, pattern: t.pattern ?? part.pattern)
-                let item = Placed(typeID: type.id, x: x, y: y, z: part.z, dx: dx, dy: dy, dz: part.dz)
+                                     weightKg: 0, hue: part.hue, pattern: t.pattern ?? part.pattern,
+                                     bulkBag: part.bulkBag, drum: part.drum)
+                let item = Placed(typeID: type.id, x: x, y: y, z: part.z, dx: dx, dy: dy, dz: part.dz, quarterTurns: part.quarterTurns)
                 let child = makeNode(item, type: type)
                 child.name = nil
                 child.position = SCNVector3(Float((x + dx / 2 - p.dx / 2) / 1000),
@@ -787,42 +783,62 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         let key = "\(label.names.en)-\(t.hue)-\(t.pattern?.rawValue ?? "")-\(t.lengthMM)-\(t.widthMM)-\(t.heightMM)"
         if modelCache[key] == nil { modelCache[key] = CargoModel(t).build(label) }
         guard let detail = modelCache[key]?.clone() else { return nil }
-        let wrapper = SCNNode()
-        wrapper.addChildNode(detail)
-        // 軸を入れ替えても外形は積載計算の寸法に一致させる。
-        let dims = [p.dx, p.dz, p.dy]
-        let original = [t.lengthMM, t.heightMM, t.widthMM]
-        let permutations = [[0,1,2],[2,1,0],[0,2,1],[2,0,1],[1,0,2],[1,2,0]]
-        let axes = permutations.first { order in
-            (0..<3).allSatisfy { abs(dims[order[$0]] - original[$0]) < 0.5 }
-        } ?? [0,1,2]
-        let basis = matrix_identity_float3x3
-        let x = basis[axes[0]], y = basis[axes[1]]
-        wrapper.simdOrientation = simd_quatf(simd_float3x3(columns: (x, y, simd_cross(x,y))))
-        wrapper.simdScale = SIMD3<Float>(Float(dims[axes[0]]/1000), Float(dims[axes[1]]/1000),
-                                         Float(dims[axes[2]]/1000))
+        detail.simdScale = SIMD3<Float>(Float(p.dx/1000), Float(p.dz/1000), Float(p.dy/1000))
         let parent = SCNNode()
-        parent.addChildNode(wrapper)
+        parent.addChildNode(detail)
         return parent
     }
 
-    private func makeNode(_ p: Placed, type t: CargoType) -> SCNNode {
-        if let n = partsNode(p, type: t) ?? cargoModel(p, type: t) {
-            n.name = p.id.uuidString
-            n.position = scenePos(p)
-            return n
+    /// 模様は登録時の各面に貼り、配置の向きは形状と一緒に回す。
+    private func modelPose(_ p: Placed, type t: CargoType) -> (local: Placed, rotation: simd_quatf) {
+        let turns = p.quarterTurns ?? 0
+        var local = p
+        if turns % 2 != 0 { swap(&local.dx, &local.dy) }
+        var rotation = simd_quatf(angle: -Float(turns) * .pi / 2, axis: SIMD3<Float>(0, 1, 0))
+        let dims = [local.dx, local.dz, local.dy]
+        let width = t.packingShape == .cylinder ? t.diameterMM : t.widthMM
+        let original = [t.lengthMM, t.heightMM, width]
+        if dims != original {
+            let axes = Self.modelAxes(dims, original: original)
+            local.dx = dims[axes[0]]
+            local.dz = dims[axes[1]]
+            local.dy = dims[axes[2]]
+            let basis = matrix_identity_float3x3
+            // 登録済みパレットの自動配置は従来の (x, y) → (y, -x) を維持する。
+            let palletTurn = t.parts != nil && axes == [2, 1, 0]
+            let x = palletTurn ? -basis[axes[0]] : basis[axes[0]]
+            let y = basis[axes[1]]
+            rotation = rotation * simd_quatf(simd_float3x3(columns: (x, y, simd_cross(x, y))))
         }
-        let n = SCNNode(geometry: geometry(for: p, type: t))
+        return (local, rotation)
+    }
+
+    // SceneKit の順序は長さ・高さ・幅。等辺のときは立てた向きを優先する。
+    private static func modelAxes(_ dims: [Double], original: [Double]) -> [Int] {
+        let permutations = [[2,1,0],[0,2,1],[2,0,1],[1,0,2],[1,2,0]]
+        return permutations.first { order in
+            (0..<3).allSatisfy { dims[order[$0]] == original[$0] }
+        } ?? [0,1,2]
+    }
+
+    private func makeNode(_ p: Placed, type t: CargoType) -> SCNNode {
+        let (local, rotation) = modelPose(p, type: t)
+        let n: SCNNode
+        if let model = partsNode(local, type: t) ?? cargoModel(local, type: t) {
+            n = model
+        } else {
+            n = SCNNode(geometry: geometry(for: local, type: t))
+            if t.isBulkBag {
+                BulkBagModel.addLoops(to: n, diameter: t.diameterMM, height: t.heightMM)
+            }
+            if t.packingShape == .cylinder, abs(local.dx - local.dy) >= 1 {
+                n.eulerAngles = abs(local.dy - local.dz) < 1
+                    ? SCNVector3(0, 0, Float.pi / 2) : SCNVector3(Float.pi / 2, 0, 0)
+            }
+        }
+        n.simdOrientation = rotation * n.simdOrientation
         n.name = p.id.uuidString
         n.position = scenePos(p)
-        if t.isBulkBag {
-            BulkBagModel.addLoops(to: n, diameter: t.diameterMM, height: t.heightMM)
-        }
-        if t.packingShape == .cylinder {
-            if abs(p.dx - p.dy) < 1 { /* 立てて置く */ }
-            else if abs(p.dy - p.dz) < 1 { n.eulerAngles = SCNVector3(0, 0, Float.pi / 2) }   // 奥行き方向に寝かせる
-            else { n.eulerAngles = SCNVector3(Float.pi / 2, 0, 0) }                           // 幅方向に寝かせる
-        }
         return n
     }
 
@@ -873,7 +889,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 }
             } else if n.geometry?.name == "sel", let store, let p = store.placed.first(where: { $0.id == id }),
                       let t = store.type(p.typeID) {
-                n.geometry = geometry(for: p, type: t)
+                n.geometry = geometry(for: modelPose(p, type: t).local, type: t)
             }
         }
     }
@@ -1259,6 +1275,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             m.lightingModel = .constant
             m.writesToDepthBuffer = false
             // 中身の形つきの荷物は外形の箱で影を出す
+            if n.geometry == nil { n.eulerAngles = SCNVector3Zero }
             let g = (n.geometry?.copy() as? SCNGeometry)
                 ?? SCNBox(width: CGFloat(p.dx / 1000), height: CGFloat(p.dz / 1000), length: CGFloat(p.dy / 1000), chamferRadius: 0)
             n.childNodes.forEach { $0.removeFromParentNode() }
