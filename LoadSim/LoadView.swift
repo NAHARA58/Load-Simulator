@@ -910,9 +910,9 @@ struct LoadView: View {
         Task.detached(priority: .userInitiated) {
             // 追加車両と外に出した分を含め、元の荷物一覧から一度だけ積み直す。
             let result = packer.pack(cargo)
-            // 積み方だけの変更では追加済みの機器を維持し、各台の残りを次に渡す。
+            // 追加機器を順に試し、積み直しで空になった追加パレットだけを除く。
             var remaining = result.unplaced
-            let extras = (target == nil && palletSet == nil ? before.extras : []).map { unit in
+            let extras = (target == nil && palletSet == nil ? before.extras : []).compactMap { unit -> LoadUnit? in
                 var updated = unit
                 let pending = cargo.compactMap { item -> CargoType? in
                     guard let count = remaining[item.id], count > 0 else { return nil }
@@ -928,6 +928,7 @@ struct LoadView: View {
                     updated.placed = next.placed
                     remaining = next.unplaced
                 }
+                if updated.container.category == .pallet && updated.placed.isEmpty { return nil }
                 return updated
             }
             await MainActor.run {
@@ -942,8 +943,9 @@ struct LoadView: View {
                 }
                 if store.extras != extras { store.extras = extras }
                 store.placed = result.placed
-                if !extras.isEmpty { store.stageRemainder() }
-                if !store.outsideItems.isEmpty || before.placed.contains(where: { $0.outside }) {
+                let removedPallets = target == nil && palletSet == nil && extras.count < before.extras.count
+                if !extras.isEmpty || removedPallets { store.stageRemainder() }
+                if removedPallets || !store.outsideItems.isEmpty || before.placed.contains(where: { $0.outside }) {
                     scene.visibleCargoID = nil
                     scene.sync()
                     scene.resetCamera(includeAdditional: !extras.isEmpty)
