@@ -311,7 +311,7 @@ struct Packer {
                 let local = grid.near(c.x, c.y, c.maxX, c.maxY)
                 if blocked(c, placed: local) { continue }
                 allBlocked = false
-                guard supported(c, placed: local) else { continue }
+                guard supported(c, placed: local, fullMixedSupport: container.category == .pallet) else { continue }
                 if level == nil && !preferTouch { level = pt.z }
                 let gx = total > 0 ? (momentX + t.weightKg * (c.x + c.dx / 2)) / total : c.x + c.dx / 2
                 let gy = total > 0 ? (momentY + t.weightKg * (c.y + c.dy / 2)) / total : c.y + c.dy / 2
@@ -367,22 +367,25 @@ struct Packer {
         return touched / (2 * (c.dx + c.dy))
     }
 
-    /// パレットは荷物全体の外形の中心、それ以外は重さの重心が入れ物の床の真ん中に一番近づくようにする（はみ出さない範囲で）
+    /// 混載時は荷物全体の重心を、外形が収まる範囲で床の中央に寄せる。
     private func centered(_ placed: [Placed]) -> [Placed] {
         guard !placed.isEmpty else { return placed }
         let minX = placed.map(\.x).min()!, maxX = placed.map(\.maxX).max()!
         let minY = placed.map(\.y).min()!, maxY = placed.map(\.maxY).max()!
         let total = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
         let gx: Double, gy: Double
-        if container.category != .pallet && total > 0 {
+        let pallet = container.category == .pallet
+        let mixed = pallet && placed.contains { $0.typeID != placed[0].typeID }
+        if (!pallet || mixed) && total > 0 {
             gx = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.x + $1.dx / 2) } / total
             gy = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) * ($1.y + $1.dy / 2) } / total
         } else {
             gx = (minX + maxX) / 2; gy = (minY + maxY) / 2
         }
-        let pallet = container.category == .pallet
-        let sx = pallet ? L / 2 - gx : min(max(L / 2 - gx, -minX), L - maxX).rounded(.towardZero)
-        let sy = pallet ? W / 2 - gy : min(max(W / 2 - gy, -minY), W - maxY).rounded(.towardZero)
+        let dx = min(max(L / 2 - gx, -minX), L - maxX)
+        let dy = min(max(W / 2 - gy, -minY), W - maxY)
+        let sx = pallet ? dx : dx.rounded(.towardZero)
+        let sy = pallet ? dy : dy.rounded(.towardZero)
         guard sx != 0 || sy != 0 else { return placed }
         return placed.map { var p = $0; p.x += sx; p.y += sy; return p }
     }
@@ -479,17 +482,26 @@ struct Packer {
     }
 
     /// 底面が床、または積み重ね可能な荷物でじゅうぶん支えられているか
-    func supported(_ c: Placed, placed: [Placed], ignoring: UUID? = nil) -> Bool {
+    func supported(_ c: Placed, placed: [Placed], ignoring: UUID? = nil,
+                   fullMixedSupport: Bool = false) -> Bool {
         if c.z < 0.5 { return true }
         var area = 0.0
+        var mixed = false
         for p in placed where p.id != ignoring && abs(p.maxZ - c.z) < 0.5 {
             let ox = min(c.maxX, p.maxX) - max(c.x, p.x)
             let oy = min(c.maxY, p.maxY) - max(c.y, p.y)
             guard ox > 0, oy > 0 else { continue }
             if !(types[p.typeID]?.stackable ?? true) { return false }
+            if p.typeID != c.typeID { mixed = true }
             area += ox * oy
         }
-        return area >= c.dx * c.dy * minSupport
+        // 混載パレットでは小箱の端から大箱が張り出す配置を避ける。
+        // 同種のレンガ積みには従来の支持率を適用する。
+        let footprint = c.dx * c.dy
+        if fullMixedSupport && mixed {
+            return area >= footprint * (1 - 1e-10)
+        }
+        return area >= footprint * minSupport
     }
 
     /// (x, y) に置いたときの高さ（下にある荷物の一番高い上面）
