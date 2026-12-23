@@ -66,7 +66,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
     private func finishes(_ cargo: [CargoType]) -> [UUID: ContactShadows.Finish] {
         var result: [UUID: ContactShadows.Finish] = [:]
         for type in cargo where type.parts == nil && !isFilteredOut(type.id) {
-            result[type.id] = .init(hue: type.hue, round: type.packingShape == .cylinder)
+            result[type.id] = .init(hue: type.hue, round: type.packingShape == .cylinder,
+                                    bulkBag: type.isBulkBag)
         }
         return result
     }
@@ -789,7 +790,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if !part.deck {
                 let item = Placed(typeID: UUID(), x: x, y: y, z: part.z, dx: dx, dy: dy, dz: part.dz)
                 pieces.append(item)
-                paints[item.typeID] = .init(hue: part.hue, round: part.cylinder == true)
+                paints[item.typeID] = .init(hue: part.hue, round: part.cylinder == true, bulkBag: part.bulkBag == true)
             }
             if let size = part.modelSize, !part.deck {
                 let label = part.modelLabel ?? ""

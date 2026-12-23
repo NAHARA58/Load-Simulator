@@ -6,6 +6,7 @@ struct ContactShadows {
     struct Finish {
         let hue: Double
         let round: Bool
+        var bulkBag = false
     }
 
     struct Vertex {
@@ -25,6 +26,8 @@ struct ContactShadows {
                     where p.outside == q.outside && p.z <= q.maxZ + 0.5 && p.maxZ >= q.z - 0.5 {
                     // 同じ色なら荷物の種類・模様が異なっても対象。色相環の 0 と 1 は同じ赤。
                     guard let b = finishes[q.typeID] else { continue }
+                    // フレコンどうしは形だけで見分けられるので、境目を描かない。
+                    if a.bulkBag && b.bulkBag { continue }
                     let delta = abs(a.hue - b.hue)
                     guard delta < 0.000001 || abs(delta - 1) < 0.000001 else { continue }
                     contact(p, a, q, b)
