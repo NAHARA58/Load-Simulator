@@ -287,6 +287,7 @@ struct LoadView: View {
     // MARK: - 積付状態の保存
 
     private func trySavePlan() {
+        guard pro.unlocked else { showPro = true; return }
         let name = planName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else {
             planSavedMessage = tr("名前を入力してください", "Please enter a name")

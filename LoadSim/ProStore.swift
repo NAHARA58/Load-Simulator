@@ -133,7 +133,7 @@ struct ProSheet: View {
                          tr("積付図を保存して、現場で共有", "Save and share your load plans"))
                         .font(.title2.bold())
                     VStack(alignment: .leading, spacing: 18) {
-                        Label(tr("積付状態に名前を付けて保存", "Save named load plans"), systemImage: "tray.and.arrow.down")
+                        Label(tr("積付状態の保存と読み込み", "Save and reopen load plans"), systemImage: "tray.and.arrow.down")
                         Label(tr("PDF・Excelの共有と書き出し", "Share and export PDF and Excel files"), systemImage: "doc.richtext")
                         Label(tr("積載済みパレットを荷物やセットとして登録", "Save loaded pallets as cargo or sets"), systemImage: "shippingbox")
                     }

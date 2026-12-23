@@ -27,6 +27,7 @@ struct LoadSimApp: App {
 // MARK: - ホーム画面（上半分：輸送機器／下半分：荷物）
 
 struct HomeView: View {
+    @EnvironmentObject private var pro: ProStore
     @EnvironmentObject var store: PlanStore
     @AppStorage("lang") private var lang = "auto"
     @AppStorage(DisplayUnits.key) private var imperial = false
@@ -59,13 +60,14 @@ struct HomeView: View {
                                 Image(systemName: "folder.fill").foregroundStyle(Theme.chip)
                                 Text(tr("保存した状態を開く", "Open a saved plan"))
                                 Spacer()
-                                Image(systemName: "chevron.right").font(.caption.bold())
+                                Image(systemName: pro.unlocked ? "chevron.right" : "lock.fill").font(.caption.bold())
                             }
                             .font(.headline).foregroundStyle(.white)
                             .padding(.horizontal, 18).frame(minHeight: 54)
                             .background(Theme.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityValue(pro.unlocked ? "" : tr("Proの購入が必要です", "Requires Pro"))
                         HStack(spacing: 16) {
                             Button("Cargo Fit Pro") { showPro = true }
                                 .fontWeight(.semibold)
@@ -82,8 +84,13 @@ struct HomeView: View {
             .sheet(isPresented: $showPro) { ProSheet() }
             .sheet(isPresented: $showPrivacy) { PrivacySheet() }
             .sheet(isPresented: $showSavedPlans) {
-                SavedPlansView { path = [.load] }
-                    .environmentObject(store)
+                // 購入または復元したら、そのまま一覧へ。未購入時に保存データを読み込まない。
+                if pro.unlocked {
+                    SavedPlansView { path = [.load] }
+                        .environmentObject(store)
+                } else {
+                    ProSheet()
+                }
             }
             .navigationTitle("Cargo Fit")
             .navigationBarTitleDisplayMode(.inline)
