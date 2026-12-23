@@ -184,8 +184,13 @@ private struct LoadDocument: FileDocument {
                 counts[p.typeID, default: 0] += 1
                 remaining[p.typeID, default: 0] -= 1
             }
+            let map = LoadMap(container: c, placed: unit.placed, types: types)
+            // 1画素＝1ピクセルとして書き出し、Excel側で 1/3 に縮めて表示する。
+            guard let cg = map.image(maxSize: CGSize(width: 700, height: 130), scale: 3).cgImage,
+                  let png = UIImage(cgImage: cg).pngData() else { throw CocoaError(.fileWriteUnknown) }
             return LoadExcel.Unit(name: c.name, size: c.sizeText, capacity: weight.display(c.maxLoadKg),
-                                  volume: volume.display(c.volumeM3), items: try items(counts))
+                                  volume: volume.display(c.volumeM3), items: try items(counts),
+                                  mapPNG: png, mapNote: map.note)
         }
         let workbook = LoadExcel(units: details, unloaded: try items(remaining), kinds: cargo.count,
                                  lengthSymbol: length.symbol, weightSymbol: weight.symbol, volumeSymbol: volume.symbol)
@@ -224,7 +229,8 @@ private struct LoadDocument: FileDocument {
         let units = [LoadUnit(container: store.container, placed: store.inside)] + store.extras
         let renderer = SceneController()
         let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
-        let viewsHeight: CGFloat = 180 + 12
+        let mapHeight: CGFloat = 84
+        let viewsHeight: CGFloat = 180 + 12 + mapHeight + 12
         data = UIGraphicsPDFRenderer(bounds: paper).pdfData { context in
             var page = 0
             var y: CGFloat = 0
@@ -265,6 +271,15 @@ private struct LoadDocument: FileDocument {
                                 image.draw(in: CGRect(x: x, y: y, width: 171, height: 180))
                             }
                         }
+                        // 3方向の図の下に荷重分布図
+                        let map = LoadMap(container: unit.container, placed: unit.placed, types: types)
+                        let top = y + 180 + 12
+                        line(LoadMap.title, 32, top, 170, bold: true)
+                        line(map.note, 32, top + 19, 175, 9)
+                        line(tr("色が濃いほど重い　●は重心", "Darker is heavier, dot is the center"), 32, top + 34, 175, 9)
+                        let picture = map.image(maxSize: CGSize(width: 350, height: mapHeight), scale: 4)
+                        picture.draw(in: CGRect(x: 213 + (350 - picture.size.width) / 2, y: top,
+                                                width: picture.size.width, height: picture.size.height))
                         y += viewsHeight
                     }
                     tint.setFill()

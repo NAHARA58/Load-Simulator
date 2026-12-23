@@ -535,9 +535,30 @@ struct LoadView: View {
                       "Drag a white dot or tap a number to type it (bottom corners: length & width, top corners: height)")
                  : tr("数値をタップして入力できます", "Tap a number to type it"))
                 .font(.caption2).foregroundStyle(.secondary)
+            loadMap(spec, placed: index.map { store.extras[$0].placed } ?? store.inside)
         }
         .padding(10)
         .surfacePanel()
+    }
+
+    /// 床のどこに重さがかかっているか（色が濃いほど重い、丸は重心）
+    private func loadMap(_ c: ContainerSpec, placed: [Placed]) -> some View {
+        let map = LoadMap(container: c, placed: placed,
+                          types: Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) }))
+        return VStack(spacing: 4) {
+            HStack {
+                Text(LoadMap.title).font(.caption.bold())
+                Spacer()
+                Text(map.note).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Image(uiImage: map.image(maxSize: CGSize(width: 340, height: 84)))
+                .resizable().scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: 84)
+        }
+        .padding(.top, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(LoadMap.title)
+        .accessibilityValue(map.note)
     }
 
     /// 選んでいる輸送機器が追加積込みの何番目か（1台目なら nil）

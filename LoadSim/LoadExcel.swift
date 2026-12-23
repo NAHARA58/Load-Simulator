@@ -16,6 +16,8 @@ struct LoadExcel {
         let name, size: String
         let capacity, volume: Double
         let items: [Item]
+        let mapPNG: Data
+        let mapNote: String
     }
 
     let units: [Unit]
@@ -171,7 +173,20 @@ struct LoadExcel {
                         buffer.bindMemory(to: UInt8.self).baseAddress, bytes.count, &options))
                 }
             }
-            let result = try table(s, 3, unit.items)
+            // 荷重分布図
+            try check(worksheet_merge_range(s, 3, 0, 3, 8, LoadMap.title + "　" + unit.mapNote + "　"
+                + tr("（色が濃いほど重い　●は重心）", "(darker is heavier, dot is the center)"), header))
+            try check(worksheet_set_row_pixels(s, 4, 142, nil))
+            var mapOptions = lxw_image_options()
+            mapOptions.x_offset = 6
+            mapOptions.y_offset = 6
+            mapOptions.x_scale = 1.0 / 3
+            mapOptions.y_scale = 1.0 / 3
+            try unit.mapPNG.withUnsafeBytes { buffer in
+                try check(worksheet_insert_image_buffer_opt(s, 4, 0,
+                    buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &mapOptions))
+            }
+            let result = try table(s, 5, unit.items)
             let r = UInt32(i + 5)
             try text(summary, r, 0, unit.name)
             try text(summary, r, 1, name)
