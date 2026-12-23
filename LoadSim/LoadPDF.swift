@@ -8,6 +8,8 @@ private extension UTType {
 
 struct PlanSaveMenu: View {
     @EnvironmentObject private var store: PlanStore
+    @EnvironmentObject private var pro: ProStore
+    let showPro: () -> Void
     let save: () -> Void
     @State private var document: LoadDocument?
     @State private var exporting = false
@@ -18,6 +20,7 @@ struct PlanSaveMenu: View {
     @State private var excel = false
 
     private func prepare(share: Bool, workbook: Bool = false) {
+        guard pro.unlocked else { showPro(); return }
         guard !generating else { return }
         excel = workbook
         generating = true
@@ -30,6 +33,7 @@ struct PlanSaveMenu: View {
                 } else {
                     file = LoadDocument(store: store)
                 }
+                guard pro.unlocked else { showPro(); return }
                 if share {
                     sharedFile = try SharedPlanFile(data: file.data, ext: workbook ? "xlsx" : "pdf")
                 } else {
@@ -44,21 +48,23 @@ struct PlanSaveMenu: View {
 
     var body: some View {
         Menu {
-            Button(action: save) {
-                Label(tr("積付状態を保存", "Save this plan"), systemImage: "tray.and.arrow.down")
+            Button {
+                if pro.unlocked { save() } else { showPro() }
+            } label: {
+                Label(tr("積付状態を保存", "Save this plan"), systemImage: pro.unlocked ? "tray.and.arrow.down" : "lock")
             }
             Button { prepare(share: true) } label: {
-                Label(tr("PDFを共有", "Share PDF"), systemImage: "square.and.arrow.up")
+                Label(tr("PDFを共有", "Share PDF"), systemImage: pro.unlocked ? "square.and.arrow.up" : "lock")
             }
             Button { prepare(share: false) } label: {
-                Label(tr("PDFを書き出す", "Export PDF"), systemImage: "doc.richtext")
+                Label(tr("PDFを書き出す", "Export PDF"), systemImage: pro.unlocked ? "doc.richtext" : "lock")
             }
             Divider()
             Button { prepare(share: true, workbook: true) } label: {
-                Label(tr("Excelを共有", "Share Excel"), systemImage: "square.and.arrow.up")
+                Label(tr("Excelを共有", "Share Excel"), systemImage: pro.unlocked ? "square.and.arrow.up" : "lock")
             }
             Button { prepare(share: false, workbook: true) } label: {
-                Label(tr("Excelを書き出す", "Export Excel"), systemImage: "tablecells")
+                Label(tr("Excelを書き出す", "Export Excel"), systemImage: pro.unlocked ? "tablecells" : "lock")
             }
         } label: {
             if generating { ProgressView() }

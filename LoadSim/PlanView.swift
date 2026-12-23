@@ -3,6 +3,8 @@ import SwiftUI
 @main
 struct LoadSimApp: App {
     @StateObject private var store = PlanStore()
+    @StateObject private var pro = ProStore()
+    @Environment(\.scenePhase) private var phase
     @AppStorage("lang") private var lang = "auto"
 
     init() { Theme.applyAppearance() }
@@ -11,6 +13,10 @@ struct LoadSimApp: App {
         WindowGroup {
             HomeView()
                 .environmentObject(store)
+                .environmentObject(pro)
+                .task(id: phase) {
+                    if phase == .active { await pro.refresh() }
+                }
                 .id(lang)  // 言語を変えたら画面を作り直す
                 .tint(Theme.accent)
                 .preferredColorScheme(.light)
@@ -28,6 +34,8 @@ struct HomeView: View {
     @State private var path: [Route] = []
     @State private var history = ForwardHistory()
     @State private var showSavedPlans = false
+    @State private var showPro = false
+    @State private var showPrivacy = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -58,12 +66,21 @@ struct HomeView: View {
                             .background(Theme.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        HStack(spacing: 16) {
+                            Button("Cargo Fit Pro") { showPro = true }
+                                .fontWeight(.semibold)
+                            Button(tr("プライバシーポリシー", "Privacy Policy")) { showPrivacy = true }
+                        }
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 6)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
             .background(Theme.background)
+            .sheet(isPresented: $showPro) { ProSheet() }
+            .sheet(isPresented: $showPrivacy) { PrivacySheet() }
             .sheet(isPresented: $showSavedPlans) {
                 SavedPlansView { path = [.load] }
                     .environmentObject(store)

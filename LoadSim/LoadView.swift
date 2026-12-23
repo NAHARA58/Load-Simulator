@@ -3,6 +3,8 @@ import SwiftUI
 /// 3D で積載状態を見る・手で動かす画面
 struct LoadView: View {
     @EnvironmentObject var store: PlanStore
+    @EnvironmentObject private var pro: ProStore
+    @State private var showPro = false
     @StateObject private var scene = SceneController()
     @State private var showPlayback = false
     @State private var showUnplaced = false
@@ -171,7 +173,7 @@ struct LoadView: View {
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                PlanSaveMenu {
+                PlanSaveMenu(showPro: { showPro = true }) {
                     planName = store.container.name + " " + Date().formatted(date: .numeric, time: .shortened)
                     askPlanName = true
                 }
@@ -228,6 +230,7 @@ struct LoadView: View {
         .fullScreenCover(isPresented: $showPlayback) {
             LoadPlayback(store: store)
         }
+        .sheet(isPresented: $showPro) { ProSheet() }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
         .sheet(isPresented: $showPackOptions, onDismiss: {
             // 条件を変えて「完了」したら、確認画面に戻った時点で積み直す
@@ -297,6 +300,7 @@ struct LoadView: View {
     }
 
     private func savePlan(overwrite: Bool) {
+        guard pro.unlocked else { showPro = true; return }
         let name = planName.trimmingCharacters(in: .whitespaces)
         PlanArchive.register(SavedPlan(name: name, date: Date(), container: store.container,
                                        cargo: store.cargo, placed: store.placed, extras: store.extras))
@@ -314,16 +318,20 @@ struct LoadView: View {
         }
         if count > 0 {
             let title = count > 1 ? tr("セット登録", "Save set") : tr("荷物として登録", "Save as cargo")
+            let icon = pro.unlocked ? "square.and.arrow.down" : "lock"
             let label = ViewThatFits(in: .horizontal) {
-                Label(title, systemImage: "square.and.arrow.down").fixedSize()
+                Label(title, systemImage: icon).fixedSize()
                 Text(title).fixedSize()
-                Image(systemName: "square.and.arrow.down").font(.body)
+                Image(systemName: icon).font(.body)
             }
             .font(.caption.bold()).lineLimit(1)
             .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 36)
             .background(Theme.card, in: Capsule()).foregroundStyle(Theme.ink)
             .accessibilityLabel(title)
-            if count > 1 {
+            if !pro.unlocked {
+                Button { showPro = true } label: { label }.buttonStyle(.plain)
+                    .accessibilityValue("Cargo Fit Pro")
+            } else if count > 1 {
                 Menu {
                     Button(tr("全\(count)枚をセットで登録", "Save all \(count) pallets as a set")) { preparePallet(all: true) }
                     Button(tr("最初の1枚だけ登録", "Save only the first pallet")) { preparePallet(all: false) }
@@ -335,6 +343,7 @@ struct LoadView: View {
     }
 
     private func preparePallet(all: Bool) {
+        guard pro.unlocked else { showPro = true; return }
         let units = ([LoadUnit(container: store.container, placed: store.placed)] + store.extras)
             .filter { $0.container.category == .pallet && $0.placed.contains { !$0.outside } }
         palletDraft = PalletSet(units: all ? units : Array(units.prefix(1)), types: types)
@@ -353,6 +362,7 @@ struct LoadView: View {
     }
 
     private func savePallet(overwrite: Bool) {
+        guard pro.unlocked else { showPro = true; return }
         guard var draft = palletDraft, draft.count > 0 else { return }
         draft.name = palletName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !draft.name.isEmpty else { return }

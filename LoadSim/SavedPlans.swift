@@ -51,8 +51,8 @@ struct SavedPlansView: View {
         NavigationStack {
             List {
                 if plans.isEmpty {
-                    Text(tr("まだありません。3D確認画面の左上の保存ボタンで保存できます。",
-                            "None yet. Save from the save button at the top left of the 3D view."))
+                    Text(tr("まだありません。Cargo Fit Proでは、3D確認画面の保存メニューから積付状態を保存できます。",
+                            "No saved plans yet. With Cargo Fit Pro, open the save menu in the 3D view to save a plan."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 ForEach(plans) { p in
