@@ -444,7 +444,7 @@ final class PlanStore: ObservableObject {
             // 以前の不具合で外に浮いたままの荷物を床（または下の荷物の上）に下ろす
             placed = Placed.dropOutside(placed)
             customContainer = fixed(customContainer)
-            reuseEmptyPallets()
+            reuseEmptyUnits()
         } else {
             container = Catalog.containers.first { $0.id == "truck-4t-wing" } ?? Catalog.containers[0]
             cargo = [
@@ -527,7 +527,7 @@ final class PlanStore: ObservableObject {
         placed = p.placed
         extras = p.extras ?? []
         syncPlacedWithCargo()
-        reuseEmptyPallets()
+        reuseEmptyUnits()
         undoStack.removeAll()
         redoStack.removeAll()
     }
