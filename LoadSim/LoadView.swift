@@ -1231,12 +1231,28 @@ private struct ContactShadowButton: View {
         Button { isOn.toggle() } label: {
             Canvas { context, _ in
                 let ink = GraphicsContext.Shading.color(isOn ? .white : Theme.accent)
-                for x in [CGFloat(1), CGFloat(15)] {
-                    let box = Path(roundedRect: CGRect(x: x, y: 1, width: 12, height: 22), cornerRadius: 3)
-                    context.stroke(box, with: ink, lineWidth: 2)
-                }
+                let top = CGPoint(x: 13, y: 1)
+                let left = CGPoint(x: 1, y: 8)
+                let right = CGPoint(x: 25, y: 8)
+                let center = CGPoint(x: 13, y: 15)
+                let lowerLeft = CGPoint(x: 1, y: 22)
+                let lowerRight = CGPoint(x: 25, y: 22)
+                let bottom = CGPoint(x: 13, y: 29)
+                var shade = Path()
+                shade.addLines([center, right, lowerRight, bottom])
+                shade.closeSubpath()
+                context.fill(shade, with: ink)
+                var cube = Path()
+                cube.addLines([top, right, lowerRight, bottom, lowerLeft, left])
+                cube.closeSubpath()
+                cube.move(to: left)
+                cube.addLine(to: center)
+                cube.addLine(to: right)
+                cube.move(to: center)
+                cube.addLine(to: bottom)
+                context.stroke(cube, with: ink, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
             }
-            .frame(width: 28, height: 24)
+            .frame(width: 26, height: 30)
             .frame(width: 48, height: 48)
             .background(Circle().fill(isOn ? Theme.accent : .white))
             .overlay(Circle().strokeBorder(isOn ? Theme.accent : Theme.line, lineWidth: 1.5))
