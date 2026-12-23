@@ -793,11 +793,10 @@ final class PlanStore: ObservableObject {
         placed = outside
     }
 
-    /// 先頭が空なら同一規格の積載済みパレットを先頭に移す。
+    /// 先頭が空なら同一規格の積載済みの機器を先頭に移し、余った空の機器を除く。
     /// 「全部出す」で全て空にした状態や、異なる規格への積み替えは維持する。
-    private func reuseEmptyPallets() {
-        guard container.category == .pallet,
-              let first = extras.firstIndex(where: {
+    private func reuseEmptyUnits() {
+        guard let first = extras.firstIndex(where: {
                   $0.container == container && !$0.placed.isEmpty
               }) else { return }
         var remaining = extras
@@ -824,8 +823,20 @@ final class PlanStore: ObservableObject {
             return false
         }
         if rest.count != placed.count { placed = Placed.dropOutside(rest) }
-        extras.append(contentsOf: units)
-        reuseEmptyPallets()
+        // 空いている同じ規格の機器があれば、新しく足さずにそこへ積む
+        let reserved = Set(outsideItems.compactMap(\.homeUnit))
+        var all = extras
+        for unit in units {
+            if let i = all.firstIndex(where: {
+                $0.container == unit.container && $0.placed.isEmpty && !reserved.contains($0.id)
+            }) {
+                all[i].placed = unit.placed
+            } else {
+                all.append(unit)
+            }
+        }
+        extras = all
+        reuseEmptyUnits()
         stageRemainder()
     }
 
