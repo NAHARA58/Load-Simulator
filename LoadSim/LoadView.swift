@@ -535,6 +535,7 @@ struct LoadView: View {
                       "Drag a white dot or tap a number to type it (bottom corners: length & width, top corners: height)")
                  : tr("数値をタップして入力できます", "Tap a number to type it"))
                 .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             loadMap(spec, placed: index.map { store.extras[$0].placed } ?? store.inside)
         }
         .padding(10)
@@ -553,7 +554,8 @@ struct LoadView: View {
             }
             Image(uiImage: map.image(maxSize: CGSize(width: 340, height: 84)))
                 .resizable().scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 84)
+                // 画面が混み合っても縮まないよう、高さを決めておく
+                .frame(maxWidth: .infinity).frame(height: 84)
         }
         .padding(.top, 2)
         .accessibilityElement(children: .ignore)

@@ -367,19 +367,85 @@ struct Packer {
         return touched / (2 * (c.dx + c.dy))
     }
 
+    /// どの荷物もまたがない位置で前後に区切った列（奥から順の添字）
+    private func separateRows(_ items: [Placed]) -> [[Int]] {
+        var rows: [[Int]] = []
+        var end = -Double.infinity
+        for i in items.indices.sorted(by: { items[$0].x < items[$1].x }) {
+            if rows.isEmpty || items[i].x >= end - 0.01 { rows.append([]) }
+            rows[rows.count - 1].append(i)
+            end = max(end, items[i].maxX)
+        }
+        return rows
+    }
+
+    /// 前後の重さをそろえる。続いた列をひとまとまりのまま、隣のまとまりと入れ替えるか前後を反転する。
+    /// 列の長さの合計も、列の中の並び・段・支えも変わらないので、積める個数は減らない。
+    private func lengthBalanced(_ items: [Placed]) -> [Placed] {
+        func kg(_ p: Placed) -> Double { types[p.typeID]?.weightKg ?? 0 }
+        let total = items.reduce(0.0) { $0 + kg($1) }
+        guard total > 0 else { return items }
+        var out = items
+        for _ in 0..<6 {
+            let rows = separateRows(out)
+            guard rows.count > 1 else { break }
+            let n = rows.count
+            let base = out[rows[0][0]].x
+            let end = out.map(\.maxX).max()!
+            // 列の境目の位置と、そこまでの重さ・モーメントの累計
+            let edge = rows.map { out[$0[0]].x - base } + [end - base]
+            var mass = [0.0], moment = [0.0]
+            for row in rows {
+                mass.append(mass.last! + row.reduce(0.0) { $0 + kg(out[$1]) })
+                moment.append(moment.last! + row.reduce(0.0) { $0 + kg(out[$1]) * (out[$1].x + out[$1].dx / 2 - base) })
+            }
+            // 全体を空きの分だけ前後にずらしても残る、重心のずれ（長さに対する割合）
+            let slack = max(0, L - edge[n])
+            func rest(_ m: Double) -> Double {
+                let g = m / total
+                return max(0, g - L / 2, L / 2 - g - slack) / L
+            }
+            let now = rest(moment[n])
+            if now <= 0.005 { break }
+            // 種類ごとに積むときは、同じ種類のかたまりの途中では切らない
+            let kinds = rows.map { row in Set(row.map { out[$0].typeID }) }
+            let cuts = (0...n).filter { i in
+                i == 0 || i == n || !options.groupByType || kinds[i - 1].isDisjoint(with: kinds[i])
+            }
+            var best = (rest: now, i: 0, j: 0, k: 0)
+            for a in cuts.indices {
+                for b in cuts.indices where b > a {
+                    let i = cuts[a], j = cuts[b]
+                    // i..<j の前後を反転（k = j）
+                    let turned = rest(moment[n] + (mass[j] - mass[i]) * (edge[i] + edge[j]) - 2 * (moment[j] - moment[i]))
+                    if turned < best.rest - 1e-9 { best = (turned, i, j, j) }
+                    for c in cuts.indices where c > b {
+                        // i..<j と j..<k を入れ替え
+                        let k = cuts[c]
+                        let moved = rest(moment[n] + (mass[j] - mass[i]) * (edge[k] - edge[j])
+                                         - (mass[k] - mass[j]) * (edge[j] - edge[i]))
+                        if moved < best.rest - 1e-9 { best = (moved, i, j, k) }
+                    }
+                }
+            }
+            guard best.rest < now - 1e-4 else { break }
+            let (i, j, k) = (best.i, best.j, best.k)
+            if j == k {
+                for q in rows[i..<j].joined() { out[q].x = 2 * base + edge[i] + edge[j] - out[q].x - out[q].dx }
+            } else {
+                for q in rows[i..<j].joined() { out[q].x += edge[k] - edge[j] }
+                for q in rows[j..<k].joined() { out[q].x -= edge[j] - edge[i] }
+            }
+        }
+        return out
+    }
+
     /// 左右の重さをそろえる。前後に切り離せる列ごとに左右を反転するので、
     /// 列の中の並び・段・支えは変わらず、積める個数も減らない。
     private func sideBalanced(_ items: [Placed]) -> [Placed] {
         let total = items.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
         guard total > 0 else { return items }
-        // どの荷物もまたがない位置で前後に区切る
-        var rows: [[Int]] = []
-        var end = -Double.infinity
-        for i in items.indices.sorted(by: { items[$0].x < items[$1].x }) {
-            if rows.isEmpty || items[i].x >= end - 0.5 { rows.append([]) }
-            rows[rows.count - 1].append(i)
-            end = max(end, items[i].maxX)
-        }
+        let rows = separateRows(items)
         // 列ごとの左右の片寄り（重さ × 中央からの距離）
         var moments = rows.map { row in
             row.reduce(0.0) { $0 + (types[items[$1].typeID]?.weightKg ?? 0) * (items[$1].y + items[$1].dy / 2 - W / 2) }
@@ -400,7 +466,7 @@ struct Packer {
     /// 混載時は荷物全体の重心を、外形が収まる範囲で床の中央に寄せる。
     private func centered(_ items: [Placed]) -> [Placed] {
         guard !items.isEmpty else { return items }
-        let placed = container.category == .pallet ? items : sideBalanced(items)
+        let placed = container.category == .pallet ? items : sideBalanced(lengthBalanced(items))
         let minX = placed.map(\.x).min()!, maxX = placed.map(\.maxX).max()!
         let minY = placed.map(\.y).min()!, maxY = placed.map(\.maxY).max()!
         let total = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
