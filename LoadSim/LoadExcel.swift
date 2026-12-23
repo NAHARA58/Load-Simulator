@@ -176,7 +176,8 @@ struct LoadExcel {
             // 荷重分布図
             try check(worksheet_merge_range(s, 3, 0, 3, 8, LoadMap.title + "　" + unit.mapNote + "　"
                 + tr("（色が濃いほど重い　●は重心）", "(darker is heavier, dot is the center)"), header))
-            try check(worksheet_set_row_pixels(s, 4, 142, nil))
+            // 図は最大390px・72dpiを1/3で貼るので、Excel上では約173pxになる
+            try check(worksheet_set_row_pixels(s, 4, 200, nil))
             var mapOptions = lxw_image_options()
             mapOptions.x_offset = 6
             mapOptions.y_offset = 6
