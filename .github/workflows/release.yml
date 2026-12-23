@@ -6,7 +6,7 @@ on:
 
 jobs:
   release:
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       # GitHub の Settings → Secrets and variables → Actions に登録する値
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}          # App Store Connect APIキーのID

@@ -18,7 +18,7 @@
 ## 2. 開発環境（オーナー側）
 
 - オーナーは **Windows のみで Mac を持っていない**。実機は iPhone 15。
-- ビルドと配信は **すべて GitHub Actions（macos-15 ランナー、Xcode 26）** で行う。
+- ビルドと配信は **すべて GitHub Actions（macos-26 ランナー、Xcode 26）** で行う。
   - ローカルでの Xcode ビルドはできない前提で進めること。
 - 動作の確認は、オーナーが TestFlight で入れて実機で見る。
 
