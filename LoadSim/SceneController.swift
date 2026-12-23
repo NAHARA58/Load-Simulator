@@ -1096,7 +1096,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         }
         // 屋根のない荷台は向こうが見えるので、指の下に見えている床の輸送機器を優先する
         if boxes.count > 1, front.spec.openTop, let f = floorPoint(pt, planeY: origin.y) {
-            let p = SIMD2(Double(f.x - origin.x), Double(f.z - origin.z)) * 1000
+            let p = SIMD2(f.x - Double(origin.x), f.z - Double(origin.z)) * 1000
             if p.x >= 0, p.x <= c.lengthMM, p.y >= 0, p.y <= c.widthMM { return .primary }
             if let bed = beds.first(where: { $0.contains(p) }) { return .extra(bed.id) }
         }
