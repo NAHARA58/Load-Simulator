@@ -37,6 +37,18 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if !multiSelect, selection.count > 1 { selection = [] }
         }
     }
+    // カメラで補色のレイヤーだけ切り替える。積付・視点・再生位置は変更しない。
+    @Published var highlightContacts = UserDefaults.standard.object(forKey: "highlightContacts") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(highlightContacts, forKey: "highlightContacts")
+            view.pointOfView?.camera?.categoryBitMask = visibleCategories
+        }
+    }
+
+    private var visibleCategories: Int {
+        highlightContacts ? (1 | ContactLayer.category) : 1
+    }
+
     /// 入れ物を選んでいる（角に白い丸を出してサイズ変更できる）
     @Published var containerSelected = false { didSet { updateHandles() } }
     /// サイズ変更中の入れ物（表示用）
@@ -343,6 +355,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         let maxDim = max(size.x, size.y, size.z)
         let cam = SCNNode()
         cam.camera = SCNCamera()
+        cam.camera?.categoryBitMask = visibleCategories
         cam.camera?.zNear = 0.01
         cam.camera?.zFar = 500
         let fov: Float = 50
@@ -956,7 +969,7 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             if n.geometry == nil {
                 let selected = selection.contains(id)
                 n.enumerateChildNodes { child, _ in
-                    guard child.categoryBitMask != 2, let source = child.geometry, (source.name == "sel") != selected,
+                    guard child.categoryBitMask != ContactLayer.category, let source = child.geometry, (source.name == "sel") != selected,
                           let g = source.copy() as? SCNGeometry else { return }
                     g.materials = source.materials.map { original in
                         let m = (original.copy() as? SCNMaterial) ?? SCNMaterial()

@@ -81,7 +81,7 @@ struct LoadView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("loadScene")) } action: {
                     scene.availableFrame = $0
                 }
-                HStack(alignment: .center) {
+                HStack(alignment: .center, spacing: 6) {
                     HStack(spacing: 6) {
                         // 複数選択のオン・オフ
                         Button { scene.multiSelect.toggle() } label: {
@@ -100,8 +100,12 @@ struct LoadView: View {
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
-                    ZStack { palletRegistration }
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                    HStack(spacing: 6) {
+                        ContactShadowButton(isOn: $scene.highlightContacts)
+                        ZStack { palletRegistration }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
                 bottomBar
             }
@@ -309,11 +313,16 @@ struct LoadView: View {
             n + (unit.container.category == .pallet && unit.placed.contains { !$0.outside } ? 1 : 0)
         }
         if count > 0 {
-            let label = Label(count > 1 ? tr("セット登録", "Save set") : tr("荷物として登録", "Save as cargo"),
-                              systemImage: "square.and.arrow.down")
-                .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.horizontal, 10).frame(height: 36)
-                .background(Theme.card, in: Capsule()).foregroundStyle(Theme.ink)
+            let title = count > 1 ? tr("セット登録", "Save set") : tr("荷物として登録", "Save as cargo")
+            let label = ViewThatFits(in: .horizontal) {
+                Label(title, systemImage: "square.and.arrow.down").fixedSize()
+                Text(title).fixedSize()
+                Image(systemName: "square.and.arrow.down").font(.body)
+            }
+            .font(.caption.bold()).lineLimit(1)
+            .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 36)
+            .background(Theme.card, in: Capsule()).foregroundStyle(Theme.ink)
+            .accessibilityLabel(title)
             if count > 1 {
                 Menu {
                     Button(tr("全\(count)枚をセットで登録", "Save all \(count) pallets as a set")) { preparePallet(all: true) }
@@ -1213,6 +1222,31 @@ private struct CargoLegend: View {
     }
 }
 
+
+/// 同じ色の荷物が接する境目の補色を切り替える。
+private struct ContactShadowButton: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            Canvas { context, _ in
+                let ink = GraphicsContext.Shading.color(isOn ? .white : Theme.accent)
+                for x in [CGFloat(1), CGFloat(15)] {
+                    let box = Path(roundedRect: CGRect(x: x, y: 1, width: 12, height: 22), cornerRadius: 3)
+                    context.stroke(box, with: ink, lineWidth: 2)
+                }
+            }
+            .frame(width: 28, height: 24)
+            .frame(width: 48, height: 48)
+            .background(Circle().fill(isOn ? Theme.accent : .white))
+            .overlay(Circle().strokeBorder(isOn ? Theme.accent : Theme.line, lineWidth: 1.5))
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tr("荷物の境目の陰影", "Cargo contact shading"))
+        .accessibilityValue(isOn ? tr("補色", "Complementary") : tr("通常", "Standard"))
+    }
+}
 
 struct ResetViewButton: View {
     let action: () -> Void

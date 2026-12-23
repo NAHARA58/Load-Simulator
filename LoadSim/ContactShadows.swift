@@ -158,6 +158,8 @@ struct ContactShadows {
 /// 全色を1枚にまとめて、荷物数にかかわらず荷台ごとに一括描画する。
 @MainActor
 final class ContactLayer {
+    static let category = 1 << 1
+
     private static let material: SCNMaterial = {
         // 横軸は色相、縦軸は中央が接触線、端が透明。模様のテクスチャとは独立。
         let format = UIGraphicsImageRendererFormat()
@@ -193,7 +195,7 @@ final class ContactLayer {
     private var steps: [Int] = []
 
     init() {
-        node.categoryBitMask = 2   // 影はタップ・ドラッグ・ズームの判定から外す
+        node.categoryBitMask = Self.category   // 影はタップ・ドラッグ・ズームの判定から外す
         node.castsShadow = false
         node.renderingOrder = 3
     }
