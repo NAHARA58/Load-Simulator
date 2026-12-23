@@ -51,6 +51,8 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     /// 入れ物を選んでいる（角に白い丸を出してサイズ変更できる）
     @Published var containerSelected = false { didSet { updateHandles() } }
+    /// 選んでいる入れ物。nil は1台目、追加した2台目以降は LoadUnit.id
+    @Published private(set) var containerUnit: UUID?
     /// サイズ変更中の入れ物（表示用）
     @Published var liveSize: ContainerSpec?
     /// 荷物・輸送機器を動かせる（モードは1つにまとめたので常にオン）
@@ -251,6 +253,10 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         if force || containerChanged || store.extras != lastExtras || store.cargo != lastCargo {
             buildExtras(store, rebuild: force || containerChanged || store.cargo != lastCargo)
             lastExtras = store.extras
+            // 選んでいた2台目以降がなくなったら閉じ、大きさが変わったら枠を合わせ直す
+            if containerSelected, let unit = containerUnit {
+                if bed(for: unit) == nil { containerSelected = false } else { updateHandles() }
+            }
         }
         if force || store.placed != lastPlaced || store.cargo != lastCargo {
             if store.cargo != lastCargo { geometryCache.removeAll(); modelCache.removeAll() }
@@ -1003,7 +1009,13 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
 
     private func updateHandles() {
         handleRoot.childNodes.forEach { $0.removeFromParentNode() }
-        guard containerSelected, let c = resizeDraft ?? store?.container else { return }
+        guard containerSelected else { return }
+        if let unit = containerUnit {
+            // 2台目以降はどれを選んだか分かるように外枠を青く囲む（サイズは数値で変える）
+            if let bed = bed(for: unit) { outline(bed) }
+            return
+        }
+        guard let c = resizeDraft ?? store?.container else { return }
         let l = Float(c.lengthMM / 1000), w = Float(c.widthMM / 1000), h = Float(c.heightMM / 1000)
         let r = CGFloat(max(0.04, min(0.15, max(l, w, h) * 0.018)))
         let sphere = SCNSphere(radius: r)
@@ -1019,8 +1031,31 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         } } }
     }
 
+    private func outline(_ bed: ExtraBed) {
+        let c = bed.container
+        let lo = origin + SIMD3<Float>(Float(bed.offset.x / 1000), 0, Float(bed.offset.y / 1000))
+        let size = SIMD3<Float>(Float(c.lengthMM / 1000), Float(c.heightMM / 1000), Float(c.widthMM / 1000))
+        let r = CGFloat(max(0.012, min(0.03, size.max() * 0.004)))
+        for axis in 0..<3 {
+            let u = (axis + 1) % 3, v = (axis + 2) % 3
+            for a in [Float(0), 1] { for b in [Float(0), 1] {
+                var center = lo
+                center[axis] += size[axis] / 2
+                center[u] += size[u] * a
+                center[v] += size[v] * b
+                let box = SCNBox(width: axis == 0 ? CGFloat(size.x) : r * 2, height: axis == 1 ? CGFloat(size.y) : r * 2,
+                                 length: axis == 2 ? CGFloat(size.z) : r * 2, chamferRadius: 0)
+                box.firstMaterial?.diffuse.contents = Theme.accentUI
+                box.firstMaterial?.lightingModel = .constant
+                let n = SCNNode(geometry: box)
+                n.simdPosition = center
+                handleRoot.addChildNode(n)
+            } }
+        }
+    }
+
     private func hitHandle(at pt: CGPoint) -> (x: Int, y: Int, z: Int)? {
-        guard containerSelected else { return nil }
+        guard containerSelected, containerUnit == nil else { return nil }
         let hits = view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .rootNode: handleRoot,
                                               .ignoreHiddenNodes: true])
         if let name = hits.first?.node.name, name.hasPrefix("handle-") {
@@ -1040,31 +1075,54 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
         return best.map { (x: $0.0.0, y: $0.0.1, z: $0.0.2) }
     }
 
-    /// 輸送機器の箱の中（何もない空間も含む）をタップしたか
-    private func hitContainer(at pt: CGPoint) -> Bool {
-        if !view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .rootNode: containerRoot]).isEmpty {
-            return true
+    private enum ContainerHit {
+        case primary
+        case extra(UUID)
+    }
+
+    /// タップした輸送機器。箱の中の何もない空間も含む
+    private func hitContainer(at pt: CGPoint) -> ContainerHit? {
+        guard let c = store?.container else { return nil }
+        var boxes: [(hit: ContainerHit, spec: ContainerSpec, near: Float)] = []
+        if let t = rayDistance(pt, c, at: origin) { boxes.append((.primary, c, t)) }
+        for bed in beds {
+            let corner = origin + SIMD3<Float>(Float(bed.offset.x / 1000), 0, Float(bed.offset.y / 1000))
+            if let t = rayDistance(pt, bed.container, at: corner) { boxes.append((.extra(bed.id), bed.container, t)) }
         }
-        // 画面の点から伸ばした線が、輸送機器の箱（床〜高さの範囲）を通るか
-        guard let c = store?.container else { return false }
+        guard let front = boxes.min(by: { $0.near < $1.near }) else {
+            // 箱の外側にはみ出した外枠の線など
+            return view.hitTest(pt, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .rootNode: containerRoot]).isEmpty
+                ? nil : .primary
+        }
+        // 屋根のない荷台は向こうが見えるので、指の下に見えている床の輸送機器を優先する
+        if boxes.count > 1, front.spec.openTop, let f = floorPoint(pt, planeY: origin.y) {
+            let p = SIMD2(Double(f.x - origin.x), Double(f.z - origin.z)) * 1000
+            if p.x >= 0, p.x <= c.lengthMM, p.y >= 0, p.y <= c.widthMM { return .primary }
+            if let bed = beds.first(where: { $0.contains(p) }) { return .extra(bed.id) }
+        }
+        return front.hit
+    }
+
+    /// 画面の点から伸ばした線が輸送機器の箱（床〜高さの範囲）に入るまでの割合（0〜1）。通らなければ nil
+    private func rayDistance(_ pt: CGPoint, _ c: ContainerSpec, at corner: SIMD3<Float>) -> Float? {
         let a = view.unprojectPoint(SCNVector3(Float(pt.x), Float(pt.y), 0))
         let b = view.unprojectPoint(SCNVector3(Float(pt.x), Float(pt.y), 1))
         let o = SIMD3<Float>(a.x, a.y, a.z)
         let d = SIMD3<Float>(b.x - a.x, b.y - a.y, b.z - a.z)
-        let lo = origin - SIMD3<Float>(0, Float(c.deckMM / 1000), 0)
-        let hi = origin + SIMD3<Float>(Float(c.lengthMM / 1000), Float(c.heightMM / 1000), Float(c.widthMM / 1000))
+        let lo = corner - SIMD3<Float>(0, Float(c.deckMM / 1000), 0)
+        let hi = corner + SIMD3<Float>(Float(c.lengthMM / 1000), Float(c.heightMM / 1000), Float(c.widthMM / 1000))
         var tMin: Float = 0, tMax: Float = 1
         for i in 0..<3 {
             if abs(d[i]) < 1e-7 {
-                if o[i] < lo[i] || o[i] > hi[i] { return false }
+                if o[i] < lo[i] || o[i] > hi[i] { return nil }
             } else {
                 var t1 = (lo[i] - o[i]) / d[i], t2 = (hi[i] - o[i]) / d[i]
                 if t1 > t2 { swap(&t1, &t2) }
                 tMin = max(tMin, t1); tMax = min(tMax, t2)
-                if tMin > tMax { return false }
+                if tMin > tMax { return nil }
             }
         }
-        return true
+        return tMin
     }
 
     /// 積んだ荷物が入っている範囲（mm）
@@ -1188,9 +1246,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
                 selection = selection == [id] ? [] : [id]
             }
             containerSelected = false
-        } else if editMode, hitHandle(at: pt) != nil || hitContainer(at: pt) {
-            // 輸送機器をタップ：角に白い丸を出す
+        } else if editMode, hitHandle(at: pt) != nil {
             selected = nil
+        } else if editMode, let hit = hitContainer(at: pt) {
+            // 輸送機器をタップ：1台目は角に白い丸、2台目以降は青い枠を出す
+            selected = nil
+            if case .extra(let id) = hit { containerUnit = id } else { containerUnit = nil }
             containerSelected = true
         } else {
             selected = nil

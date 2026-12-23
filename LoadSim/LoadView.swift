@@ -402,8 +402,8 @@ struct LoadView: View {
     @ViewBuilder
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            if scene.containerSelected {
-                containerPanel
+            if scene.containerSelected, let spec = panelSpec {
+                containerPanel(spec)
             }
             if let sid = scene.selected, let p = store.items(in: scene.selectedUnit).first(where: { $0.id == sid }), let t = store.type(p.typeID) {
                 HStack {
@@ -504,12 +504,14 @@ struct LoadView: View {
     }
 
     /// 入れ物を選んでいるときの寸法表示（白い丸をドラッグ中も更新）
-    private var containerPanel: some View {
-        let c = scene.liveSize ?? store.container
-        let dragging = scene.liveSize != nil
+    private func containerPanel(_ spec: ContainerSpec) -> some View {
+        let index = panelIndex
+        let c = index == nil ? scene.liveSize ?? spec : spec
+        let dragging = index == nil && scene.liveSize != nil
+        let title = index.map { tr("\($0 + 2)台目：\(c.name)", "#\($0 + 2): \(c.name)") } ?? c.name
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(c.name).font(.subheadline).bold().lineLimit(1)
+                Text(title).font(.subheadline).bold().lineLimit(1)
                 Spacer()
                 // 規定値がある輸送機器で、サイズ（または積載重量）を変えていたら「規定値に戻す」
                 if !dragging, let preset = presetOf(c), preset.differs(from: c) {
@@ -528,12 +530,26 @@ struct LoadView: View {
                 sizeValue(.width, tr("幅", "Width"), c.widthMM, dragging)
                 sizeValue(.height, c.category == .pallet ? tr("積み高さ", "Height") : tr("高さ", "Height"), c.heightMM, dragging)
             }
-            Text(tr("白い丸をドラッグするか、数値をタップして入力（下の角：奥行き・幅／上の角：高さ）",
-                    "Drag a white dot or tap a number to type it (bottom corners: length & width, top corners: height)"))
+            Text(index == nil
+                 ? tr("白い丸をドラッグするか、数値をタップして入力（下の角：奥行き・幅／上の角：高さ）",
+                      "Drag a white dot or tap a number to type it (bottom corners: length & width, top corners: height)")
+                 : tr("数値をタップして入力できます", "Tap a number to type it"))
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(10)
         .surfacePanel()
+    }
+
+    /// 選んでいる輸送機器が追加積込みの何番目か（1台目なら nil）
+    private var panelIndex: Int? {
+        guard let id = scene.containerUnit else { return nil }
+        return store.extras.firstIndex { $0.id == id }
+    }
+
+    /// 選んでいる輸送機器
+    private var panelSpec: ContainerSpec? {
+        guard scene.containerUnit != nil else { return store.container }
+        return panelIndex.map { store.extras[$0].container }
     }
 
     /// カタログにある輸送機器なら、その規定値
@@ -543,10 +559,23 @@ struct LoadView: View {
     }
 
     private func resetToPreset(_ preset: ContainerSpec) {
-        let before = store.inside.count
-        store.record()
-        store.container = preset
-        let removed = before - store.inside.count
+        let removed: Int
+        if scene.containerUnit != nil {
+            guard let i = panelIndex else { return }
+            store.record()
+            var unit = store.extras[i]
+            unit.container = preset
+            unit.placed.removeAll {
+                $0.maxX > preset.lengthMM + 0.5 || $0.maxY > preset.widthMM + 0.5 || $0.maxZ > preset.heightMM + 0.5
+            }
+            removed = store.extras[i].placed.count - unit.placed.count
+            store.extras[i] = unit
+        } else {
+            let before = store.inside.count
+            store.record()
+            store.container = preset
+            removed = before - store.inside.count
+        }
         scene.message = removed > 0
             ? tr("規定値に戻しました（はみ出した\(removed)個を外しました）", "Reset to standard size (\(removed) removed)")
             : tr("規定値に戻しました", "Reset to standard size")
@@ -576,6 +605,17 @@ struct LoadView: View {
 
     /// 入力できる範囲（積んである荷物より小さくはできない）
     private func sizeRange(_ f: SizeField) -> ClosedRange<Double> {
+        if let i = panelIndex {
+            let c = store.extras[i].container, placed = store.extras[i].placed
+            let used: Double, limit: Double, now: Double
+            switch f {
+            case .length: (used, limit, now) = (placed.map(\.maxX).max() ?? 0, Limits.containerLength, c.lengthMM)
+            case .width: (used, limit, now) = (placed.map(\.maxY).max() ?? 0, Limits.containerWidth, c.widthMM)
+            case .height: (used, limit, now) = (placed.map(\.maxZ).max() ?? 0, Limits.containerHeight, c.heightMM)
+            }
+            let hi = max(now, limit)
+            return min(max(100, used), hi)...hi
+        }
         let inside = store.inside
         switch f {
         case .length:
@@ -603,8 +643,7 @@ struct LoadView: View {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         guard let input = formatter.number(from: sizeInput.trimmingCharacters(in: .whitespaces))?.doubleValue,
-              input.isFinite else { return }
-        let current = store.container
+              input.isFinite, let current = panelSpec else { return }
         let original: Double
         switch f {
         case .length: original = current.lengthMM
@@ -616,16 +655,22 @@ struct LoadView: View {
         let requested = DisplayUnits.imperial ? v : v.rounded()
         let r = sizeRange(f)
         let value = min(max(requested, r.lowerBound), r.upperBound)
-        var c = store.container
+        var c = current
         switch f {
         case .length: c.lengthMM = value
         case .width: c.widthMM = value
         case .height: c.heightMM = value
         }
-        guard c != store.container else { return }
-        if c.category == .custom { store.customContainer = c } else { c.edited = true }
-        store.record()
-        store.container = c
+        guard c != current else { return }
+        if let i = panelIndex {
+            if c.category != .custom { c.edited = true }
+            store.record()
+            store.extras[i].container = c
+        } else {
+            if c.category == .custom { store.customContainer = c } else { c.edited = true }
+            store.record()
+            store.container = c
+        }
         if value != requested {
             scene.message = tr("入力できる範囲（\(Fmt.mm(r.lowerBound))〜\(Fmt.mm(r.upperBound)) \(DisplayUnits.Quantity.length.symbol)）に合わせました",
                                "Adjusted to the allowed range (\(Fmt.mm(r.lowerBound))–\(Fmt.mm(r.upperBound)) \(DisplayUnits.Quantity.length.symbol))")
