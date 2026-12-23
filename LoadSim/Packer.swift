@@ -367,9 +367,40 @@ struct Packer {
         return touched / (2 * (c.dx + c.dy))
     }
 
+    /// 左右の重さをそろえる。前後に切り離せる列ごとに左右を反転するので、
+    /// 列の中の並び・段・支えは変わらず、積める個数も減らない。
+    private func sideBalanced(_ items: [Placed]) -> [Placed] {
+        let total = items.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
+        guard total > 0 else { return items }
+        // どの荷物もまたがない位置で前後に区切る
+        var rows: [[Int]] = []
+        var end = -Double.infinity
+        for i in items.indices.sorted(by: { items[$0].x < items[$1].x }) {
+            if rows.isEmpty || items[i].x >= end - 0.5 { rows.append([]) }
+            rows[rows.count - 1].append(i)
+            end = max(end, items[i].maxX)
+        }
+        // 列ごとの左右の片寄り（重さ × 中央からの距離）
+        var moments = rows.map { row in
+            row.reduce(0.0) { $0 + (types[items[$1].typeID]?.weightKg ?? 0) * (items[$1].y + items[$1].dy / 2 - W / 2) }
+        }
+        var sum = moments.reduce(0, +)
+        var out = items
+        // ずれが幅の 0.5% 以内になるか、よくならなくなるまで、いちばん効く列から反転する
+        while abs(sum) > total * W * 0.005 {
+            guard let k = moments.indices.min(by: { abs(sum - 2 * moments[$0]) < abs(sum - 2 * moments[$1]) }),
+                  abs(sum - 2 * moments[k]) < abs(sum) - 1e-6 else { break }
+            for i in rows[k] { out[i].y = W - out[i].y - out[i].dy }
+            sum -= 2 * moments[k]
+            moments[k] = -moments[k]
+        }
+        return out
+    }
+
     /// 混載時は荷物全体の重心を、外形が収まる範囲で床の中央に寄せる。
-    private func centered(_ placed: [Placed]) -> [Placed] {
-        guard !placed.isEmpty else { return placed }
+    private func centered(_ items: [Placed]) -> [Placed] {
+        guard !items.isEmpty else { return items }
+        let placed = container.category == .pallet ? items : sideBalanced(items)
         let minX = placed.map(\.x).min()!, maxX = placed.map(\.maxX).max()!
         let minY = placed.map(\.y).min()!, maxY = placed.map(\.maxY).max()!
         let total = placed.reduce(0.0) { $0 + (types[$1.typeID]?.weightKg ?? 0) }
