@@ -5,7 +5,7 @@ import libxlsxwriter
 struct LoadExcel {
     struct Item {
         let name: String
-        let patternPNG: Data
+        let patternPNG: Data?
         let length, width, height, weight, volume: Double
         let quantity: Int
         let color: UInt32
@@ -23,6 +23,7 @@ struct LoadExcel {
     let units: [Unit]
     let unloaded: [Item]
     let kinds: Int
+    let showPatterns: Bool
     let lengthSymbol, weightSymbol, volumeSymbol: String
 
     private typealias Sheet = UnsafeMutablePointer<lxw_worksheet>
@@ -82,9 +83,20 @@ struct LoadExcel {
                 try check(worksheet_write_number(s, r, c, value, f))
             }
         }
+        // 荷物表の列位置と数式の参照先を同じ列番号から決める。
+        let lengthCol: UInt16 = showPatterns ? 2 : 1
+        let widthCol = lengthCol + 1
+        let heightCol = lengthCol + 2
+        let eachCol = lengthCol + 3
+        let qtyCol = lengthCol + 4
+        let weightCol = lengthCol + 5
+        let volumeCol = lengthCol + 6
+        let totalCols = [qtyCol, weightCol, volumeCol]
+        let letters = Array("ABCDEFGHI")
+        func column(_ index: UInt16) -> Character { letters[Int(index)] }
         func heading(_ s: Sheet, _ r: UInt32, _ name: String) throws {
             try check(worksheet_set_row(s, r, 30, nil))
-            try check(worksheet_merge_range(s, r, 0, r, 8, name, title))
+            try check(worksheet_merge_range(s, r, 0, r, volumeCol, name, title))
         }
         func labels(_ s: Sheet, _ r: UInt32, _ values: [String]) throws {
             for (i, value) in values.enumerated() { try text(s, r, UInt16(i), value, header) }
@@ -93,7 +105,9 @@ struct LoadExcel {
         let weight = tr("重量", "Weight") + " (" + weightSymbol + ")"
         let volume = tr("容積", "Volume") + " (" + volumeSymbol + ")"
         let sum = tr("合計", "Total")
-        let summary = try sheet(tr("積み付け集計", "Summary"), [245, 100, 110, 126, 130, 106, 130, 110, 116])
+        var summaryWidths: [UInt32] = [245, 100, 110, 126, 130, 106, 130, 110]
+        if showPatterns { summaryWidths.append(116) }
+        let summary = try sheet(tr("積み付け集計", "Summary"), summaryWidths)
         try heading(summary, 0, tr("積み付け集計", "Load summary"))
         try labels(summary, 1, [tr("輸送機器数", "Units"), tr("種類", "Types"), tr("総個数", "All items"),
                                 tr("積載済み", "Loaded"), tr("未積載", "Unloaded"), "", "", ""])
@@ -107,9 +121,11 @@ struct LoadExcel {
         // 戻り値は合計の行番号（Excelの式で使う1始まり）と、再計算前の表示値。
         func table(_ s: Sheet, _ row: UInt32, _ items: [Item]) throws -> (row: UInt32, values: [Double]) {
             let suffix = " (" + lengthSymbol + ")"
-            try labels(s, row, [tr("荷物", "Cargo"), tr("模様", "Pattern"), tr("長さ / 径", "L / Dia.") + suffix,
-                                tr("幅", "Width") + suffix, tr("高さ", "Height") + suffix,
-                                tr("単重", "Each") + " (" + weightSymbol + ")", qty, weight, volume])
+            var headers = [tr("荷物", "Cargo"), tr("長さ / 径", "L / Dia.") + suffix,
+                           tr("幅", "Width") + suffix, tr("高さ", "Height") + suffix,
+                           tr("単重", "Each") + " (" + weightSymbol + ")", qty, weight, volume]
+            if showPatterns { headers.insert(tr("模様", "Pattern"), at: 1) }
+            try labels(s, row, headers)
             var values = [0.0, 0.0, 0.0]
             var r = row + 1
             for item in items {
@@ -119,50 +135,56 @@ struct LoadExcel {
                     colors[item.color] = f
                 }
                 try text(s, r, 0, item.name, colors[item.color])
-                try item.patternPNG.withUnsafeBytes { buffer in
-                    try check(worksheet_embed_image_buffer(s, r, 1,
-                        buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count))
+                if let png = item.patternPNG {
+                    try png.withUnsafeBytes { buffer in
+                        try check(worksheet_embed_image_buffer(s, r, 1,
+                            buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count))
+                    }
                 }
-                try number(s, r, 2, item.length, decimal)
-                if !item.round { try number(s, r, 3, item.width, decimal) }
-                try number(s, r, 4, item.height, decimal)
-                try number(s, r, 5, item.weight, decimal)
+                try number(s, r, lengthCol, item.length, decimal)
+                if !item.round { try number(s, r, widthCol, item.width, decimal) }
+                try number(s, r, heightCol, item.height, decimal)
+                try number(s, r, eachCol, item.weight, decimal)
                 let n = Double(item.quantity)
                 let lineWeight = n * item.weight
                 let lineVolume = n * item.volume
-                try number(s, r, 6, n)
+                try number(s, r, qtyCol, n)
                 let j = r + 1
-                try number(s, r, 7, lineWeight, decimal, "=F\(j)*G\(j)")
-                let base = item.round ? "PI()*(C\(j)/2)^2" : "C\(j)*D\(j)"
+                func cell(_ col: UInt16) -> String { "\(column(col))\(j)" }
+                try number(s, r, weightCol, lineWeight, decimal, "=\(cell(eachCol))*\(cell(qtyCol))")
+                let base = item.round ? "PI()*(\(cell(lengthCol))/2)^2" : "\(cell(lengthCol))*\(cell(widthCol))"
                 let divisor = lengthSymbol == "in" ? 1728 : 1_000_000_000
-                try number(s, r, 8, lineVolume, decimal, "=\(base)*E\(j)*G\(j)/\(divisor)")
+                try number(s, r, volumeCol, lineVolume, decimal, "=\(base)*\(cell(heightCol))*\(cell(qtyCol))/\(divisor)")
                 values[0] += n
                 values[1] += lineWeight
                 values[2] += lineVolume
                 r += 1
             }
             try text(s, r, 0, sum, total)
-            for (i, col) in ["G", "H", "I"].enumerated() {
-                let formula = items.isEmpty ? nil : "=SUM(\(col)\(row+2):\(col)\(r))"
-                try number(s, r, UInt16(6+i), values[i], i == 0 ? total : decimal, formula)
+            for (i, col) in totalCols.enumerated() {
+                let letter = column(col)
+                let formula = items.isEmpty ? nil : "=SUM(\(letter)\(row+2):\(letter)\(r))"
+                try number(s, r, col, values[i], i == 0 ? total : decimal, formula)
             }
             return (r+1, values)
         }
 
+        var loadWidths: [UInt32] = [245, 112, 92, 110, 120, 86, 140, 140]
+        if showPatterns { loadWidths.insert(100, at: 1) }
         var sums = [0.0, 0.0, 0.0]
         var capacity = 0.0, space = 0.0
         for (i, unit) in units.enumerated() {
             await Task.yield()
             try Task.checkCancellation()
             let name = "Load \(i+1)"
-            let s = try sheet(name, [245, 100, 112, 92, 110, 120, 86, 140, 140])
+            let s = try sheet(name, loadWidths)
             try heading(s, 0, "\(i+1)   " + unit.name)
-            try check(worksheet_merge_range(s, 1, 0, 1, 8, unit.size, header))
+            try check(worksheet_merge_range(s, 1, 0, 1, volumeCol, unit.size, header))
             try check(worksheet_set_row_pixels(s, 2, 275, nil))
             let views = try images(i)
             guard views.count == 3 else { throw failure }
             for (index, bytes) in views.enumerated() {
-                let col: UInt16 = [0, 3, 6][index]
+                let col: UInt16 = [0, widthCol, qtyCol][index]
                 var options = lxw_image_options()
                 options.x_offset = 6
                 options.y_offset = 6
@@ -174,7 +196,7 @@ struct LoadExcel {
                 }
             }
             // 荷重分布図
-            try check(worksheet_merge_range(s, 3, 0, 3, 8, LoadMap.title + "　" + unit.mapNote + "　"
+            try check(worksheet_merge_range(s, 3, 0, 3, volumeCol, LoadMap.title + "　" + unit.mapNote + "　"
                 + tr("（色が濃いほど重い　●は重心）", "(darker is heavier, dot is the center)"), header))
             // 図は最大390px・72dpiを1/3で貼るので、Excel上では約173pxになる
             try check(worksheet_set_row_pixels(s, 4, 200, nil))
@@ -191,10 +213,10 @@ struct LoadExcel {
             let r = UInt32(i + 5)
             try text(summary, r, 0, unit.name)
             try text(summary, r, 1, name)
-            for (j, col) in ["G", "H", "I"].enumerated() {
+            for (j, col) in totalCols.enumerated() {
                 let dest: UInt16 = [2, 3, 6][j]
                 sums[j] += result.values[j]
-                try number(summary, r, dest, result.values[j], j == 0 ? nil : decimal, "='\(name)'!\(col)\(result.row)")
+                try number(summary, r, dest, result.values[j], j == 0 ? nil : decimal, "='\(name)'!\(column(col))\(result.row)")
             }
             capacity += unit.capacity
             space += unit.volume
@@ -215,7 +237,7 @@ struct LoadExcel {
         let rest = try table(summary, last+3, unloaded)
         try number(summary, 2, 2, sums[0]+rest.values[0], total, "=D3+E3")
         try number(summary, 2, 3, sums[0], nil, "=C\(last+1)")
-        try number(summary, 2, 4, rest.values[0], nil, "=G\(rest.row)")
+        try number(summary, 2, 4, rest.values[0], nil, "=\(column(qtyCol))\(rest.row)")
         closed = true
         try check(workbook_close(book))
         return try Data(contentsOf: file)
