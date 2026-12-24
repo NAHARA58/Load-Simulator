@@ -261,6 +261,7 @@ struct LoadExcel {
             try Task.checkCancellation()
             let name = "Load \(i+1)"
             let s = try sheet(name, loadWidths)
+            worksheet_set_portrait(s)   // 図が大きいので、表まで1枚に収まるよう縦に印刷する
             try heading(s, 0, "\(i+1)   " + unit.name)
             try check(worksheet_merge_range(s, 1, 0, 1, volumeCol, unit.size, header))
             try check(worksheet_set_row_pixels(s, 2, UInt32(viewHeight) + 34, nil))
