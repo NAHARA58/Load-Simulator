@@ -154,8 +154,18 @@ struct LoadExcel {
                     var options = lxw_image_options()
                     options.cell_format = colors[item.color]
                     try png.withUnsafeBytes { buffer in
-                        try check(worksheet_embed_image_buffer_opt(s, r, 1,
-                            buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &options))
+                        let bytes = buffer.bindMemory(to: UInt8.self).baseAddress
+                        try check(worksheet_embed_image_buffer_opt(s, r, 1, bytes, buffer.count, &options))
+                        // プレビュー用。左に約48px・上に約12pxずれる分を戻し、150×35pxでセルに合わせる。
+                        var preview = lxw_image_options()
+                        preview.x_offset = 48
+                        preview.y_offset = 12
+                        preview.x_scale = 0.75 * 150 / Double(Self.swatch.width)
+                        preview.y_scale = 0.75 * 35 / Double(Self.swatch.height)
+                        try XlsxPreview.marker.withCString { mark in
+                            preview.description = mark
+                            try check(worksheet_insert_image_buffer_opt(s, r, 1, bytes, buffer.count, &preview))
+                        }
                     }
                 }
                 try number(s, r, lengthCol, item.length, decimal)
@@ -257,6 +267,7 @@ struct LoadExcel {
         try number(summary, 2, 4, rest.values[0], nil, "=\(column(qtyCol))\(rest.row)")
         closed = true
         try check(workbook_close(book))
-        return try Data(contentsOf: file)
+        let result = try Data(contentsOf: file)
+        return showPatterns ? try XlsxPreview.apply(to: result) : result
     }
 }
