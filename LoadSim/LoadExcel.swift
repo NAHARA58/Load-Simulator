@@ -27,7 +27,7 @@ struct LoadExcel {
     let lengthSymbol, weightSymbol, volumeSymbol: String
 
     /// 模様の見本の大きさ（px）
-    static let swatch = (width: 76, height: 22)
+    static let swatch = (width: 135, height: 36)
     /// iPhoneのプレビューは画像を約12px上・左に、列幅を約15%広く表示する。
     /// ずれても行からはみ出さないよう、画像を下に離して置く。
     private static let imageTop: Int32 = 18
@@ -146,18 +146,15 @@ struct LoadExcel {
                 }
                 try text(s, r, 0, item.name, colors[item.color])
                 if showPatterns {
-                    // セル内画像はプレビューで空白になるため、色を塗ったセルの上に普通の画像を置く。
                     try check(worksheet_set_row_pixels(s, r, 36, nil))
-                    try check(worksheet_write_blank(s, r, 1, colors[item.color]))
+                    if item.patternPNG == nil { try check(worksheet_write_blank(s, r, 1, colors[item.color])) }
                 }
                 if let png = item.patternPNG {
+                    // セルの中に入れ、セルの大きさに合わせて伸び縮みさせる。余白は荷物の色で塗る。
                     var options = lxw_image_options()
-                    options.x_offset = 51
-                    options.y_offset = 13
-                    options.x_scale = 0.75
-                    options.y_scale = 0.75
+                    options.cell_format = colors[item.color]
                     try png.withUnsafeBytes { buffer in
-                        try check(worksheet_insert_image_buffer_opt(s, r, 1,
+                        try check(worksheet_embed_image_buffer_opt(s, r, 1,
                             buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &options))
                     }
                 }
