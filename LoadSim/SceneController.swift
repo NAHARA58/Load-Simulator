@@ -859,11 +859,12 @@ final class SceneController: NSObject, ObservableObject, UIGestureRecognizerDele
             layer.node.simdPosition = SIMD3(-Float(p.dx / 2000), -Float(p.dz / 2000), -Float(p.dy / 2000))
             root.addChildNode(layer.node)
         }
-        // 外形：うっすら透ける箱（形の欠けたところもタップで選べるように）
+        // 外形：見えない箱（形の欠けたところもタップで選べるように）。
+        // 中の荷物の表面と同じ位置にあり、描くとちらつくため、タップの判定だけに使う。
         let shell = SCNBox(width: CGFloat(p.dx / 1000), height: CGFloat(p.dz / 1000), length: CGFloat(p.dy / 1000), chamferRadius: 0)
         let sm = SCNMaterial()
-        sm.diffuse.contents = UIColor(white: 1, alpha: 0.12)
         sm.lightingModel = .constant
+        sm.colorBufferWriteMask = []
         sm.writesToDepthBuffer = false
         shell.materials = [sm]
         let sn = SCNNode(geometry: shell)
