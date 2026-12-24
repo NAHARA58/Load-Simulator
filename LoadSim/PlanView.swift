@@ -92,7 +92,7 @@ struct HomeView: View {
                     ProSheet()
                 }
             }
-            .navigationTitle("Cargo Fit")
+            .navigationTitle("Cargo Fit Pro")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let next = history.next {
