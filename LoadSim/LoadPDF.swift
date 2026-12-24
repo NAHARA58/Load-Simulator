@@ -143,11 +143,11 @@ private struct LoadDocument: FileDocument {
         let volume = DisplayUnits.Quantity.volume
         // 未積載分も含め、ブック全体で模様列の有無をそろえる。
         let showPatterns = cargo.contains { $0.quantity > 0 && $0.pattern != nil }
-        // B列の幅100px、行高21pt（28px）に合わせて荷物ごとに一度だけ描く。
+        // 模様のある荷物だけ、見本を一度だけ描く。
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         format.opaque = true
-        let size = CGSize(width: 100, height: 28)
+        let size = CGSize(width: LoadExcel.swatch.width, height: LoadExcel.swatch.height)
         let swatches = UIGraphicsImageRenderer(size: size, format: format)
         var patterns: [UUID: Data] = [:]
         func items(_ counts: [UUID: Int]) throws -> [LoadExcel.Item] {
@@ -156,18 +156,16 @@ private struct LoadDocument: FileDocument {
                 var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
                 t.uiColor.getRed(&red, green: &green, blue: &blue, alpha: nil)
                 let rgb = (UInt32(red * 255) << 16) | (UInt32(green * 255) << 8) | UInt32(blue * 255)
-                if showPatterns, patterns[t.id] == nil {
+                if let pattern = t.pattern, patterns[t.id] == nil {
                     let image = swatches.image { ctx in
                         t.uiColor.setFill()
                         ctx.fill(CGRect(origin: .zero, size: size))
-                        if let pattern = t.pattern {
-                            let cg = ctx.cgContext
-                            cg.setStrokeColor(UIColor(white: 0.43, alpha: 1).cgColor)
-                            cg.setLineWidth(1.4)
-                            cg.setLineCap(.round)
-                            cg.addPath(pattern.path(in: size, unit: 5).cgPath)
-                            cg.strokePath()
-                        }
+                        let cg = ctx.cgContext
+                        cg.setStrokeColor(UIColor(white: 0.43, alpha: 1).cgColor)
+                        cg.setLineWidth(1.4)
+                        cg.setLineCap(.round)
+                        cg.addPath(pattern.path(in: size, unit: 5).cgPath)
+                        cg.strokePath()
                     }
                     guard let png = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
                     patterns[t.id] = png

@@ -26,6 +26,12 @@ struct LoadExcel {
     let showPatterns: Bool
     let lengthSymbol, weightSymbol, volumeSymbol: String
 
+    /// 模様の見本の大きさ（px）
+    static let swatch = (width: 76, height: 22)
+    /// iPhoneのプレビューは画像を約12px上・左に、列幅を約15%広く表示する。
+    /// ずれても行からはみ出さないよう、画像を下に離して置く。
+    private static let imageTop: Int32 = 18
+
     private typealias Sheet = UnsafeMutablePointer<lxw_worksheet>
     private typealias Style = UnsafeMutablePointer<lxw_format>
 
@@ -70,6 +76,10 @@ struct LoadExcel {
             worksheet_set_landscape(s)
             worksheet_fit_to_pages(s, 1, 0)
             worksheet_set_default_row(s, 21, 0)
+            // プレビューは標準の行高を使った行を低く数え、画像が上にずれるので、行ごとに高さを書く。
+            for r in 0..<UInt32(units.count + kinds + 20) {
+                try check(worksheet_set_row_pixels(s, r, 28, nil))
+            }
             return s
         }
         func text(_ s: Sheet, _ r: UInt32, _ c: UInt16, _ value: String, _ f: Style? = nil) throws {
@@ -105,7 +115,7 @@ struct LoadExcel {
         let weight = tr("重量", "Weight") + " (" + weightSymbol + ")"
         let volume = tr("容積", "Volume") + " (" + volumeSymbol + ")"
         let sum = tr("合計", "Total")
-        var summaryWidths: [UInt32] = [245, 100, 110, 126, 130, 106, 130, 110]
+        var summaryWidths: [UInt32] = [245, showPatterns ? 130 : 100, 110, 126, 130, 106, 130, 110]
         if showPatterns { summaryWidths.append(116) }
         let summary = try sheet(tr("積み付け集計", "Summary"), summaryWidths)
         try heading(summary, 0, tr("積み付け集計", "Load summary"))
@@ -135,10 +145,20 @@ struct LoadExcel {
                     colors[item.color] = f
                 }
                 try text(s, r, 0, item.name, colors[item.color])
+                if showPatterns {
+                    // セル内画像はプレビューで空白になるため、色を塗ったセルの上に普通の画像を置く。
+                    try check(worksheet_set_row_pixels(s, r, 36, nil))
+                    try check(worksheet_write_blank(s, r, 1, colors[item.color]))
+                }
                 if let png = item.patternPNG {
+                    var options = lxw_image_options()
+                    options.x_offset = 51
+                    options.y_offset = 13
+                    options.x_scale = 0.75
+                    options.y_scale = 0.75
                     try png.withUnsafeBytes { buffer in
-                        try check(worksheet_embed_image_buffer(s, r, 1,
-                            buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count))
+                        try check(worksheet_insert_image_buffer_opt(s, r, 1,
+                            buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &options))
                     }
                 }
                 try number(s, r, lengthCol, item.length, decimal)
@@ -170,7 +190,7 @@ struct LoadExcel {
         }
 
         var loadWidths: [UInt32] = [245, 112, 92, 110, 120, 86, 140, 140]
-        if showPatterns { loadWidths.insert(100, at: 1) }
+        if showPatterns { loadWidths.insert(130, at: 1) }
         var sums = [0.0, 0.0, 0.0]
         var capacity = 0.0, space = 0.0
         for (i, unit) in units.enumerated() {
@@ -187,7 +207,7 @@ struct LoadExcel {
                 let col: UInt16 = [0, widthCol, qtyCol][index]
                 var options = lxw_image_options()
                 options.x_offset = 6
-                options.y_offset = 6
+                options.y_offset = Self.imageTop
                 options.x_scale = 0.25
                 options.y_scale = 0.25
                 try bytes.withUnsafeBytes { buffer in
@@ -202,7 +222,7 @@ struct LoadExcel {
             try check(worksheet_set_row_pixels(s, 4, 200, nil))
             var mapOptions = lxw_image_options()
             mapOptions.x_offset = 6
-            mapOptions.y_offset = 6
+            mapOptions.y_offset = Self.imageTop
             mapOptions.x_scale = 1.0 / 3
             mapOptions.y_scale = 1.0 / 3
             try unit.mapPNG.withUnsafeBytes { buffer in
