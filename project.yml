@@ -18,7 +18,7 @@ targets:
     info:
       path: LoadSim/Info.plist
       properties:
-        CFBundleDisplayName: Cargo Fit
+        CFBundleDisplayName: Cargo Fit 3D
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, ja]
         ITSAppUsesNonExemptEncryption: false
