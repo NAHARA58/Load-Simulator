@@ -6,10 +6,15 @@ struct LoadExcel {
     struct Item {
         let name: String
         let patternPNG: Data?
-        let length, width, height, weight, volume: Double
+        let length, width, height: Double
+        /// 以前の登録データで分からないときは nil（空欄にする）
+        let weight: Double?
+        let volume: Double
         let quantity: Int
         let color: UInt32
         let round: Bool
+        /// パレットごと登録した荷物の、1枚分の内訳
+        var contents: [Item] = []
     }
 
     struct Unit {
@@ -68,6 +73,10 @@ struct LoadExcel {
         let decimal = try style(number: "#,##0.0#####")
         let percent = try style(number: "0.0%")
         var colors: [UInt32: Style] = [:]
+        var contentRows = 0
+        for item in units.flatMap(\.items) + unloaded where !item.contents.isEmpty {
+            contentRows += item.contents.count + 4
+        }
         func sheet(_ name: String, _ widths: [UInt32]) throws -> Sheet {
             guard let s = workbook_add_worksheet(book, name) else { throw failure }
             for (i, width) in widths.enumerated() {
@@ -77,7 +86,7 @@ struct LoadExcel {
             worksheet_fit_to_pages(s, 1, 0)
             worksheet_set_default_row(s, 21, 0)
             // プレビューは標準の行高を使った行を低く数え、画像が上にずれるので、行ごとに高さを書く。
-            for r in 0..<UInt32(units.count + kinds + 20) {
+            for r in 0..<UInt32(units.count + kinds + 20 + contentRows) {
                 try check(worksheet_set_row_pixels(s, r, 28, nil))
             }
             return s
@@ -171,14 +180,14 @@ struct LoadExcel {
                 try number(s, r, lengthCol, item.length, decimal)
                 if !item.round { try number(s, r, widthCol, item.width, decimal) }
                 try number(s, r, heightCol, item.height, decimal)
-                try number(s, r, eachCol, item.weight, decimal)
+                if let each = item.weight { try number(s, r, eachCol, each, decimal) }
                 let n = Double(item.quantity)
-                let lineWeight = n * item.weight
+                let lineWeight = n * (item.weight ?? 0)
                 let lineVolume = n * item.volume
                 try number(s, r, qtyCol, n)
                 let j = r + 1
                 func cell(_ col: UInt16) -> String { "\(column(col))\(j)" }
-                try number(s, r, weightCol, lineWeight, decimal, "=\(cell(eachCol))*\(cell(qtyCol))")
+                if item.weight != nil { try number(s, r, weightCol, lineWeight, decimal, "=\(cell(eachCol))*\(cell(qtyCol))") }
                 let base = item.round ? "PI()*(\(cell(lengthCol))/2)^2" : "\(cell(lengthCol))*\(cell(widthCol))"
                 let divisor = lengthSymbol == "in" ? 1728 : 1_000_000_000
                 try number(s, r, volumeCol, lineVolume, decimal, "=\(base)*\(cell(heightCol))*\(cell(qtyCol))/\(divisor)")
@@ -189,11 +198,22 @@ struct LoadExcel {
             }
             try text(s, r, 0, sum, total)
             for (i, col) in totalCols.enumerated() {
+                // 重さの分からない荷物があるときは、途中までの合計を出さない。
+                if i == 1, items.contains(where: { $0.weight == nil }) { continue }
                 let letter = column(col)
                 let formula = items.isEmpty ? nil : "=SUM(\(letter)\(row+2):\(letter)\(r))"
                 try number(s, r, col, values[i], i == 0 ? total : decimal, formula)
             }
             return (r+1, values)
+        }
+
+        /// 荷物表の下に、パレットごとの1枚分の内訳を並べる。上の合計には足さない。
+        func breakdown(_ s: Sheet, after row: UInt32, _ items: [Item]) throws {
+            var next = row + 1
+            for item in items where !item.contents.isEmpty {
+                try heading(s, next, item.name + "　×\(item.quantity)　" + tr("1パレットの内訳", "Contents per pallet"))
+                next = try table(s, next + 1, item.contents).row + 1
+            }
         }
 
         var loadWidths: [UInt32] = [245, 112, 92, 110, 120, 86, 140, 140]
@@ -237,6 +257,7 @@ struct LoadExcel {
                     buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &mapOptions))
             }
             let result = try table(s, 5, unit.items)
+            try breakdown(s, after: result.row, unit.items)
             let r = UInt32(i + 5)
             try text(summary, r, 0, unit.name)
             try text(summary, r, 1, name)
@@ -262,6 +283,7 @@ struct LoadExcel {
         try number(summary, last, 7, space > 0 ? sums[2]/space : 0, percent, "=IFERROR(G\(last+1)/\(space),0)")
         try heading(summary, last+2, tr("未積載の荷物", "Unloaded cargo"))
         let rest = try table(summary, last+3, unloaded)
+        try breakdown(summary, after: rest.row, unloaded)
         try number(summary, 2, 2, sums[0]+rest.values[0], total, "=D3+E3")
         try number(summary, 2, 3, sums[0], nil, "=C\(last+1)")
         try number(summary, 2, 4, rest.values[0], nil, "=\(column(qtyCol))\(rest.row)")

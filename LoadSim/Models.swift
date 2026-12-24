@@ -164,6 +164,10 @@ struct CargoPart: Codable, Equatable {
     var modelLabel: String? = nil
     var modelSize: SIMD3<Double>? = nil
     var quarterTurns: Int? = nil
+    // 積付図に内訳を出すための、登録時の名前と1個の重さ（以前のデータでは未指定）
+    var itemName: String? = nil
+    var itemNameEdited: Bool? = nil
+    var itemWeight: Double? = nil
 }
 
 enum CargoShape: String, Codable, CaseIterable, Identifiable {

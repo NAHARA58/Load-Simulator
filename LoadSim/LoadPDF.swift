@@ -142,7 +142,9 @@ private struct LoadDocument: FileDocument {
         let weight = DisplayUnits.Quantity.weight
         let volume = DisplayUnits.Quantity.volume
         // 未積載分も含め、ブック全体で模様列の有無をそろえる。
-        let showPatterns = cargo.contains { $0.quantity > 0 && $0.pattern != nil }
+        let showPatterns = cargo.contains { t in
+            t.quantity > 0 && (t.pattern != nil || t.contents.contains { $0.type.pattern != nil })
+        }
         // 模様のある荷物だけ、見本を一度だけ描く。
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
@@ -150,31 +152,35 @@ private struct LoadDocument: FileDocument {
         let size = CGSize(width: LoadExcel.swatch.width, height: LoadExcel.swatch.height)
         let swatches = UIGraphicsImageRenderer(size: size, format: format)
         var patterns: [UUID: Data] = [:]
+        func excelItem(_ t: CargoType, _ n: Int, weight each: Double?) throws -> LoadExcel.Item {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+            t.uiColor.getRed(&red, green: &green, blue: &blue, alpha: nil)
+            let rgb = (UInt32(red * 255) << 16) | (UInt32(green * 255) << 8) | UInt32(blue * 255)
+            if let pattern = t.pattern, patterns[t.id] == nil {
+                let image = swatches.image { ctx in
+                    t.uiColor.setFill()
+                    ctx.fill(CGRect(origin: .zero, size: size))
+                    let cg = ctx.cgContext
+                    cg.setStrokeColor(UIColor(white: 0.43, alpha: 1).cgColor)
+                    cg.setLineWidth(1.4)
+                    cg.setLineCap(.round)
+                    cg.addPath(pattern.path(in: size, unit: 5).cgPath)
+                    cg.strokePath()
+                }
+                guard let png = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                patterns[t.id] = png
+            }
+            let contents = try t.contents.map { try excelItem($0.type, $0.count, weight: $0.weight) }
+            return LoadExcel.Item(name: t.displayName, patternPNG: patterns[t.id],
+                length: length.display(t.lengthMM), width: length.display(t.widthMM),
+                height: length.display(t.heightMM), weight: each.map { weight.display($0) },
+                volume: volume.display(t.unitVolumeM3), quantity: n, color: rgb,
+                round: t.packingShape == .cylinder, contents: contents)
+        }
         func items(_ counts: [UUID: Int]) throws -> [LoadExcel.Item] {
             try cargo.compactMap { t in
                 guard let n = counts[t.id], n > 0 else { return nil }
-                var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
-                t.uiColor.getRed(&red, green: &green, blue: &blue, alpha: nil)
-                let rgb = (UInt32(red * 255) << 16) | (UInt32(green * 255) << 8) | UInt32(blue * 255)
-                if let pattern = t.pattern, patterns[t.id] == nil {
-                    let image = swatches.image { ctx in
-                        t.uiColor.setFill()
-                        ctx.fill(CGRect(origin: .zero, size: size))
-                        let cg = ctx.cgContext
-                        cg.setStrokeColor(UIColor(white: 0.43, alpha: 1).cgColor)
-                        cg.setLineWidth(1.4)
-                        cg.setLineCap(.round)
-                        cg.addPath(pattern.path(in: size, unit: 5).cgPath)
-                        cg.strokePath()
-                    }
-                    guard let png = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
-                    patterns[t.id] = png
-                }
-                return LoadExcel.Item(name: t.displayName, patternPNG: patterns[t.id],
-                    length: length.display(t.lengthMM), width: length.display(t.widthMM),
-                    height: length.display(t.heightMM), weight: weight.display(t.weightKg),
-                    volume: volume.display(t.unitVolumeM3), quantity: n, color: rgb,
-                    round: t.packingShape == .cylinder)
+                return try excelItem(t, n, weight: t.weightKg)
             }
         }
         var remaining = types.mapValues { $0.quantity }
@@ -295,9 +301,9 @@ private struct LoadDocument: FileDocument {
                 }
                 if y + 98 + (unit == nil ? 0 : viewsHeight) > 794 { begin() }
                 header(showViews: true)
-                for (item, count) in rows {
+                @MainActor func row(_ item: CargoType, _ count: Int, weight: Double?, indent: CGFloat = 0) {
                     if y + 26 > 794 { begin(); header() }
-                    let swatch = CGRect(x: 33, y: y + 6, width: 14, height: 14)
+                    let swatch = CGRect(x: 33 + indent, y: y + 6, width: 14, height: 14)
                     item.uiColor.setFill()
                     UIRectFill(swatch)
                     if let pattern = item.pattern {
@@ -312,12 +318,29 @@ private struct LoadDocument: FileDocument {
                         cg.strokePath()
                         cg.restoreGState()
                     }
-                    line(item.displayName, 52, y + 5, 132)
+                    line(item.displayName, 52 + indent, y + 5, 132 - indent)
                     line(item.sizeText, 187, y + 5, 155, 10)
-                    line(Fmt.kg(item.weightKg), 345, y + 5, 83)
+                    line(weight.map { Fmt.kg($0) } ?? "—", 345, y + 5, 83)
                     line(String(count), 431, y + 5, 46)
-                    line(Fmt.kg(item.weightKg * Double(count)), 479, y + 5, 84)
+                    line(weight.map { Fmt.kg($0 * Double(count)) } ?? "—", 479, y + 5, 84)
                     y += 26
+                }
+                for (item, count) in rows {
+                    row(item, count, weight: item.weightKg)
+                    // パレットごと登録した荷物は、すぐ下に1枚分の内訳を出す。
+                    let contents = item.contents
+                    guard !contents.isEmpty else { continue }
+                    if y + 46 > 794 { begin(); header() }
+                    let total = contents.reduce(0) { $0 + $1.count }
+                    line(tr("1パレットの内訳（荷物 \(total) 個）", "Contents per pallet (\(total) items)"),
+                         52, y + 3, 480, 9, bold: true)
+                    y += 20
+                    for content in contents {
+                        row(content.type, content.count, weight: content.weight, indent: 19)
+                    }
+                    tint.setFill()
+                    UIRectFill(CGRect(x: 32, y: y + 2, width: 531, height: 1))
+                    y += 6
                 }
                 y += 18
             }
