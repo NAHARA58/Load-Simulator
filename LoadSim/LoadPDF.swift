@@ -152,9 +152,12 @@ private struct LoadDocument: FileDocument {
         let size = CGSize(width: LoadExcel.swatch.width, height: LoadExcel.swatch.height)
         let swatches = UIGraphicsImageRenderer(size: size, format: format)
         var patterns: [UUID: Data] = [:]
+        let badges = PalletMap.badges(cargo)
         func excelItem(_ t: CargoType, _ n: Int, weight each: Double?) throws -> LoadExcel.Item {
+            // パレットは配置図と同じ色・番号にする。
+            let badge = badges[t.id]
             var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
-            t.uiColor.getRed(&red, green: &green, blue: &blue, alpha: nil)
+            (badge?.color ?? t.uiColor).getRed(&red, green: &green, blue: &blue, alpha: nil)
             let rgb = (UInt32(red * 255) << 16) | (UInt32(green * 255) << 8) | UInt32(blue * 255)
             if let pattern = t.pattern, patterns[t.id] == nil {
                 let image = swatches.image { ctx in
@@ -171,7 +174,7 @@ private struct LoadDocument: FileDocument {
                 patterns[t.id] = png
             }
             let contents = try t.contents.map { try excelItem($0.type, $0.count, weight: $0.weight) }
-            return LoadExcel.Item(name: t.displayName, patternPNG: patterns[t.id],
+            return LoadExcel.Item(name: badge.map { $0.symbol + " " + t.displayName } ?? t.displayName, patternPNG: patterns[t.id],
                 length: length.display(t.lengthMM), width: length.display(t.widthMM),
                 height: length.display(t.heightMM), weight: each.map { weight.display($0) },
                 volume: volume.display(t.unitVolumeM3), quantity: n, color: rgb,
@@ -192,12 +195,17 @@ private struct LoadDocument: FileDocument {
                 remaining[p.typeID, default: 0] -= 1
             }
             let map = LoadMap(container: c, placed: unit.placed, types: types)
+            let pallets = PalletMap(container: c, placed: unit.placed, badges: badges)
+            let area = LoadExcel.mapArea(showPatterns: showPatterns, paired: pallets != nil)
             // 1画素＝1ピクセルとして書き出し、Excel側で 1/3 に縮めて表示する。
-            guard let cg = map.image(maxSize: CGSize(width: 700, height: 130), scale: 3).cgImage,
-                  let png = UIImage(cgImage: cg).pngData() else { throw CocoaError(.fileWriteUnknown) }
+            func picture(_ image: UIImage) throws -> LoadExcel.Picture {
+                guard let cg = image.cgImage, let png = UIImage(cgImage: cg).pngData() else { throw CocoaError(.fileWriteUnknown) }
+                return .init(png: png, height: Double(image.size.height) * 96 / 72)
+            }
             return LoadExcel.Unit(name: c.name, size: c.sizeText, capacity: weight.display(c.maxLoadKg),
                                   volume: volume.display(c.volumeM3), items: try items(counts),
-                                  mapPNG: png, mapNote: map.note)
+                                  map: try picture(map.image(maxSize: area)), mapNote: map.note,
+                                  pallets: try pallets.map { try picture($0.image(maxSize: area)) })
         }
         let workbook = LoadExcel(units: details, unloaded: try items(remaining), kinds: cargo.count,
                                  showPatterns: showPatterns, lengthSymbol: length.symbol,
@@ -237,8 +245,8 @@ private struct LoadDocument: FileDocument {
         let units = [LoadUnit(container: store.container, placed: store.inside)] + store.extras
         let renderer = SceneController()
         let types = Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) })
+        let badges = PalletMap.badges(cargo)
         let mapHeight: CGFloat = 84
-        let viewsHeight: CGFloat = 180 + 12 + mapHeight + 12
         data = UIGraphicsPDFRenderer(bounds: paper).pdfData { context in
             var page = 0
             var y: CGFloat = 0
@@ -267,6 +275,9 @@ private struct LoadDocument: FileDocument {
 
             @MainActor func table(_ title: String, _ detail: String, _ rows: [(CargoType, Int)],
                        unit: LoadUnit? = nil) {
+                let pallets = unit.flatMap { PalletMap(container: $0.container, placed: $0.placed, badges: badges) }
+                // パレットがあるときは2つの図を横に並べ、題名をそれぞれの上に書く。
+                let viewsHeight: CGFloat = 180 + 12 + mapHeight + 12 + (pallets == nil ? 0 : 18)
                 @MainActor func header(showViews: Bool = false) {
                     line(title, 32, y, 531, 14, bold: true)
                     line(detail, 32, y + 22, 531)
@@ -282,12 +293,24 @@ private struct LoadDocument: FileDocument {
                         // 3方向の図の下に荷重分布図
                         let map = LoadMap(container: unit.container, placed: unit.placed, types: types)
                         let top = y + 180 + 12
-                        line(LoadMap.title, 32, top, 170, bold: true)
-                        line(map.note, 32, top + 19, 175, 9)
-                        line(tr("色が濃いほど重い　●は重心", "Darker is heavier, dot is the center"), 32, top + 34, 175, 9)
-                        let picture = map.image(maxSize: CGSize(width: 350, height: mapHeight), scale: 4)
-                        picture.draw(in: CGRect(x: 213 + (350 - picture.size.width) / 2, y: top,
-                                                width: picture.size.width, height: picture.size.height))
+                        func place(_ picture: UIImage, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat) {
+                            picture.draw(in: CGRect(x: x + (width - picture.size.width) / 2, y: y,
+                                                    width: picture.size.width, height: picture.size.height))
+                        }
+                        if let pallets {
+                            let area = CGSize(width: 256, height: mapHeight)
+                            line(LoadMap.title, 32, top, 90, bold: true)
+                            line(map.note, 112, top + 2, 180, 9)
+                            place(map.image(maxSize: area, scale: 4), 32, top + 18, area.width)
+                            line(PalletMap.title, 307, top, 90, bold: true)
+                            line(PalletMap.note, 392, top + 2, 175, 9)
+                            place(pallets.image(maxSize: area, scale: 4), 307, top + 18, area.width)
+                        } else {
+                            line(LoadMap.title, 32, top, 170, bold: true)
+                            line(map.note, 32, top + 19, 175, 9)
+                            line(tr("色が濃いほど重い　●は重心", "Darker is heavier, dot is the center"), 32, top + 34, 175, 9)
+                            place(map.image(maxSize: CGSize(width: 350, height: mapHeight), scale: 4), 213, top, 350)
+                        }
                         y += viewsHeight
                     }
                     tint.setFill()
@@ -304,9 +327,17 @@ private struct LoadDocument: FileDocument {
                 @MainActor func row(_ item: CargoType, _ count: Int, weight: Double?, indent: CGFloat = 0) {
                     if y + 26 > 794 { begin(); header() }
                     let swatch = CGRect(x: 33 + indent, y: y + 6, width: 14, height: 14)
-                    item.uiColor.setFill()
-                    UIRectFill(swatch)
-                    if let pattern = item.pattern {
+                    if let badge = badges[item.id] {
+                        let mark = swatch.insetBy(dx: -1.5, dy: -1.5)
+                        badge.color.setFill()
+                        UIBezierPath(roundedRect: mark, cornerRadius: 4).fill()
+                        PalletMap.draw("\(badge.number)", at: CGPoint(x: mark.midX, y: mark.midY),
+                                       size: badge.number < 10 ? 11 : 9, color: badge.textColor)
+                    } else {
+                        item.uiColor.setFill()
+                        UIRectFill(swatch)
+                    }
+                    if badges[item.id] == nil, let pattern = item.pattern {
                         let cg = context.cgContext
                         cg.saveGState()
                         cg.clip(to: swatch)

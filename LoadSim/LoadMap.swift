@@ -65,15 +65,24 @@ struct LoadMap {
         return tr("重心のずれ：前後 \(x)・左右 \(y)", "Off center: length \(x), width \(y)")
     }
 
-    private var showsEnds: Bool { container.category != .pallet }
+    /// 縦横の比率を保って maxSize に収まる枠と、奥・扉側の文字を含む絵の大きさ
+    static func layout(_ c: ContainerSpec, maxSize: CGSize) -> (map: CGRect, size: CGSize) {
+        let side: CGFloat = c.category != .pallet ? 32 : 1
+        let ratio = CGFloat(max(1, c.lengthMM) / max(1, c.widthMM))
+        let height = min(maxSize.height - 2, (maxSize.width - side * 2) / ratio)
+        let map = CGRect(x: side, y: 1, width: height * ratio, height: height)
+        return (map, CGSize(width: map.width + side * 2, height: height + 2))
+    }
+
+    static func drawEnds(_ c: ContainerSpec, _ map: CGRect) {
+        guard c.category != .pallet else { return }
+        label(tr("奥", "Front"), in: CGRect(x: 0, y: map.midY - 7, width: map.minX - 3, height: 14), .right)
+        label(tr("扉側", "Door"), in: CGRect(x: map.maxX + 3, y: map.midY - 7, width: map.minX - 3, height: 14), .left)
+    }
 
     /// 縦横の比率を保って maxSize に収まる絵
     func image(maxSize: CGSize, scale: CGFloat = 3) -> UIImage {
-        let side: CGFloat = showsEnds ? 32 : 1
-        let ratio = CGFloat(max(1, container.lengthMM) / max(1, container.widthMM))
-        let height = min(maxSize.height - 2, (maxSize.width - side * 2) / ratio)
-        let map = CGRect(x: side, y: 1, width: height * ratio, height: height)
-        let size = CGSize(width: map.width + side * 2, height: height + 2)
+        let (map, size) = Self.layout(container, maxSize: maxSize)
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
@@ -102,14 +111,11 @@ struct LoadMap {
                 UIColor(red: 0.10, green: 0.16, blue: 0.27, alpha: 1).setFill()
                 UIBezierPath(ovalIn: CGRect(x: at.x - 4.5, y: at.y - 4.5, width: 9, height: 9)).fill()
             }
-            if showsEnds {
-                label(tr("奥", "Front"), in: CGRect(x: 0, y: map.midY - 7, width: side - 3, height: 14), .right)
-                label(tr("扉側", "Door"), in: CGRect(x: map.maxX + 3, y: map.midY - 7, width: side - 3, height: 14), .left)
-            }
+            Self.drawEnds(container, map)
         }
     }
 
-    private func label(_ text: String, in rect: CGRect, _ alignment: NSTextAlignment) {
+    private static func label(_ text: String, in rect: CGRect, _ alignment: NSTextAlignment) {
         let style = NSMutableParagraphStyle()
         style.alignment = alignment
         (text as NSString).draw(in: rect, withAttributes: [

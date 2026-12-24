@@ -21,8 +21,31 @@ struct LoadExcel {
         let name, size: String
         let capacity, volume: Double
         let items: [Item]
-        let mapPNG: Data
+        let map: Picture
         let mapNote: String
+        /// パレット配置図（登録済みパレットがないときは nil）
+        let pallets: Picture?
+    }
+
+    /// 72dpi・3倍で書き出した絵と、Excel上での高さ（px）
+    struct Picture {
+        let png: Data
+        let height: Double
+    }
+
+    /// Load シートの列幅（px）
+    private static func loadWidths(_ showPatterns: Bool) -> [UInt32] {
+        [245] + (showPatterns ? [130] : []) + [112, 92, 110, 120, 86, 140, 140]
+    }
+    /// 図を2つ並べるとき、左の図に使う列の数
+    private static let leftColumns = 4
+
+    /// 荷重分布図・パレット配置図の最大の大きさ（pt）。表の幅いっぱいに置く。
+    static func mapArea(showPatterns: Bool, paired: Bool) -> CGSize {
+        let widths = loadWidths(showPatterns)
+        let left = widths.prefix(leftColumns).reduce(0, +), right = widths.dropFirst(leftColumns).reduce(0, +)
+        let px = Double(paired ? min(left, right) : left + right) - 20
+        return CGSize(width: px * 72 / 96, height: 190)
     }
 
     let units: [Unit]
@@ -216,8 +239,21 @@ struct LoadExcel {
             }
         }
 
-        var loadWidths: [UInt32] = [245, 112, 92, 110, 120, 86, 140, 140]
-        if showPatterns { loadWidths.insert(130, at: 1) }
+        let loadWidths = Self.loadWidths(showPatterns)
+        // 3方向の図は、表の幅いっぱいに3等分して並べる（元の絵は 684×720 ピクセル・72dpi）。
+        let viewWidth = (Double(loadWidths.reduce(0, +)) - 28) / 3
+        let viewHeight = viewWidth * 720 / 684
+        func insert(_ s: Sheet, _ row: UInt32, _ col: UInt16, _ png: Data, x: Double, scale: Double) throws {
+            var options = lxw_image_options()
+            options.x_offset = Int32(x)
+            options.y_offset = Self.imageTop
+            options.x_scale = scale
+            options.y_scale = scale
+            try png.withUnsafeBytes { buffer in
+                try check(worksheet_insert_image_buffer_opt(s, row, col,
+                    buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &options))
+            }
+        }
         var sums = [0.0, 0.0, 0.0]
         var capacity = 0.0, space = 0.0
         for (i, unit) in units.enumerated() {
@@ -227,35 +263,25 @@ struct LoadExcel {
             let s = try sheet(name, loadWidths)
             try heading(s, 0, "\(i+1)   " + unit.name)
             try check(worksheet_merge_range(s, 1, 0, 1, volumeCol, unit.size, header))
-            try check(worksheet_set_row_pixels(s, 2, 275, nil))
+            try check(worksheet_set_row_pixels(s, 2, UInt32(viewHeight) + 34, nil))
             let views = try images(i)
             guard views.count == 3 else { throw failure }
             for (index, bytes) in views.enumerated() {
-                let col: UInt16 = [0, widthCol, qtyCol][index]
-                var options = lxw_image_options()
-                options.x_offset = 6
-                options.y_offset = Self.imageTop
-                options.x_scale = 0.25
-                options.y_scale = 0.25
-                try bytes.withUnsafeBytes { buffer in
-                    try check(worksheet_insert_image_buffer_opt(s, 2, col,
-                        buffer.bindMemory(to: UInt8.self).baseAddress, bytes.count, &options))
-                }
+                try insert(s, 2, 0, bytes, x: 6 + Double(index) * (viewWidth + 8), scale: viewWidth / (684 * 96 / 72))
             }
-            // 荷重分布図
-            try check(worksheet_merge_range(s, 3, 0, 3, volumeCol, LoadMap.title + "　" + unit.mapNote + "　"
-                + tr("（色が濃いほど重い　●は重心）", "(darker is heavier, dot is the center)"), header))
-            // 図は最大390px・72dpiを1/3で貼るので、Excel上では約173pxになる
-            try check(worksheet_set_row_pixels(s, 4, 200, nil))
-            var mapOptions = lxw_image_options()
-            mapOptions.x_offset = 6
-            mapOptions.y_offset = Self.imageTop
-            mapOptions.x_scale = 1.0 / 3
-            mapOptions.y_scale = 1.0 / 3
-            try unit.mapPNG.withUnsafeBytes { buffer in
-                try check(worksheet_insert_image_buffer_opt(s, 4, 0,
-                    buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &mapOptions))
+            // 荷重分布図と、パレットがあるときは右にパレット配置図
+            let split = UInt16(Self.leftColumns)
+            let mapTitle = LoadMap.title + "　" + unit.mapNote
+            if let pallets = unit.pallets {
+                try check(worksheet_merge_range(s, 3, 0, 3, split - 1, mapTitle, header))
+                try check(worksheet_merge_range(s, 3, split, 3, volumeCol, PalletMap.title + "　" + PalletMap.note, header))
+                try insert(s, 4, split, pallets.png, x: 6, scale: 1.0 / 3)
+            } else {
+                try check(worksheet_merge_range(s, 3, 0, 3, volumeCol, mapTitle + "　"
+                    + tr("（色が濃いほど重い　●は重心）", "(darker is heavier, dot is the center)"), header))
             }
+            try check(worksheet_set_row_pixels(s, 4, UInt32(unit.map.height) + 34, nil))
+            try insert(s, 4, 0, unit.map.png, x: 6, scale: 1.0 / 3)
             let result = try table(s, 5, unit.items)
             try breakdown(s, after: result.row, unit.items)
             let r = UInt32(i + 5)
