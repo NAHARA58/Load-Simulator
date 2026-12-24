@@ -392,7 +392,13 @@ struct LoadView: View {
     private func stat(_ title: String, _ value: String, _ color: Color) -> some View {
         VStack(spacing: 2) {
             Text(title).font(.caption2.weight(.medium)).foregroundStyle(Theme.chip)
-            Text(value).font(.callout.monospacedDigit()).bold().foregroundStyle(color).multilineTextAlignment(.center)
+            // 長い数値（14,224.35 lb など）は単位だけ折り返さず、1行に収まる大きさまで縮める
+            VStack(spacing: 0) {
+                ForEach(Array(value.split(separator: "\n").enumerated()), id: \.offset) { _, line in
+                    Text(line).lineLimit(1).minimumScaleFactor(0.6)
+                }
+            }
+            .font(.callout.monospacedDigit()).bold().foregroundStyle(color)
         }
         .frame(maxWidth: .infinity)
     }
@@ -465,14 +471,14 @@ struct LoadView: View {
                     scene.message = nil
                 } label: {
                     Label(tr("全部出す", "All out"), systemImage: "tray.and.arrow.up")
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .modifier(BarLabel())
                         .frame(height: 30)
                 }
                 .buttonStyle(.bordered)
                 .disabled(store.inside.isEmpty && store.extrasTotal == 0)
                 Button { showUnplaced = true } label: {
                     Label(tr("未積載", "Not loaded"), systemImage: "tray")
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .modifier(BarLabel())
                         .frame(height: 30)
                 }
                 .buttonStyle(.bordered)
@@ -491,7 +497,7 @@ struct LoadView: View {
                     }
                 } label: {
                     Label(tr("自動積込", "Auto-load"), systemImage: "wand.and.stars")
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .modifier(BarLabel())
                         .frame(height: 30)
                 }
                 .menuStyle(.button)
@@ -1409,5 +1415,23 @@ struct ResetViewButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tr("視点を戻して全体表示", "Reset view to fit transport"))
+    }
+}
+
+/// 下の3つのボタンの文字。英語は長いので、途中で切れないよう字とアイコンの間隔を少し詰める
+private struct BarLabel: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if Lang.isJa {
+            content.lineLimit(1).minimumScaleFactor(0.7)
+        } else {
+            content.labelStyle(Compact()).font(.subheadline).lineLimit(1).minimumScaleFactor(0.7)
+        }
+    }
+
+    private struct Compact: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 4) { configuration.icon; configuration.title }
+        }
     }
 }
