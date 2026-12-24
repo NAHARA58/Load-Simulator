@@ -70,8 +70,8 @@ struct PackOptionsView: View {
                 } header: {
                     Text(tr("積む順番", "Loading order"))
                 } footer: {
-                    Text(tr("チェックした条件を上から順に優先します（重量 → 容積 → 数量）。どれもチェックしないときは、いつもの順番（「平らにバランスよく」は重い順、「奥から詰める」は大きい順）で積みます。",
-                            "Checked conditions apply top to bottom (weight → volume → quantity). With none checked, the usual order is used (Flat: heavy first, Fill from the back: large first)."))
+                    Text(tr("チェックした条件を上から順に優先します（重量 → 容積 → 数量）。",
+                            "Checked conditions apply top to bottom (weight → volume → quantity)."))
                 }
                 Section {
                     checkbox(tr("種類ごとに積む", "Keep each type together"), on: $o.groupByType)
