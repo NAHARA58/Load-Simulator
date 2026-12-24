@@ -69,7 +69,7 @@ struct HomeView: View {
                         .buttonStyle(.plain)
                         .accessibilityValue(pro.unlocked ? "" : tr("Proの購入が必要です", "Requires Pro"))
                         HStack(spacing: 16) {
-                            Button("Cargo Fit Pro") { showPro = true }
+                            Button("Cargo Fit 3D") { showPro = true }
                                 .fontWeight(.semibold)
                             Button(tr("プライバシーポリシー", "Privacy Policy")) { showPrivacy = true }
                         }
@@ -92,7 +92,7 @@ struct HomeView: View {
                     ProSheet()
                 }
             }
-            .navigationTitle("Cargo Fit Pro")
+            .navigationTitle("Cargo Fit 3D")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let next = history.next {

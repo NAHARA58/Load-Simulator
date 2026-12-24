@@ -153,7 +153,7 @@ struct ProSheet: View {
                 .padding(22)
             }
             .background(Theme.background)
-            .navigationTitle("Cargo Fit Pro")
+            .navigationTitle("Cargo Fit 3D")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

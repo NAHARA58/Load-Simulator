@@ -263,7 +263,7 @@ private struct LoadDocument: FileDocument {
                 page += 1
                 line(tr("積付図", "Load plan"), 32, 25, 260, 20, bold: true)
                 line(date, 340, 32, 223)
-                line("Cargo Fit Pro    /    \(page)", 32, 808, 530, 10)
+                line("Cargo Fit 3D    /    \(page)", 32, 808, 530, 10)
                 y = 68
             }
             begin()

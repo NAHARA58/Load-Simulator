@@ -331,7 +331,7 @@ struct LoadView: View {
             .accessibilityLabel(title)
             if !pro.unlocked {
                 Button { showPro = true } label: { label }.buttonStyle(.plain)
-                    .accessibilityValue("Cargo Fit Pro")
+                    .accessibilityValue("Cargo Fit 3D")
             } else if count > 1 {
                 Menu {
                     Button(tr("全\(count)枚をセットで登録", "Save all \(count) pallets as a set")) { preparePallet(all: true) }
