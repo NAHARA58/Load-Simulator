@@ -168,6 +168,9 @@ struct CargoPart: Codable, Equatable {
     var itemName: String? = nil
     var itemNameEdited: Bool? = nil
     var itemWeight: Double? = nil
+    // バラしたときに元の荷物と同じ条件へ戻すための設定（以前のデータでは未指定）
+    var itemTipping: Bool? = nil
+    var itemStackable: Bool? = nil
 }
 
 enum CargoShape: String, Codable, CaseIterable, Identifiable {

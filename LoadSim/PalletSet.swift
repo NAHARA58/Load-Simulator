@@ -47,7 +47,8 @@ struct PalletSet: Identifiable, Codable {
                                        modelSize: t.map { SIMD3($0.lengthMM, $0.widthMM, $0.heightMM) },
                                        quarterTurns: p.quarterTurns,
                                        itemName: t?.name, itemNameEdited: t?.nameEdited,
-                                       itemWeight: t?.weightKg))
+                                       itemWeight: t?.weightKg,
+                                       itemTipping: t?.allowTipping, itemStackable: t?.stackable))
             }
             // 同じ積み姿・重さのものは数量で持ち、部品データを重複させない。
             if let i = pallets.firstIndex(where: {

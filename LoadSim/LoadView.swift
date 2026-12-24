@@ -406,46 +406,52 @@ struct LoadView: View {
                 containerPanel(spec)
             }
             if let sid = scene.selected, let p = store.items(in: scene.selectedUnit).first(where: { $0.id == sid }), let t = store.type(p.typeID) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(t.displayName).font(.subheadline).bold()
-                        Text(t.isBulkBag ? "\(t.sizeText)・\(Fmt.kg(t.weightKg))" : "\(Fmt.mm(p.dx)) × \(Fmt.mm(p.dy)) × \(Fmt.mm(p.dz)) \(DisplayUnits.Quantity.length.symbol)・\(Fmt.kg(t.weightKg))")
-                            .font(.caption).foregroundStyle(.secondary)
+                VStack(spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.displayName).font(.subheadline).bold()
+                            Text(t.isBulkBag ? "\(t.sizeText)・\(Fmt.kg(t.weightKg))" : "\(Fmt.mm(p.dx)) × \(Fmt.mm(p.dy)) × \(Fmt.mm(p.dz)) \(DisplayUnits.Quantity.length.symbol)・\(Fmt.kg(t.weightKg))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if !p.outside {
+                            Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
+                                .accessibilityLabel(tr("外に出す", "Take out"))
+                        } else {
+                            putBackButton
+                        }
+                        Button { rotateSelected() } label: { Image(systemName: "rotate.right") }
+                            .accessibilityLabel(tr("水平に90°回す", "Turn 90°"))
+                        Button { tipSelected() } label: { Image(systemName: "cube.transparent") }
+                            .accessibilityLabel(tr("向きを変える（横倒し）", "Lay on another side"))
+                        Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
                     }
-                    Spacer()
-                    if !p.outside {
-                        Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
-                            .accessibilityLabel(tr("外に出す", "Take out"))
-                    } else {
-                        putBackButton
-                    }
-                    Button { rotateSelected() } label: { Image(systemName: "rotate.right") }
-                        .accessibilityLabel(tr("水平に90°回す", "Turn 90°"))
-                    Button { tipSelected() } label: { Image(systemName: "cube.transparent") }
-                        .accessibilityLabel(tr("向きを変える（横倒し）", "Lay on another side"))
-                    Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
+                    unpackButton
                 }
                 .buttonStyle(.bordered)
                 .padding(10)
                 .surfacePanel()
             } else if scene.selection.count > 1 {
                 // 複数選んでいるとき
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tr("\(scene.selection.count)個を選択中", "\(scene.selection.count) selected")).font(.subheadline).bold()
-                        Text(tr("選んだ荷物のどれかをドラッグすると、まとめて動きます",
-                                "Drag any selected package to move them together"))
-                            .font(.caption).foregroundStyle(.secondary)
+                VStack(spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tr("\(scene.selection.count)個を選択中", "\(scene.selection.count) selected")).font(.subheadline).bold()
+                            Text(tr("選んだ荷物のどれかをドラッグすると、まとめて動きます",
+                                    "Drag any selected package to move them together"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if store.placed.contains(where: { scene.selection.contains($0.id) && $0.outside }) {
+                            putBackButton
+                        }
+                        if store.items(in: scene.selectedUnit).contains(where: { scene.selection.contains($0.id) && !$0.outside }) {
+                            Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
+                                .accessibilityLabel(tr("外に出す", "Take out"))
+                        }
+                        Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
                     }
-                    Spacer()
-                    if store.placed.contains(where: { scene.selection.contains($0.id) && $0.outside }) {
-                        putBackButton
-                    }
-                    if store.items(in: scene.selectedUnit).contains(where: { scene.selection.contains($0.id) && !$0.outside }) {
-                        Button { takeOutSelected() } label: { Image(systemName: "arrow.up.right.square") }
-                            .accessibilityLabel(tr("外に出す", "Take out"))
-                    }
-                    Button(role: .destructive) { removeSelected() } label: { Image(systemName: "trash") }
+                    unpackButton
                 }
                 .buttonStyle(.bordered)
                 .padding(10)
@@ -500,6 +506,23 @@ struct LoadView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(6).surfacePanel(radius: 8)
             }
+        }
+    }
+
+    /// 選択中に登録済みのパレットがあるときだけ出す
+    @ViewBuilder
+    private var unpackButton: some View {
+        let count = store.items(in: scene.selectedUnit).filter {
+            scene.selection.contains($0.id) && store.type($0.typeID)?.parts != nil
+        }.count
+        if count > 0 {
+            Button { unpackSelected() } label: {
+                Label(count == 1 ? tr("このパレットをバラす", "Unpack this pallet")
+                                 : tr("選んだパレット\(count)枚をバラす", "Unpack \(count) pallets"),
+                      systemImage: "shippingbox")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(busy)
         }
     }
 
@@ -1150,6 +1173,30 @@ struct LoadView: View {
         guard !ids.isEmpty else { return }
         if store.takeOut(ids, from: scene.selectedUnit) < ids.count {
             scene.message = tr("外に置く場所がありません", "No space outside")
+        }
+    }
+
+    private func unpackSelected() {
+        switch store.unpack(scene.selection, in: scene.selectedUnit) {
+        case let .done(pallets, items, weightEstimated, weightChange):
+            scene.selection = []
+            scene.visibleCargoID = nil
+            var text = tr("パレット\(pallets)枚をバラしました（荷物\(items)個）", "Unpacked \(pallets) pallet(s) into \(items) items")
+            if weightEstimated {
+                text += tr("。1個の重さが登録されていない荷物は、合計から割り振りました",
+                           ". Some unit weights were missing and were estimated from the total")
+            }
+            if abs(weightChange) >= 0.05 {
+                let gap = (weightChange > 0 ? "+" : "−") + Fmt.kg(abs(weightChange))
+                text += tr("。登録したパレットの重さと中身の合計が違うため、総重量が\(gap)変わりました",
+                           ". Total weight changed by \(gap) because the saved pallet weight differs from its contents")
+            }
+            scene.message = text
+        case .loadOnTop:
+            scene.message = PlanStore.loadOnTopMessage
+        case .failed:
+            scene.message = tr("このパレットは、登録したときと寸法や向きが違うためバラせません",
+                               "Can't unpack: this pallet's size or orientation has changed since it was saved")
         }
     }
 
