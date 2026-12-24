@@ -228,7 +228,7 @@ struct LoadView: View {
         }
         .onChange(of: store.container) { _, _ in scene.sync() }
         .fullScreenCover(isPresented: $showPlayback) {
-            LoadPlayback(store: store)
+            LoadPlayback(store: store, highlightContacts: $scene.highlightContacts)
         }
         .sheet(isPresented: $showPro) { ProSheet() }
         .sheet(isPresented: $showUnplaced) { unplacedSheet }
@@ -1303,7 +1303,7 @@ private struct CargoLegend: View {
 
 
 /// 同じ色の荷物が接する境目の補色を切り替える。
-private struct ContactShadowButton: View {
+struct ContactShadowButton: View {
     @Binding var isOn: Bool
 
     var body: some View {

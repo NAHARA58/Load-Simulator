@@ -11,11 +11,14 @@ struct LoadPlayback: View {
     private static let baseItemsPerSecond = 8.0
     @State private var speed = 1.0
     @State private var showingSpeeds = false
+    /// 確認画面の陰影の設定。再生中に切り替えたら、閉じた後の表示もそろえる。
+    @Binding private var highlightContacts: Bool
     private let units: [LoadUnit]
     private let types: [UUID: CargoType]
 
     @MainActor
-    init(store: PlanStore) {
+    init(store: PlanStore, highlightContacts: Binding<Bool>) {
+        _highlightContacts = highlightContacts
         types = Dictionary(uniqueKeysWithValues: store.cargo.map { ($0.id, $0) })
         let main = LoadUnit(container: store.container, placed: store.inside)
         units = ([main] + store.extras).map { unit in
@@ -152,7 +155,7 @@ struct LoadPlayback: View {
                     HStack {
                         ResetViewButton { scene.resetCamera() }
                         RotateButton { dx, dy in scene.orbit(dx: dx, dy: dy) }
-                        Color.clear.frame(width: 48, height: 48).allowsHitTesting(false)
+                        ContactShadowButton(isOn: $scene.highlightContacts)
                     }
                     .padding(.bottom, 12)
                 }
@@ -167,6 +170,7 @@ struct LoadPlayback: View {
         .onChange(of: phase) { _, newPhase in
             if newPhase != .active { seek(step) }
         }
+        .onChange(of: scene.highlightContacts) { _, isOn in highlightContacts = isOn }
         .task(id: playing) { await play() }
     }
 
