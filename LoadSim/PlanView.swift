@@ -240,7 +240,8 @@ struct TransportCarousel<Card: View>: View {
                         .rotation3DEffect(.degrees(-rel * 360 / n * 0.55), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
                         .scaleEffect(0.55 + 0.45 * depth)
                         .offset(x: sin(angle) * geo.size.width * 0.36)
-                        .opacity(0.25 + 0.75 * depth)
+                        // 真裏のカードは真横を向いてつぶれ、手前の隙間から見えるので、裏へ回る途中で消す。
+                        .opacity((0.25 + 0.75 * depth) * min(1, depth / 0.25))
                         .zIndex(depth)
                         .onTapGesture {
                             if abs(rel) < 0.5 {
