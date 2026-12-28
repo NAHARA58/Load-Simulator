@@ -1,1 +1,2 @@
 "CFBundleDisplayName" = "Cargo Fit 3D";
+"NSCameraUsageDescription" = "紙に書いた荷物の一覧を撮影して、内容を読み取るために使います。";

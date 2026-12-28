@@ -65,7 +65,7 @@ struct NumberField: View {
     }
 }
 
-private struct InputUnitMenu: View {
+struct InputUnitMenu: View {
     let title: String
     @Binding var selection: InputUnit
 

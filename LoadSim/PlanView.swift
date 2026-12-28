@@ -365,6 +365,7 @@ private struct CargoListView: View {
     @Binding var history: ForwardHistory
     @State private var confirmDeleteAll = false
     @State private var showPresets = false
+    @State private var showScan = false
     @State private var editingID: UUID?
     @State private var busy = false
     @State private var showContainerDetail = false
@@ -492,6 +493,17 @@ private struct CargoListView: View {
                 Button { showPresets = true } label: {
                     Label(tr("荷物を追加", "Add cargo"), systemImage: "plus.circle.fill")
                 }
+                Button { showScan = true } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tr("紙のリストを撮影して追加", "Scan a paper list"))
+                            Text(tr("例：", "e.g. ") + CargoScanExample.text)
+                                .font(.caption).foregroundStyle(Theme.muted)
+                        }
+                    } icon: {
+                        Image(systemName: "doc.viewfinder.fill")
+                    }
+                }
             } header: {
                 Text(tr("荷物", "Cargo"))
             } footer: {
@@ -567,6 +579,14 @@ private struct CargoListView: View {
             }) { c in
                 store.cargo.append(c)
                 editingID = c.id
+            }
+        }
+        .fullScreenCover(isPresented: $showScan) {
+            CargoScanView(hasCargo: !store.cargo.isEmpty) { scanned, replace in
+                let cargo = (replace ? [] : store.cargo) + scanned
+                store.record(replacingCargoWith: cargo)
+                store.cargo = cargo
+                store.syncPlacedWithCargo()
             }
         }
         .sheet(item: $editingID) { id in
