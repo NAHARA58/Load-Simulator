@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreImage
 import Vision
 
 // 紙に書いた荷物の一覧を読み取る（文字認識と、荷物1種類ずつへの組み立て）。
@@ -53,6 +54,8 @@ struct ScanPage {
     var records: [ScanRecord] = []
     /// 荷物として扱わなかった行（見落としを利用者が確かめられるように残す）
     var skipped: [CGRect] = []
+    /// 読み取れた項目の合計
+    fileprivate var score: Int { records.reduce(0) { $0 + $1.filled } }
 
     /// 同じ紙を2回読んだ結果を突き合わせる。よく読めているほうを使い、違うところに印を付ける
     static func compare(_ a: ScanPage, _ b: ScanPage) -> ScanPage {
@@ -118,6 +121,31 @@ enum ScanReader {
         // 英数字だけの紙は、英語として読むほうが正確
         let second = try lines(in: image, japanese: false, correction: false)
         return ScanPage.compare(parser.parse(second), parser.parse(first))
+    }
+
+    /// 写真から読むとき。斜めに写った紙はまっすぐに直して読み、そのままの写真よりよく読めたほうを使う。
+    /// 返す画像は、読み取った位置を切り抜くためのもの
+    static func readPhoto(_ image: CGImage) throws -> (image: CGImage, page: ScanPage) {
+        let plain = try read(image)
+        guard let flat = straightened(image), let page = try? read(flat), !page.records.isEmpty,
+              page.score >= plain.score else { return (image, plain) }
+        return (flat, page)
+    }
+
+    /// 写真の中から紙を見つけて、正面から見た形に直す。紙が見つからなければ nil
+    private static func straightened(_ image: CGImage) -> CGImage? {
+        let request = VNDetectDocumentSegmentationRequest()
+        try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        guard let paper = request.results?.first, paper.confidence > 0.7,
+              paper.boundingBox.width * paper.boundingBox.height > 0.15 else { return nil }
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        func corner(_ p: CGPoint) -> CIVector { CIVector(x: p.x * w, y: p.y * h) }
+        let flat = CIImage(cgImage: image).applyingFilter("CIPerspectiveCorrection", parameters: [
+            "inputTopLeft": corner(paper.topLeft), "inputTopRight": corner(paper.topRight),
+            "inputBottomLeft": corner(paper.bottomLeft), "inputBottomRight": corner(paper.bottomRight),
+        ])
+        guard !flat.extent.isInfinite, flat.extent.width > 50, flat.extent.height > 50 else { return nil }
+        return CIContext().createCGImage(flat, from: flat.extent)
     }
 
     static func lines(in image: CGImage, japanese: Bool, correction: Bool) throws -> [ScanLine] {

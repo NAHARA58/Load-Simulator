@@ -11,8 +11,8 @@ struct PrivacySheet: View {
                             "Cargo Fit 3D stores cargo, transport details, load plans and settings on your device. It does not send this information to the developer or use advertising, tracking or custom analytics."))
                 }
                 Section(tr("カメラと紙の読み取り", "Camera and paper scanning")) {
-                    Text(tr("カメラは、紙に書いた荷物の一覧を読み取るときだけ使います。読み取りは端末内で行い、撮影した写真は保存も送信もしません。",
-                            "The camera is used only to read cargo lists written on paper. Reading happens on your device, and the photos are not saved or sent."))
+                    Text(tr("カメラと、写真ライブラリから選んだ写真は、荷物の一覧を読み取るときだけ使います。読み取りは端末内で行い、写真はアプリに保存せず、外部にも送信しません。",
+                            "The camera and the photos you choose are used only to read cargo lists. Reading happens on your device, and the photos are not saved in the app or sent anywhere."))
                 }
                 Section(tr("削除と共有", "Deletion and sharing")) {
                     Text(tr("保存済みの項目は各一覧から削除できます。アプリを削除すると端末内のアプリデータも削除されます。端末のバックアップに含まれるデータは、端末の設定に従って管理されます。",
