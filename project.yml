@@ -14,11 +14,13 @@ targets:
     sources: [LoadSim]
     dependencies:
       - package: libxlsxwriter
-    scheme: {}
+    scheme:
+      testTargets: [ScanUITests]
     info:
       path: LoadSim/Info.plist
       properties:
         CFBundleDisplayName: Cargo Fit 3D
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, ja]
         ITSAppUsesNonExemptEncryption: false
@@ -33,5 +35,16 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.0"
+        MARKETING_VERSION: "1.1"
         CURRENT_PROJECT_VERSION: "1"
+  ScanUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ScanUITests]
+    dependencies:
+      - target: LoadSim
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.nahara.loadsim.uitests
+        SWIFT_VERSION: "5.0"

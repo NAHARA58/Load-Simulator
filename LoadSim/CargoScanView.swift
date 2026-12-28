@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import VisionKit
+import PhotosUI
 
 // 紙の荷物リストを撮影 → 読み取り → 確認と修正 → 荷物をまとめて作成
 
@@ -65,14 +66,25 @@ struct ScanResult {
     /// 荷物として扱わなかった行の写し
     var skipped: [UIImage] = []
     var guessed: InputUnit = .length
+    /// 開けなかった写真の枚数
+    var unopened = 0
 
-    /// 撮影した紙を順に読み取る。写真は保存せず、確認に使う部分だけを切り抜いて残す
-    static func read(_ pages: [UIImage]) -> ScanResult {
+    /// 紙の写真を順に読み取る。写真は保存せず、確認に使う部分だけを切り抜いて残す
+    static func read(_ pages: [UIImage], source: ScanSource) -> ScanResult {
         var records: [(ScanRecord, UIImage?)] = []
         var out = ScanResult()
         for page in pages {
             autoreleasepool {
-                guard let image = upright(page), let sheet = try? ScanReader.read(image) else { return }
+                guard var image = upright(page) else { return }
+                let sheet: ScanPage
+                switch source {
+                case .camera:   // スキャナが紙をまっすぐに直している
+                    guard let read = try? ScanReader.read(image) else { return }
+                    sheet = read
+                case .photos:
+                    guard let read = try? ScanReader.readPhoto(image) else { return }
+                    (image, sheet) = read
+                }
                 records += sheet.records.map { ($0, crop(image, $0.box)) }
                 out.skipped += sheet.skipped.compactMap { crop(image, $0) }
             }
@@ -116,7 +128,12 @@ struct ScanResult {
     }
 }
 
-// MARK: - 撮影
+// MARK: - 撮影と写真選び
+
+enum ScanSource: String, Identifiable {
+    case camera, photos
+    var id: String { rawValue }
+}
 
 /// 紙の四隅を自動で見つけて、まっすぐに直す iPhone 標準のスキャナ。何枚でも続けて撮れる
 private struct DocumentCamera: UIViewControllerRepresentable {
@@ -149,22 +166,58 @@ private struct DocumentCamera: UIViewControllerRepresentable {
     }
 }
 
+/// 写真ライブラリから選ぶ iPhone 標準の画面。アプリに渡るのは選んだ写真だけなので、許可はいらない
+private struct PhotoLibrary: UIViewControllerRepresentable {
+    let onPick: ([NSItemProvider]) -> Void
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 10
+        config.selection = .ordered
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        private let onPick: ([NSItemProvider]) -> Void
+        init(onPick: @escaping ([NSItemProvider]) -> Void) { self.onPick = onPick }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            onPick(results.map(\.itemProvider))
+        }
+    }
+
+    static func load(_ item: NSItemProvider) async -> UIImage? {
+        guard item.canLoadObject(ofClass: UIImage.self) else { return nil }
+        return await withCheckedContinuation { done in
+            _ = item.loadObject(ofClass: UIImage.self) { image, _ in done.resume(returning: image as? UIImage) }
+        }
+    }
+}
+
 struct CargoScanView: View {
+    let source: ScanSource
     let hasCargo: Bool
     /// 作った荷物と、今の荷物と入れ替えるかどうか
     let onImport: ([CargoType], Bool) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    private enum Phase { case camera, reading, review(ScanResult), unavailable }
-    @State private var phase: Phase = .camera
+    private enum Phase { case pick, reading, review(ScanResult), unavailable }
+    @State private var phase: Phase = .pick
 
     var body: some View {
         switch phase {
-        case .camera:
-            if !VNDocumentCameraViewController.isSupported || DocumentCamera.denied {
+        case .pick:
+            if source == .photos {
+                PhotoLibrary(onPick: open).ignoresSafeArea()
+            } else if !VNDocumentCameraViewController.isSupported || DocumentCamera.denied {
                 unavailable
             } else {
-                DocumentCamera(onFinish: read, onCancel: { dismiss() }, onError: { phase = .unavailable })
+                DocumentCamera(onFinish: { read($0) }, onCancel: { dismiss() }, onError: { phase = .unavailable })
                     .ignoresSafeArea()
             }
         case .reading:
@@ -175,7 +228,7 @@ struct CargoScanView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.background)
         case .review(let result):
-            ScanReviewView(result: result, hasCargo: hasCargo, onRetake: { phase = .camera }) { cargo, replace in
+            ScanReviewView(result: result, source: source, hasCargo: hasCargo, onRetake: { phase = .pick }) { cargo, replace in
                 onImport(cargo, replace)
                 dismiss()
             }
@@ -184,11 +237,24 @@ struct CargoScanView: View {
         }
     }
 
-    private func read(_ pages: [UIImage]) {
-        guard !pages.isEmpty else { dismiss(); return }
+    private func open(_ items: [NSItemProvider]) {
+        guard !items.isEmpty else { dismiss(); return }
         phase = .reading
         Task {
-            let result = await Task.detached(priority: .userInitiated) { ScanResult.read(pages) }.value
+            var pages: [UIImage] = []
+            for item in items {
+                if let image = await PhotoLibrary.load(item) { pages.append(image) }
+            }
+            read(pages, unopened: items.count - pages.count)
+        }
+    }
+
+    private func read(_ pages: [UIImage], unopened: Int = 0) {
+        guard !pages.isEmpty || unopened > 0 else { dismiss(); return }
+        phase = .reading
+        Task {
+            var result = await Task.detached(priority: .userInitiated) { [source] in ScanResult.read(pages, source: source) }.value
+            result.unopened = unopened
             phase = .review(result)
         }
     }
@@ -214,6 +280,8 @@ struct CargoScanView: View {
 // MARK: - 確認と修正
 
 struct ScanReviewView: View {
+    let source: ScanSource
+    let unopened: Int
     let hasCargo: Bool
     let onRetake: () -> Void
     let onImport: ([CargoType], Bool) -> Void
@@ -226,11 +294,13 @@ struct ScanReviewView: View {
 
     private enum Leaving { case close, retake }
 
-    init(result: ScanResult, hasCargo: Bool, onRetake: @escaping () -> Void, onImport: @escaping ([CargoType], Bool) -> Void) {
+    init(result: ScanResult, source: ScanSource, hasCargo: Bool, onRetake: @escaping () -> Void, onImport: @escaping ([CargoType], Bool) -> Void) {
         _drafts = State(initialValue: result.drafts)
         _skipped = State(initialValue: result.skipped)
         _commonUnit = State(initialValue: result.guessed)
         self.hasCargo = hasCargo
+        self.source = source
+        unopened = result.unopened
         self.onRetake = onRetake
         self.onImport = onImport
     }
@@ -252,7 +322,7 @@ struct ScanReviewView: View {
                     Button(tr("閉じる", "Close")) { if drafts.isEmpty { dismiss() } else { leaving = .close } }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button(tr("撮り直す", "Retake")) { if drafts.isEmpty { onRetake() } else { leaving = .retake } }
+                    Button(retakeTitle) { if drafts.isEmpty { onRetake() } else { leaving = .retake } }
                 }
             }
             .keyboardDone()
@@ -266,14 +336,26 @@ struct ScanReviewView: View {
         }
     }
 
+    private var retakeTitle: String {
+        source == .camera ? tr("撮り直す", "Retake") : tr("選び直す", "Reselect")
+    }
+    private var unopenedNote: String {
+        tr("開けなかった写真が\(unopened)枚あります。iCloudにある写真は、通信できる場所で選び直してください。",
+           "Photos that couldn't be opened: \(unopened). If they are in iCloud, connect to the internet and select them again.")
+    }
+
     private var empty: some View {
         ContentUnavailableView {
             Label(tr("荷物を読み取れませんでした", "No cargo found"), systemImage: "doc.text.magnifyingglass")
         } description: {
-            Text(tr("明るい場所で、紙全体が入るように撮ってください。\n1行に1種類ずつ、次のように書くと読み取りやすくなります。\n\n",
-                    "Use good light and fit the whole page in the frame. Write one item per line, like this:\n\n") + CargoScanExample.text)
+            Text((unopened > 0 ? unopenedNote + "\n\n" : "")
+                + (source == .camera
+                    ? tr("明るい場所で、紙全体が入るように撮ってください。\n", "Use good light and fit the whole page in the frame. ")
+                    : tr("文字がはっきり写った写真を選んでください。\n", "Choose a photo where the writing is clear. "))
+                + tr("1行に1種類ずつ、次のように書くと読み取りやすくなります。\n\n",
+                     "Write one item per line, like this:\n\n") + CargoScanExample.text)
         } actions: {
-            Button(tr("撮り直す", "Retake"), action: onRetake).buttonStyle(.borderedProminent)
+            Button(retakeTitle, action: onRetake).buttonStyle(.borderedProminent)
         }
     }
 
@@ -296,6 +378,7 @@ struct ScanReviewView: View {
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
+                    if unopened > 0 { Text(unopenedNote).foregroundStyle(.red) }
                     if hasUnwrittenUnit {
                         Text(tr("紙に単位が書かれていない荷物の単位です。数字の大きさから推測したので、違うときは選び直してください。",
                                 "Used for items with no unit on the paper. This is a guess from the numbers, so change it if it's wrong."))

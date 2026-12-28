@@ -83,7 +83,13 @@ for path in CommandLine.arguments.dropFirst() {
     guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
     print("== \((path as NSString).lastPathComponent)")
-    let page = try ScanReader.read(image)
+    let photo = path.contains("/p")
+    let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
+    let page = read.1
+    if photo {
+        print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
+        for r in try ScanReader.read(image).records { print("  補正なし: \(line(r))") }
+    }
     for r in page.records { print(" → \(line(r))  要確認:\(r.check.map { "\($0)" }.sorted())") }
     print("   除外 \(page.skipped.count)行  推測単位 \(CargoSheetParser.guessUnit(page.records, imperial: false).rawValue)")
 }

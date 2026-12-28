@@ -24,12 +24,12 @@ jobs:
           mkdir -p shots
           shot(){ n=$1; shift; xcrun simctl terminate $UDID com.nahara.loadsim || true; xcrun simctl launch $UDID com.nahara.loadsim "$@"; sleep ${W:-15}; xcrun simctl io $UDID screenshot --type=jpeg shots/$n.jpg; }
           rm -f shots/*
-          W=30 shot warm -lang ja
-          shot a_ja -lang ja -scanDemo a_lines_ja
-          shot x_ja -lang ja -scanDemo x_mixed
-          shot x_en -lang en -scanDemo x_mixed
-          shot import_list -lang ja -importDemo list
-          W=30 shot import_proposal -lang ja -importDemo proposal
-          W=30 shot import_load -lang ja -importDemo load
+          W=40 shot p1 -lang ja -scanDemo p1_tilt_table
+          shot list_en -lang en -cargoDemo YES -imperialUnits YES
+          xcrun simctl addmedia $UDID LoadSim/ScanDemo/p2_persp_lines.jpg
+          sleep 10
+          TEST_RUNNER_SHOTS=$PWD/shots xcodebuild test -project LoadSim.xcodeproj -scheme LoadSim -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || true
+          grep -E "IMAGES|error:|Test Case|TEST" test.log | cut -c1-300 | head -40
+          grep -E "Image,|Button,|NavigationBar," test.log | cut -c1-200 | head -60
           git config user.name bot; git config user.email bot@users.noreply.github.com
           git add -f shots && git commit -qm shots && git push -q origin HEAD:test/cargo-scan

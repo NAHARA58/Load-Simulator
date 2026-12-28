@@ -12,9 +12,11 @@ struct LoadSimApp: App {
     var body: some Scene {
         WindowGroup {
             if let demo = UserDefaults.standard.string(forKey: "scanDemo") {
-                ScanReviewView(result: ScanResult.read(demo.split(separator: ",").compactMap { UIImage(named: $0 + ".jpg") }),
-                               hasCargo: true, onRetake: {}) { _, _ in }
+                ScanReviewView(result: ScanResult.read(demo.split(separator: ",").compactMap { UIImage(named: $0 + ".jpg") }, source: .photos),
+                               source: .photos, hasCargo: true, onRetake: {}) { _, _ in }
                     .tint(Theme.accent).preferredColorScheme(.light)
+            } else if UserDefaults.standard.bool(forKey: "pickDemo") {
+                CargoScanView(source: .photos, hasCargo: true) { _, _ in }
             } else {
             HomeView()
                 .environmentObject(store)
@@ -145,20 +147,7 @@ struct HomeView: View {
                 case .load: LoadView()
                 }
             }
-            .onAppear {
-                page = TransportGroup.of(store.container.category)
-                guard let demo = UserDefaults.standard.string(forKey: "importDemo") else { return }
-                let found = ScanResult.read(["a_lines_ja.jpg"].compactMap { UIImage(named: $0) }).drafts
-                let cargo = found.enumerated().compactMap { $0.element.cargo(number: $0.offset + 1, hue: HuePalette.presets[($0.offset * 3) % 10]) }
-                store.record(replacingCargoWith: cargo)
-                store.cargo = cargo
-                store.syncPlacedWithCargo()
-                if demo == "load" {
-                    store.container = Catalog.containers.first { $0.id == "truck-4t-wing" }!
-                    store.placed = Packer(container: store.container, types: Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) }), mode: .saved).pack(cargo).placed
-                }
-                path = demo == "load" ? [.cargo(.cargoFirst), .load] : demo == "proposal" ? [.cargo(.cargoFirst), .proposal] : [.cargo(.cargoFirst)]
-            }
+            .onAppear { page = TransportGroup.of(store.container.category) }
         }
         .onChange(of: path) { previous, current in
             history.update(from: previous, to: current, cargo: store.cargo, container: store.container)
@@ -384,7 +373,7 @@ private struct CargoListView: View {
     @Binding var history: ForwardHistory
     @State private var confirmDeleteAll = false
     @State private var showPresets = false
-    @State private var showScan = false
+    @State private var scanSource: ScanSource?
     @State private var editingID: UUID?
     @State private var busy = false
     @State private var showContainerDetail = false
@@ -512,7 +501,7 @@ private struct CargoListView: View {
                 Button { showPresets = true } label: {
                     Label(tr("荷物を追加", "Add cargo"), systemImage: "plus.circle.fill")
                 }
-                Button { showScan = true } label: {
+                Button { scanSource = .camera } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(tr("紙のリストを撮影して追加", "Scan a paper list"))
@@ -522,6 +511,9 @@ private struct CargoListView: View {
                     } icon: {
                         Image(systemName: "doc.viewfinder.fill")
                     }
+                }
+                Button { scanSource = .photos } label: {
+                    Label(tr("写真から読み取って追加", "Read a list from photos"), systemImage: "photo.on.rectangle.angled")
                 }
             } header: {
                 Text(tr("荷物", "Cargo"))
@@ -600,8 +592,8 @@ private struct CargoListView: View {
                 editingID = c.id
             }
         }
-        .fullScreenCover(isPresented: $showScan) {
-            CargoScanView(hasCargo: !store.cargo.isEmpty) { scanned, replace in
+        .fullScreenCover(item: $scanSource) { source in
+            CargoScanView(source: source, hasCargo: !store.cargo.isEmpty) { scanned, replace in
                 let cargo = (replace ? [] : store.cargo) + scanned
                 store.record(replacingCargoWith: cargo)
                 store.cargo = cargo
