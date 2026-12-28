@@ -1,1 +1,2 @@
 "CFBundleDisplayName" = "Cargo Fit 3D";
+"NSCameraUsageDescription" = "Used to photograph a paper cargo list and read its items.";

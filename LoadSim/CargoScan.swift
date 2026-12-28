@@ -1,0 +1,706 @@
+import Foundation
+import CoreGraphics
+import Vision
+
+// 紙に書いた荷物の一覧を読み取る（文字認識と、荷物1種類ずつへの組み立て）。
+// 画面に関わるものは CargoScanView.swift に置く。処理はすべて端末内で行う。
+
+// MARK: - 読み取った文字
+
+/// 文字のまとまり1つ。位置はページの左上が原点（ピクセル）
+struct ScanToken {
+    var text: String
+    var box: CGRect
+    var confidence: Float
+}
+
+/// Vision が返す1行（表では1マスごとに分かれることが多い）
+struct ScanLine {
+    var tokens: [ScanToken]
+}
+
+enum ScanField: Hashable { case name, size, weight, quantity }
+
+/// 紙から読み取った荷物1種類。数値は紙に書いてあるまま持つ
+struct ScanRecord {
+    var name = ""
+    var cylinder = false
+    /// 円柱のときは length が直径
+    var length: Double?
+    var width: Double?
+    var height: Double?
+    var weight: Double?
+    var quantity: Double?
+    /// 紙に単位が書いてあったときだけ入る
+    var lengthUnit: InputUnit?
+    var weightUnit: InputUnit?
+    /// 読み取りに自信がない、または並び順から推測した項目
+    var check: Set<ScanField> = []
+    /// ページ内の位置（紙の写しを切り抜くため）
+    var box: CGRect = .null
+
+    var hasSize: Bool { length != nil || width != nil || height != nil }
+    var hasNumbers: Bool { hasSize || weight != nil || quantity != nil }
+}
+
+struct ScanPage {
+    var records: [ScanRecord] = []
+    /// 荷物として扱わなかった行（見落としを利用者が確かめられるように残す）
+    var skipped: [CGRect] = []
+}
+
+// MARK: - 文字認識
+
+enum ScanReader {
+    static func read(_ image: CGImage) throws -> ScanPage {
+        CargoSheetParser().parse(try lines(in: image))
+    }
+
+    static func lines(in image: CGImage) throws -> [ScanLine] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["ja-JP", "en-US"]
+        // 「400×300」のような並びを単語として直されないようにする
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        func pixels(_ r: CGRect) -> CGRect {
+            CGRect(x: r.minX * w, y: (1 - r.maxY) * h, width: r.width * w, height: r.height * h)
+        }
+        return (request.results ?? []).compactMap { observation in
+            guard let best = observation.topCandidates(1).first else { return nil }
+            let whole = pixels(observation.boundingBox)
+            let text = best.string
+            let count = CGFloat(max(text.count, 1))
+            var tokens: [ScanToken] = []
+            var start = text.startIndex
+            while start < text.endIndex {
+                if text[start].isWhitespace { start = text.index(after: start); continue }
+                let end = text[start...].firstIndex(where: \.isWhitespace) ?? text.endIndex
+                // 文字ごとの位置が取れないときは、文字数の割合で分ける
+                let from = CGFloat(text.distance(from: text.startIndex, to: start)) / count
+                let to = CGFloat(text.distance(from: text.startIndex, to: end)) / count
+                var box = CGRect(x: whole.minX + whole.width * from, y: whole.minY,
+                                 width: whole.width * (to - from), height: whole.height)
+                if let r = try? best.boundingBox(for: start..<end) {
+                    let p = pixels(r.boundingBox)
+                    if p.width > 0, p.height > 0 { box = p }
+                }
+                tokens.append(ScanToken(text: String(text[start..<end]), box: box, confidence: best.confidence))
+                start = end
+            }
+            return tokens.isEmpty ? nil : ScanLine(tokens: tokens)
+        }
+    }
+}
+
+// MARK: - 荷物への組み立て
+
+private struct Rx {
+    let regex: NSRegularExpression
+    init(_ pattern: String) {
+        regex = try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }
+    func all(_ s: String) -> [NSTextCheckingResult] {
+        regex.matches(in: s, range: NSRange(location: 0, length: (s as NSString).length))
+    }
+    func first(_ s: String) -> NSTextCheckingResult? { all(s).first }
+    func hits(_ s: String) -> Bool { first(s) != nil }
+}
+
+private extension NSTextCheckingResult {
+    func text(_ group: Int, in s: String) -> String? {
+        let r = range(at: group)
+        return r.location == NSNotFound ? nil : (s as NSString).substring(with: r)
+    }
+    func number(_ group: Int, in s: String) -> Double? { text(group, in: s).flatMap(Double.init) }
+}
+
+struct CargoSheetParser {
+    // 表の見出し
+    private enum Kind { case name, size, length, width, height, diameter, weight, totalWeight, quantity, other }
+    private struct Column {
+        var kind: Kind
+        var minX: CGFloat
+        var maxX: CGFloat
+        /// 「高さ×幅×奥行」のように高さが先に書かれた寸法欄で、高さが何番目か
+        var heightIndex = 2
+    }
+    private struct Header {
+        var columns: [Column] = []
+        var lengthUnit: InputUnit?
+        var weightUnit: InputUnit?
+    }
+
+    private static let lengthUnit = "(?:mm|cm|ミリ|センチ|メートル|インチ|inch(?:es)?|in(?![a-z])|ft(?![a-z])|m(?![a-z0-9]))"
+    private static let weightUnit = "(?:k\\s?[gq9](?![a-z0-9])|キロ(?:グラム)?|トン|ポンド|グラム|lbs?(?![a-z])|oz(?![a-z])|tons?(?![a-z])|t(?![a-z])|k(?![a-z])|g(?![a-z]))"
+    private static let quantityUnit = "(?:個|脚|面|コ(?![ァ-ヶー])|ケース|ケ(?![ァ-ヶー])|ヶ|箱|本|缶|袋|枚|台|体|巻|束|梱包|梱|丁|基|セット|パレット|pcs?(?![a-z])|pieces?(?![a-z])|ctns?(?![a-z])|cartons?(?![a-z])|box(?:es)?(?![a-z])|bags?(?![a-z])|drums?(?![a-z])|sets?(?![a-z])|ea(?![a-z])|units?(?![a-z])|c/?s(?![a-z])|p/?l(?![a-z]))"
+    private static let number = "(\\d+(?:\\.\\d+)?)(?!\\d|\\.\\d)"
+    /// 寸法の最後の数字が、実は重さや個数ではないことを確かめる
+    private static let notOther = "(?!\\s*(?:" + weightUnit + "|" + quantityUnit + "))"
+
+    private static let part = "([LWDH])?\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?\\s*([LWDH](?![a-z]))?"
+    private static let size3 = Rx("(?<![\\d.])" + part + "\\s*×\\s*" + part + "\\s*×\\s*" + part + notOther)
+    private static let size2 = Rx("(?<![\\d.×])" + part + "\\s*×\\s*" + part + notOther)
+    private static let round = Rx("(?:(?:φ|直径|(?<!直)径|diameter|dia\\.?)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?|(?<![\\d.])" + number + "\\s*(" + lengthUnit + ")?\\s*φ)"
+        + "(?:[\\s×、,/]*(?:H|高さ|高|長さ|L)?\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther + ")?")
+    private static let labelLength = Rx("(?:長さ|長|縦|たて|タテ|奥行き?|length|(?<![a-z\\d])[LD])\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
+    private static let labelWidth = Rx("(?:幅|巾|横|よこ|ヨコ|width|(?<![a-z\\d])W)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
+    private static let labelHeight = Rx("(?:高さ|高|厚さ|厚み|height|(?<![a-z\\d])H)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
+    private static let labelTotalWeight = Rx("(?:総重量|合計重量|重量計|total\\s*(?:weight|wt\\.?))\\s*[:=]?\\s*" + number + "\\s*(" + weightUnit + ")?")
+    private static let labelWeight = Rx("(?:重量|重さ|単重|質量|weight|wt\\.?|g\\.?w\\.?)\\s*[:=]?\\s*" + number + "\\s*(" + weightUnit + ")?")
+    // 「4tトラック」「10t車」は輸送機器の呼び名なので重さにしない
+    private static let unitWeight = Rx("(?<![\\d.])" + number + "\\s*(" + weightUnit + ")(?!\\s*(?:トラック|車|ウイング|ウィング|平ボディ|truck))")
+    private static let labelQuantity = Rx("(?:数量|個数|員数|本数|枚数|箱数|qty\\.?|quantity|数)\\s*[:=]?\\s*(\\d+)(?!\\d|\\.\\d)")
+    // 「12個入」は中身の数なので個数にしない
+    private static let unitQuantity = Rx("(?<![\\d.])(\\d+)\\s*" + quantityUnit + "(?!\\s*(?:入|目))")
+    private static let timesQuantity = Rx("(?<![a-z0-9])[×x*]\\s*(\\d+)(?!\\d|\\.\\d)")
+    private static let bare = Rx("(?<![\\p{L}\\d.\\-/])" + number + "\\s*(" + lengthUnit + ")?(?![\\p{L}\\d\\-/])")
+
+    private static let noise = Rx("0\\d{1,4}-\\d{1,4}-\\d{3,4}"
+        + "|(?<!\\d)\\d{4}\\s*[/年.\\-]\\s*\\d{1,2}\\s*[/月.\\-]\\s*\\d{1,2}(?!\\d)\\s*日?"
+        + "|\\d{1,2}\\s*月\\s*\\d{1,2}\\s*日|(?<![\\d/])\\d{1,2}/\\d{1,2}(?:/\\d{1,2})?(?![\\d/])"
+        + "|\\d+(?:\\.\\d+)?\\s*(?:m3|cbm|才(?!\\p{L}))")
+    private static let total = Rx("^\\s*(?:合\\s*計|総\\s*計|小\\s*計|総合計|計(?!\\p{L})|sub\\s*total|total|grand)")
+    private static let pageUnit = Rx("(?:単\\s*位|units?)\\s*[:=]?\\s*\\(?\\s*(" + lengthUnit + ")")
+    private static let leadingNumber = Rx("^\\s*(?:no\\.?\\s*\\d{1,3}(?=\\s)|\\d{1,3}\\s*[.):、](?!\\d)|[・•●○◯■□◆◇★☆※\\-*]+)\\s*")
+    private static let leadingIndex = Rx("^\\s*\\d{1,3}\\s+(?=\\p{L})")
+    private static let ditto = Rx("^\\s*(?:〃|々|同上|同じ|\"|''|′′|ditto)\\s*$")
+    private static let roundWords = Rx("ドラム|円柱|円筒|ロール|パイプ|ペール|丸缶|drum|cylinder|roll(?![a-z])|pipe|pail")
+    private static let leftoverLabels = Rx("(?<![\\d\\p{L}])(?:品名|品目|名称|名前|荷物名?|商品名?|貨物|寸法|サイズ|大きさ|重量|重さ|単重|総重量|数量|個数|直径|長さ|幅|高さ|size|dimensions?|weight|qty\\.?|quantity|item|name|description|約|各)\\s*[:=]?(?=\\s|$|[:=])|品名\\s*[:=]\\s*|(?:item|name)\\s*[:=]\\s*")
+    private static let headerUnit = Rx("(?:^|[(\\[/\\s:]|[\\p{Han}\\p{Hiragana}\\p{Katakana}])(mm|cm|m|in|ft|kg|t|g|lbs?|oz)\\s*[)\\]]?$")
+
+    private static let kinds: [(Kind, Rx)] = [
+        (.totalWeight, Rx("総重量|合計重量|重量計|計重量|total\\s*w")),
+        (.other, Rx("^no\\.?$|番号|備考|メモ|remark|note|容積|体積|才数|m3|cbm|入数|金額|単価|price|届|行先|コード|code")),
+        (.size, Rx("寸法|サイズ|大きさ|size|dimension|(?:縦|長|L|W|H|高|幅|横|D|奥).{0,4}[×x*・/].{0,4}(?:縦|長|L|W|H|高|幅|横|D|奥)")),
+        (.weight, Rx("重量|重さ|単重|質量|weight|^wt|^g\\.?w|^\\(?kg\\)?$")),
+        (.quantity, Rx("数量|個数|員数|本数|枚数|箱数|ケース数|qty|quantity|pcs|^数$|^count$")),
+        (.diameter, Rx("直径|^径|^φ|^dia")),
+        (.height, Rx("高さ|^高$|厚さ|厚み|height|^H(?![a-z])")),
+        (.width, Rx("幅|巾|^横|よこ|ヨコ|width|^W(?![a-z])")),
+        (.length, Rx("長さ|^長$|^縦|たて|タテ|奥行|length|^[LD](?![a-z])")),
+        (.name, Rx("品名|品目|名称|名前|荷物|商品|品番|内容|貨物|荷姿|item|name|description|cargo|goods|product")),
+    ]
+
+    // MARK: 行へのまとめ
+
+    /// 傾いた手書きでもつながるように、行の右端の文字と高さを比べながら右へつなぐ
+    static func rows(_ lines: [ScanLine]) -> [[ScanToken]] {
+        var rows: [[ScanToken]] = []
+        for line in lines.sorted(by: { $0.tokens[0].box.minX < $1.tokens[0].box.minX }) {
+            let head = line.tokens[0].box
+            var best: (index: Int, overlap: CGFloat)?
+            for (i, row) in rows.enumerated() {
+                guard let last = row.last?.box, last.midX < head.midX else { continue }
+                let shared = min(last.maxY, head.maxY) - max(last.minY, head.minY)
+                let overlap = shared / max(min(last.height, head.height), 1)
+                if overlap > 0.45, overlap > (best?.overlap ?? 0) { best = (i, overlap) }
+            }
+            if let best { rows[best.index] += line.tokens } else { rows.append(line.tokens) }
+        }
+        func middle(_ row: [ScanToken]) -> CGFloat { row.reduce(0) { $0 + $1.box.midY } / CGFloat(row.count) }
+        return rows.sorted { middle($0) < middle($1) }
+    }
+
+    // MARK: 文字の整え方
+
+    private static func clean(_ raw: String) -> String {
+        // 丸数字は行番号として使われるので、ただの数字に変わる前に外す
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { !(0x2460...0x2473).contains($0.value) }))
+        var s = plain.precomposedStringWithCompatibilityMapping
+        // 「1,200」→「1200」
+        while let m = Rx("(\\d)[,，](\\d{3})(?!\\d)").first(s) {
+            s = (s as NSString).replacingCharacters(in: m.range, with: m.text(1, in: s)! + m.text(2, in: s)!)
+        }
+        return s
+    }
+
+    /// 長さを変えずに、記号と数字の読み違いをそろえる（文字と位置の対応を保つため）
+    private static func normalize(_ raw: String) -> String {
+        let s = NSMutableString(string: raw)
+        for c in ["Φ", "Ø", "ø", "⌀", "∅", "ф", "Ф"] {
+            s.replaceOccurrences(of: c, with: "φ", range: NSRange(location: 0, length: s.length))
+        }
+        for c in ["|", "｜", "│", "¦"] {   // 表のけい線
+            s.replaceOccurrences(of: c, with: " ", range: NSRange(location: 0, length: s.length))
+        }
+        for m in Rx("(?<![a-z])[Oo](?=\\d)|(?<=\\d)[Oo](?![a-z])").all(s as String) { s.replaceCharacters(in: m.range, with: "0") }
+        for m in Rx("(?<=\\d)[lI](?=\\d)|(?<![a-z\\d])[lI](?=0)").all(s as String) { s.replaceCharacters(in: m.range, with: "1") }
+        let times = Rx("\\d\\s*(?:" + lengthUnit + "|φ|[LWDH])?\\s*([x*×✕✖╳⨯✗✘хХメ〆乂+])(?=\\s*[φLWDH]?\\s*\\d)")
+        for m in times.all(s as String) { s.replaceCharacters(in: m.range(at: 1), with: "×") }
+        return s as String
+    }
+
+    private static func inputUnit(_ raw: String?) -> InputUnit? {
+        guard let u = raw?.lowercased().replacingOccurrences(of: " ", with: "") else { return nil }
+        switch u {
+        case "mm", "ミリ": return .mm
+        case "cm", "センチ": return .cm
+        case "m", "メートル": return .m
+        case "in", "inch", "inches", "インチ": return .inch
+        case "ft": return .ft
+        case "kg", "kq", "k9", "k", "キロ", "キログラム": return .kg
+        case "t", "ton", "tons", "トン": return .t
+        case "g", "グラム": return .g
+        case "lb", "lbs", "ポンド": return .lb
+        case "oz": return .oz
+        default: return nil
+        }
+    }
+
+    // MARK: 1行の読み取り
+
+    /// 途中経過。読み取った部分は空白で消していき、残った文字を名前にする
+    private struct Row {
+        var tokens: [ScanToken]
+        var ranges: [NSRange]
+        var text: String
+
+        init(_ source: [ScanToken]) {
+            tokens = []; ranges = []
+            var joined = ""
+            for t in source {
+                let s = CargoSheetParser.clean(t.text)
+                guard !s.isEmpty else { continue }
+                if !joined.isEmpty { joined += " " }
+                ranges.append(NSRange(location: (joined as NSString).length, length: (s as NSString).length))
+                joined += s
+                tokens.append(t)
+            }
+            text = CargoSheetParser.normalize(joined)
+        }
+
+        mutating func erase(_ r: NSRange) {
+            text = (text as NSString).replacingCharacters(in: r, with: String(repeating: " ", count: r.length))
+        }
+        func touched(_ r: NSRange) -> [ScanToken] {
+            zip(tokens, ranges).filter { NSIntersectionRange($0.1, r).length > 0 }.map(\.0)
+        }
+        func sure(_ r: NSRange) -> Bool { touched(r).allSatisfy { $0.confidence >= 0.5 } }
+        func span(_ r: NSRange) -> (CGFloat, CGFloat) {
+            let boxes = touched(r).map(\.box)
+            return (boxes.map(\.minX).min() ?? 0, boxes.map(\.maxX).max() ?? 0)
+        }
+        var box: CGRect { tokens.reduce(CGRect.null) { $0.union($1.box) } }
+    }
+
+    private static func column(at span: (CGFloat, CGFloat), in header: Header?) -> Column? {
+        header?.columns.min { a, b in
+            func distance(_ c: Column) -> (CGFloat, CGFloat) {
+                (max(0, max(c.minX - span.1, span.0 - c.maxX)), abs((c.minX + c.maxX) / 2 - (span.0 + span.1) / 2))
+            }
+            return distance(a) < distance(b)
+        }
+    }
+
+    private static func setSize(_ rec: inout ScanRecord, _ values: [Double?], units: [InputUnit?]) {
+        // 単位が混ざっているときは、最後に書かれた単位にそろえる
+        let unit = units.compactMap { $0 }.last
+        let same = zip(values, units).map { v, u -> Double? in
+            guard let v, let u, let unit, u != unit else { return v }
+            return unit.display(u.metric(v))
+        }
+        if let unit { rec.lengthUnit = unit }
+        if same.count > 0, let v = same[0] { rec.length = v }
+        if same.count > 1, let v = same[1] { rec.width = v }
+        if same.count > 2, let v = same[2] { rec.height = v }
+    }
+
+    private func read(_ source: Row, header: Header?) -> ScanRecord {
+        var row = source
+        var rec = ScanRecord()
+        rec.box = row.box
+        var totalWeight: Double?
+        typealias P = CargoSheetParser
+
+        for m in P.noise.all(row.text) { row.erase(m.range) }
+        if let m = P.leadingNumber.first(row.text) { row.erase(m.range) }
+
+        func note(_ field: ScanField, _ r: NSRange) { if !row.sure(r) { rec.check.insert(field) } }
+
+        // 寸法
+        if let m = P.round.first(row.text) {
+            rec.cylinder = true
+            note(.size, m.range)
+            let front = m.number(1, in: row.text) != nil
+            let d = front ? m.number(1, in: row.text) : m.number(3, in: row.text)
+            P.setSize(&rec, [d, nil, m.number(5, in: row.text)],
+                      units: [P.inputUnit(m.text(front ? 2 : 4, in: row.text)), nil, P.inputUnit(m.text(6, in: row.text))])
+            row.erase(m.range)
+        } else if let m = P.size3.first(row.text) {
+            note(.size, m.range)
+            let letters = (0..<3).map { (m.text($0 * 4 + 1, in: row.text) ?? m.text($0 * 4 + 4, in: row.text))?.uppercased() }
+            let values = (0..<3).map { m.number($0 * 4 + 2, in: row.text) }
+            let units = (0..<3).map { P.inputUnit(m.text($0 * 4 + 3, in: row.text)) }
+            // 高さだけは順番が大事（長さと幅は入れ替わっても同じ荷物）
+            var up = letters.firstIndex(of: "H") ?? 2
+            if letters.allSatisfy({ $0 == nil }), let c = P.column(at: row.span(m.range), in: header), c.kind == .size { up = c.heightIndex }
+            let flat = (0..<3).filter { $0 != up }
+            P.setSize(&rec, [values[flat[0]], values[flat[1]], values[up]], units: [units[flat[0]], units[flat[1]], units[up]])
+            row.erase(m.range)
+        } else {
+            for (rx, slot) in [(P.labelLength, 0), (P.labelWidth, 1), (P.labelHeight, 2)] {
+                guard let m = rx.first(row.text), let v = m.number(1, in: row.text) else { continue }
+                note(.size, m.range)
+                var values: [Double?] = [nil, nil, nil], units: [InputUnit?] = [nil, nil, nil]
+                values[slot] = v
+                units[slot] = P.inputUnit(m.text(2, in: row.text))
+                // 先に読んだ寸法と単位が違えば、後の単位にそろえる
+                if let old = rec.lengthUnit, let new = units[slot], old != new {
+                    rec.length = rec.length.map { new.display(old.metric($0)) }
+                    rec.width = rec.width.map { new.display(old.metric($0)) }
+                }
+                P.setSize(&rec, values, units: units)
+                row.erase(m.range)
+            }
+            if !rec.hasSize, let m = P.size2.first(row.text) {
+                note(.size, m.range)
+                let a = m.number(2, in: row.text), b = m.number(6, in: row.text)
+                let ua = P.inputUnit(m.text(3, in: row.text)), ub = P.inputUnit(m.text(7, in: row.text))
+                if P.roundWords.hits(row.text) {
+                    rec.cylinder = true
+                    rec.check.insert(.size)
+                    P.setSize(&rec, [a, nil, b], units: [ua, nil, ub])
+                } else {
+                    P.setSize(&rec, [a, b, nil], units: [ua, ub, nil])
+                }
+                row.erase(m.range)
+            }
+        }
+
+        // 重さ
+        if let m = P.labelTotalWeight.first(row.text) {
+            note(.weight, m.range)
+            totalWeight = m.number(1, in: row.text)
+            rec.weightUnit = P.inputUnit(m.text(2, in: row.text))
+            row.erase(m.range)
+        }
+        var weights: [(Double, InputUnit?)] = []
+        while let m = P.labelWeight.first(row.text) ?? P.unitWeight.first(row.text) {
+            let kind = P.column(at: row.span(m.range), in: header)?.kind
+            if let v = m.number(1, in: row.text) {
+                let unit = P.inputUnit(m.text(2, in: row.text))
+                if kind == .totalWeight {
+                    totalWeight = v
+                    rec.weightUnit = rec.weightUnit ?? unit
+                    note(.weight, m.range)
+                } else if kind != .other {
+                    weights.append((v, unit))
+                    note(.weight, m.range)
+                }
+            }
+            row.erase(m.range)
+        }
+
+        // 個数
+        while let m = P.labelQuantity.first(row.text) ?? P.unitQuantity.first(row.text) ?? P.timesQuantity.first(row.text) {
+            if P.column(at: row.span(m.range), in: header)?.kind != .other {
+                if rec.quantity == nil {
+                    rec.quantity = m.number(1, in: row.text)
+                    note(.quantity, m.range)
+                } else {
+                    rec.check.insert(.quantity)
+                }
+            }
+            row.erase(m.range)
+        }
+        if let first = weights.first {
+            // 1個の重さと合計が並んでいれば、1個の重さを使う
+            var use = first
+            if weights.count > 1 {
+                let other = weights[1]
+                let a = (first.1 ?? .kg).metric(first.0), b = (other.1 ?? .kg).metric(other.0)
+                if let q = rec.quantity, q > 1, abs(b * q - a) < 0.01 * a { use = other }
+                else if !(rec.quantity.map { abs(a * $0 - b) < 0.01 * b } ?? false) { rec.check.insert(.weight) }
+            }
+            rec.weight = use.0
+            rec.weightUnit = use.1
+        }
+
+        if let m = P.leadingIndex.first(row.text), rec.hasNumbers || header != nil { row.erase(m.range) }
+
+        // 単位も見出し語もない数字
+        let rest = P.bare.all(row.text)
+        if let header {
+            placeByColumn(rest, header: header, row: &row, rec: &rec, totalWeight: &totalWeight)
+        } else {
+            placeByOrder(rest, row: &row, rec: &rec)
+        }
+        if rec.weight == nil, let t = totalWeight {
+            if let q = rec.quantity, q > 0 { rec.weight = t / q } else { rec.weight = t }
+            rec.check.insert(.weight)
+        }
+        if rec.hasSize, rec.lengthUnit == nil { rec.lengthUnit = header?.lengthUnit }
+        if rec.weight != nil, rec.weightUnit == nil { rec.weightUnit = header?.weightUnit }
+
+        rec.name = name(from: row, header: header)
+        if !rec.name.isEmpty, row.tokens.contains(where: { $0.confidence < 0.5 }) { rec.check.insert(.name) }
+        return rec
+    }
+
+    /// 表：見出しの位置に合わせて数字を割り当てる
+    private func placeByColumn(_ rest: [NSTextCheckingResult], header: Header, row: inout Row,
+                               rec: inout ScanRecord, totalWeight: inout Double?) {
+        typealias P = CargoSheetParser
+        struct Item { var value: Double; var unit: InputUnit?; var range: NSRange; var column: Column }
+        var items = rest.compactMap { m -> Item? in
+            guard let v = m.number(1, in: row.text), let c = P.column(at: row.span(m.range), in: header) else { return nil }
+            return Item(value: v, unit: P.inputUnit(m.text(2, in: row.text)), range: m.range, column: c)
+        }
+        // 同じ欄に重なったときは、数字の数と欄の数が合えば左から順に当てる
+        let columns = header.columns.filter { $0.kind != .name }.sorted { $0.minX < $1.minX }
+        let doubled = Dictionary(grouping: items.filter { $0.column.kind != .size && $0.column.kind != .name }, by: { $0.column.minX })
+            .values.contains { $0.count > 1 }
+        if doubled, items.count == columns.count, !columns.contains(where: { $0.kind == .size }) {
+            for i in items.indices { items[i].column = columns[i] }
+            rec.check.formUnion([.size, .weight, .quantity])
+        }
+        var inSize: [Item] = []
+        for item in items {
+            func note(_ f: ScanField) { if !row.sure(item.range) { rec.check.insert(f) } }
+            switch item.column.kind {
+            case .name: continue
+            case .other: break
+            case .size: inSize.append(item)
+            case .length where rec.length == nil: P.setSize(&rec, [item.value], units: [item.unit]); note(.size)
+            case .width where rec.width == nil: P.setSize(&rec, [nil, item.value], units: [nil, item.unit]); note(.size)
+            case .height where rec.height == nil: P.setSize(&rec, [nil, nil, item.value], units: [nil, nil, item.unit]); note(.size)
+            case .diameter where rec.length == nil:
+                rec.cylinder = true
+                P.setSize(&rec, [item.value], units: [item.unit]); note(.size)
+            case .weight where rec.weight == nil: rec.weight = item.value; note(.weight)
+            case .totalWeight where totalWeight == nil: totalWeight = item.value; note(.weight)
+            case .quantity where rec.quantity == nil: rec.quantity = item.value; note(.quantity)
+            default: continue
+            }
+            row.erase(item.range)
+        }
+        if !rec.hasSize, !inSize.isEmpty {
+            P.setSize(&rec, inSize.prefix(3).map { Optional($0.value) }, units: inSize.prefix(3).map(\.unit))
+            rec.check.insert(.size)
+        }
+    }
+
+    /// 見出しも単位もないとき：寸法3つ、個数、重さの順とみなす
+    private func placeByOrder(_ rest: [NSTextCheckingResult], row: inout Row, rec: inout ScanRecord) {
+        typealias P = CargoSheetParser
+        var left = rest
+        func value(_ m: NSTextCheckingResult) -> Double { m.number(1, in: row.text) ?? 0 }
+        if !rec.hasSize {
+            let withUnit = left.filter { m in m.text(2, in: row.text) != nil }
+            let round = P.roundWords.hits(row.text)
+            let need = round ? 2 : 3
+            let use = withUnit.count >= 2 ? Array(withUnit.prefix(3)) : left.count >= need ? Array(left.prefix(need)) : []
+            if !use.isEmpty {
+                let values = use.map { Optional(value($0)) }, units = use.map { P.inputUnit($0.text(2, in: row.text)) }
+                if use.count == 2, round {
+                    rec.cylinder = true
+                    P.setSize(&rec, [values[0], nil, values[1]], units: [units[0], nil, units[1]])
+                } else {
+                    P.setSize(&rec, values, units: units)
+                }
+                rec.check.insert(.size)
+                let used = use.map(\.range)
+                left.removeAll { used.contains($0.range) }
+                used.forEach { row.erase($0) }
+            }
+        }
+        guard rec.hasSize else { return }
+        left = left.filter { $0.text(2, in: row.text) == nil }
+        func whole(_ v: Double) -> Bool { v == v.rounded() && v >= 1 }
+        var values = left.map(value)
+        if rec.quantity == nil, rec.weight == nil, values.count >= 2 {
+            let swap = !whole(values[0]) && whole(values[1])
+            rec.quantity = swap ? values[1] : values[0]
+            rec.weight = swap ? values[0] : values[1]
+            rec.check.formUnion([.quantity, .weight])
+            values.removeFirst(2)
+            left.prefix(2).forEach { row.erase($0.range) }
+        } else if let v = values.first, rec.quantity == nil || rec.weight == nil {
+            if rec.quantity == nil, whole(v) {
+                rec.quantity = v
+                rec.check.insert(.quantity)
+                row.erase(left[0].range)
+            } else if rec.weight == nil {
+                rec.weight = v
+                rec.check.insert(.weight)
+                row.erase(left[0].range)
+            }
+        }
+    }
+
+    private func name(from row: Row, header: Header?) -> String {
+        typealias P = CargoSheetParser
+        var text = row.text
+        if let header, header.columns.contains(where: { $0.kind == .name }) {
+            // 備考など、ほかの欄の文字を名前に混ぜない
+            let ns = text as NSString
+            text = zip(row.tokens, row.ranges).filter { t, _ in
+                P.column(at: (t.box.minX, t.box.maxX), in: header)?.kind == .name
+            }.map { ns.substring(with: $0.1) }.joined(separator: " ")
+        }
+        for m in P.leftoverLabels.all(text).reversed() {
+            text = (text as NSString).replacingCharacters(in: m.range, with: " ")
+        }
+        text = text.replacingOccurrences(of: "[(\\[]\\s*[)\\]]|[@¥]", with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "(?<=\\s|^)[×x*、,/:;=.\\-~|_]+(?=\\s|$)", with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return text.trimmingCharacters(in: CharacterSet(charactersIn: " 、,・:;/=-~|_"))
+    }
+
+    // MARK: 見出し
+
+    private func header(from row: Row) -> Header? {
+        typealias P = CargoSheetParser
+        guard !Rx("\\d").hits(row.text.replacingOccurrences(of: "m3", with: "")) else { return nil }
+        let words = row.ranges.map { (row.text as NSString).substring(with: $0) }
+        var h = Header()
+        func kind(_ s: String) -> Kind? { P.kinds.first { $0.1.hits(s) }?.0 }
+        func addUnit(_ s: String, to k: Kind) {
+            guard let m = P.headerUnit.first(s), let u = P.inputUnit(m.text(1, in: s)) else { return }
+            switch k {
+            case .size, .length, .width, .height, .diameter: if [.mm, .cm, .m, .inch, .ft].contains(u) { h.lengthUnit = u }
+            case .weight, .totalWeight: if [.kg, .t, .g, .lb, .oz].contains(u) { h.weightUnit = u }
+            default: break
+            }
+        }
+        var i = 0
+        while i < words.count {
+            let box = row.tokens[i].box
+            // 「重 量」のように離れて書かれた見出しは、次の文字とつなげてみる
+            if let k = kind(words[i]) {
+                var c = Column(kind: k, minX: box.minX, maxX: box.maxX)
+                if k == .size, let up = Rx("H|高").first(words[i])?.range.location {
+                    let others = Rx("[LWD]|縦|長|幅|横|奥").all(words[i]).filter { $0.range.location < up }.count
+                    c.heightIndex = min(others, 2)
+                }
+                h.columns.append(c)
+                addUnit(words[i], to: k)
+            } else if i + 1 < words.count, let k = kind(words[i] + words[i + 1]) {
+                h.columns.append(Column(kind: k, minX: box.minX, maxX: row.tokens[i + 1].box.maxX))
+                addUnit(words[i + 1], to: k)
+                i += 1
+            } else if let last = h.columns.last {
+                addUnit(words[i], to: last.kind)
+            }
+            i += 1
+        }
+        return h.columns.isEmpty ? nil : h
+    }
+
+    private static func merge(_ upper: Header, _ lower: Header) -> Header {
+        var out = upper
+        // 「寸法」の下に「長さ・幅・高さ」が分かれている表
+        if lower.columns.contains(where: { [.length, .width, .height, .diameter].contains($0.kind) }) {
+            out.columns.removeAll { $0.kind == .size }
+        }
+        for c in lower.columns where !out.columns.contains(where: { $0.kind == c.kind }) { out.columns.append(c) }
+        out.lengthUnit = lower.lengthUnit ?? upper.lengthUnit
+        out.weightUnit = lower.weightUnit ?? upper.weightUnit
+        return out
+    }
+
+    // MARK: ページ全体
+
+    func parse(_ lines: [ScanLine]) -> ScanPage {
+        typealias P = CargoSheetParser
+        var page = ScanPage()
+        var table: Header?
+        var previousWasHeader = false
+        var pageUnit: InputUnit?
+        var current: ScanRecord?
+
+        func flush() {
+            defer { current = nil }
+            guard let r = current else { return }
+            if r.hasNumbers { page.records.append(r) } else { page.skipped.append(r.box) }
+        }
+
+        for tokens in P.rows(lines) {
+            var row = Row(tokens)
+            guard !row.tokens.isEmpty else { continue }
+            if let m = P.pageUnit.first(row.text) {
+                pageUnit = P.inputUnit(m.text(1, in: row.text)) ?? pageUnit
+                row.erase(m.range)
+                if row.text.trimmingCharacters(in: CharacterSet(charactersIn: " ():")).isEmpty { continue }
+            }
+            if let h = header(from: row) {
+                let kinds = h.columns.filter { $0.kind != .other }
+                if previousWasHeader, let upper = table {
+                    table = P.merge(upper, h)
+                    continue
+                }
+                if kinds.count >= 2 {
+                    flush()
+                    table = h
+                    previousWasHeader = true
+                    continue
+                }
+            }
+            previousWasHeader = false
+            if P.total.hits(row.text) {
+                flush()
+                page.skipped.append(row.box)
+                continue
+            }
+            var r = read(row, header: table)
+            if P.ditto.hits(r.name) { r.name = current?.name ?? page.records.last?.name ?? "" }
+            guard r.hasNumbers || !r.name.isEmpty else {
+                if row.text.contains(where: \.isLetter) || row.text.contains(where: \.isNumber) { page.skipped.append(row.box) }
+                continue
+            }
+            // 1つの荷物が何行かに分けて書かれていれば、つなげる
+            if let c = current, table == nil, P.canJoin(c, r) {
+                current = P.join(c, r)
+            } else {
+                flush()
+                current = r
+            }
+        }
+        flush()
+
+        if let pageUnit {
+            for i in page.records.indices where page.records[i].lengthUnit == nil && page.records[i].hasSize {
+                page.records[i].lengthUnit = pageUnit
+            }
+        }
+        // 円柱は直径と高さだけを使う
+        for i in page.records.indices where page.records[i].cylinder { page.records[i].width = nil }
+        return page
+    }
+
+    private static func canJoin(_ a: ScanRecord, _ b: ScanRecord) -> Bool {
+        if !b.hasNumbers { return false }                       // 名前だけの行は次の荷物の始まり
+        if !b.name.isEmpty { return a.name.isEmpty && !a.hasNumbers }
+        return !(a.length != nil && b.length != nil) && !(a.width != nil && b.width != nil)
+            && !(a.height != nil && b.height != nil)
+            && !(a.weight != nil && b.weight != nil) && !(a.quantity != nil && b.quantity != nil)
+    }
+
+    private static func join(_ a: ScanRecord, _ b: ScanRecord) -> ScanRecord {
+        var r = a
+        if r.name.isEmpty { r.name = b.name }
+        r.cylinder = a.cylinder || b.cylinder
+        r.length = a.length ?? b.length
+        r.width = a.width ?? b.width
+        r.height = a.height ?? b.height
+        r.weight = a.weight ?? b.weight
+        r.quantity = a.quantity ?? b.quantity
+        r.lengthUnit = a.lengthUnit ?? b.lengthUnit
+        r.weightUnit = a.weightUnit ?? b.weightUnit
+        r.check.formUnion(b.check)
+        r.box = a.box.union(b.box)
+        return r
+    }
+
+    /// 単位が書かれていない寸法の単位を、数字の大きさから推測する
+    static func guessUnit(_ records: [ScanRecord], imperial: Bool) -> InputUnit {
+        if imperial { return .inch }
+        let sizes = records.filter { $0.lengthUnit == nil }
+            .compactMap { [$0.length, $0.width, $0.height].compactMap { $0 }.max() }.sorted()
+        guard !sizes.isEmpty else { return .mm }
+        let middle = sizes[sizes.count / 2]
+        return middle < 10 ? .m : middle < 200 ? .cm : .mm
+    }
+}

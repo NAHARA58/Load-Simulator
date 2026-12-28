@@ -22,6 +22,7 @@ targets:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, ja]
         ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: Used to photograph a paper cargo list and read its items.
         UILaunchScreen: {}
         UIUserInterfaceStyle: Light
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

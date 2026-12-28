@@ -11,6 +11,11 @@ struct LoadSimApp: App {
 
     var body: some Scene {
         WindowGroup {
+            if let demo = UserDefaults.standard.string(forKey: "scanDemo") {
+                ScanReviewView(result: ScanResult.read(demo.split(separator: ",").compactMap { UIImage(named: $0 + ".jpg") }),
+                               hasCargo: true, onRetake: {}) { _, _ in }
+                    .tint(Theme.accent).preferredColorScheme(.light)
+            } else {
             HomeView()
                 .environmentObject(store)
                 .environmentObject(pro)
@@ -20,6 +25,7 @@ struct LoadSimApp: App {
                 .id(lang)  // 言語を変えたら画面を作り直す
                 .tint(Theme.accent)
                 .preferredColorScheme(.light)
+            }
         }
     }
 }
@@ -32,7 +38,7 @@ struct HomeView: View {
     @AppStorage("lang") private var lang = "auto"
     @AppStorage(DisplayUnits.key) private var imperial = false
     @State private var page: TransportGroup = .truck
-    @State private var path: [Route] = []
+    @State private var path: [Route] = UserDefaults.standard.bool(forKey: "cargoDemo") ? [.cargo(.cargoFirst)] : []
     @State private var history = ForwardHistory()
     @State private var showSavedPlans = false
     @State private var showPro = false
@@ -365,6 +371,7 @@ private struct CargoListView: View {
     @Binding var history: ForwardHistory
     @State private var confirmDeleteAll = false
     @State private var showPresets = false
+    @State private var showScan = false
     @State private var editingID: UUID?
     @State private var busy = false
     @State private var showContainerDetail = false
@@ -492,6 +499,17 @@ private struct CargoListView: View {
                 Button { showPresets = true } label: {
                     Label(tr("荷物を追加", "Add cargo"), systemImage: "plus.circle.fill")
                 }
+                Button { showScan = true } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tr("紙のリストを撮影して追加", "Scan a paper list"))
+                            Text(tr("例：", "e.g. ") + CargoScanExample.text)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "doc.viewfinder.fill")
+                    }
+                }
             } header: {
                 Text(tr("荷物", "Cargo"))
             } footer: {
@@ -567,6 +585,14 @@ private struct CargoListView: View {
             }) { c in
                 store.cargo.append(c)
                 editingID = c.id
+            }
+        }
+        .fullScreenCover(isPresented: $showScan) {
+            CargoScanView(hasCargo: !store.cargo.isEmpty) { scanned, replace in
+                let cargo = (replace ? [] : store.cargo) + scanned
+                store.record(replacingCargoWith: cargo)
+                store.cargo = cargo
+                store.syncPlacedWithCargo()
             }
         }
         .sheet(item: $editingID) { id in
