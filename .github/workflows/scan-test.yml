@@ -2,6 +2,8 @@ name: Scan test (temporary)
 on:
   push:
     branches: [test/cargo-scan]
+permissions:
+  contents: write
 jobs:
   all:
     runs-on: macos-26
@@ -21,7 +23,7 @@ jobs:
           xcrun simctl install $UDID build/Build/Products/Debug-iphonesimulator/LoadSim.app
           mkdir shots
           shot(){ n=$1; shift; xcrun simctl terminate $UDID com.nahara.loadsim || true; xcrun simctl launch $UDID com.nahara.loadsim "$@"; sleep ${W:-15}; xcrun simctl io $UDID screenshot --type=jpeg shots/$n.jpg; }
-          W=40 shot warm -lang ja
+          W=30 shot warm -lang ja
           shot list_ja -lang ja -cargoDemo YES
           shot list_en -lang en -cargoDemo YES -imperialUnits YES
           shot a_ja -lang ja -scanDemo a_lines_ja
@@ -29,5 +31,5 @@ jobs:
           shot g_ja -lang ja -scanDemo g_nohead
           shot e_en -lang en -scanDemo e_lines_en
           shot c_en -lang en -imperialUnits YES -scanDemo c_nounit_cm
-      - uses: actions/upload-artifact@v4
-        with: { name: shots, path: shots }
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git add -f shots && git commit -qm shots && git push -q origin HEAD:test/cargo-scan

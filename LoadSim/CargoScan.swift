@@ -11,7 +11,6 @@ import Vision
 struct ScanToken {
     var text: String
     var box: CGRect
-    var confidence: Float
 }
 
 /// Vision が返す1行（表では1マスごとに分かれることが多い）
@@ -34,34 +33,98 @@ struct ScanRecord {
     /// 紙に単位が書いてあったときだけ入る
     var lengthUnit: InputUnit?
     var weightUnit: InputUnit?
-    /// 読み取りに自信がない、または並び順から推測した項目
+    /// 2回の読み取りで食い違った、または並び順から推測した項目
     var check: Set<ScanField> = []
     /// ページ内の位置（紙の写しを切り抜くため）
     var box: CGRect = .null
 
     var hasSize: Bool { length != nil || width != nil || height != nil }
     var hasNumbers: Bool { hasSize || weight != nil || quantity != nil }
+    /// 読み取れた項目の数（寸法は1つずつ数える）
+    fileprivate var filled: Int {
+        [length, cylinder ? height : width, height, weight, quantity].filter { $0 != nil }.count + (name.isEmpty ? 0 : 1)
+    }
+    fileprivate func sameSize(_ o: ScanRecord) -> Bool {
+        cylinder == o.cylinder && length == o.length && width == o.width && height == o.height && lengthUnit == o.lengthUnit
+    }
 }
 
 struct ScanPage {
     var records: [ScanRecord] = []
     /// 荷物として扱わなかった行（見落としを利用者が確かめられるように残す）
     var skipped: [CGRect] = []
+
+    /// 同じ紙を2回読んだ結果を突き合わせる。よく読めているほうを使い、違うところに印を付ける
+    static func compare(_ a: ScanPage, _ b: ScanPage) -> ScanPage {
+        func shared(_ p: CGRect, _ q: CGRect) -> CGFloat {
+            (min(p.maxY, q.maxY) - max(p.minY, q.minY)) / max(min(p.height, q.height), 1)
+        }
+        var out = ScanPage()
+        var rest = b.records
+        for r in a.records {
+            guard let i = rest.indices.max(by: { shared(rest[$0].box, r.box) < shared(rest[$1].box, r.box) }),
+                  shared(rest[i].box, r.box) > 0.5 else {
+                var alone = r
+                alone.check = [.name, .size, .weight, .quantity]
+                out.records.append(alone)
+                continue
+            }
+            let other = rest.remove(at: i)
+            var use = other.filled > r.filled ? other : r
+            let compared = other.filled > r.filled ? r : other
+            if use.name != compared.name { use.check.insert(.name) }
+            if !use.hasSize, compared.hasSize {
+                (use.cylinder, use.length, use.width, use.height, use.lengthUnit)
+                    = (compared.cylinder, compared.length, compared.width, compared.height, compared.lengthUnit)
+                use.check.insert(.size)
+            } else if !use.sameSize(compared) { use.check.insert(.size) }
+            if use.weight != compared.weight || use.weightUnit != compared.weightUnit {
+                if use.weight == nil { (use.weight, use.weightUnit) = (compared.weight, compared.weightUnit) }
+                use.check.insert(.weight)
+            }
+            if use.quantity != compared.quantity {
+                use.quantity = use.quantity ?? compared.quantity
+                use.check.insert(.quantity)
+            }
+            if use.name.isEmpty { use.name = compared.name }
+            use.box = r.box.union(other.box)
+            out.records.append(use)
+        }
+        for r in rest {
+            var alone = r
+            alone.check = [.name, .size, .weight, .quantity]
+            out.records.append(alone)
+        }
+        out.records.sort { $0.box.midY < $1.box.midY }
+        // 片方で荷物として読めた行は、除いた行から外す
+        out.skipped = a.skipped.filter { s in !out.records.contains { shared($0.box, s) > 0.6 } }
+        return out
+    }
 }
 
 // MARK: - 文字認識
 
 enum ScanReader {
+    /// 読み方を変えて2回読み、食い違ったところを「要確認」にする。
+    /// 認識の自信の値は、正しく読めていても低く出ることが多く、目印には使えないため
     static func read(_ image: CGImage) throws -> ScanPage {
-        CargoSheetParser().parse(try lines(in: image))
+        let first = try lines(in: image, japanese: true, correction: false)
+        let hasJapanese = first.contains { $0.tokens.contains { $0.text.range(of: "[\\p{Han}\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil } }
+        let parser = CargoSheetParser()
+        if hasJapanese {
+            let second = try lines(in: image, japanese: true, correction: true)
+            return ScanPage.compare(parser.parse(first), parser.parse(second))
+        }
+        // 英数字だけの紙は、英語として読むほうが正確
+        let second = try lines(in: image, japanese: false, correction: false)
+        return ScanPage.compare(parser.parse(second), parser.parse(first))
     }
 
-    static func lines(in image: CGImage) throws -> [ScanLine] {
+    static func lines(in image: CGImage, japanese: Bool, correction: Bool) throws -> [ScanLine] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["ja-JP", "en-US"]
-        // 「400×300」のような並びを単語として直されないようにする
-        request.usesLanguageCorrection = false
+        request.recognitionLanguages = japanese ? ["ja-JP", "en-US"] : ["en-US"]
+        request.usesLanguageCorrection = correction
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         let w = CGFloat(image.width), h = CGFloat(image.height)
         func pixels(_ r: CGRect) -> CGRect {
@@ -86,7 +149,7 @@ enum ScanReader {
                     let p = pixels(r.boundingBox)
                     if p.width > 0, p.height > 0 { box = p }
                 }
-                tokens.append(ScanToken(text: String(text[start..<end]), box: box, confidence: best.confidence))
+                tokens.append(ScanToken(text: String(text[start..<end]), box: box))
                 start = end
             }
             return tokens.isEmpty ? nil : ScanLine(tokens: tokens)
@@ -134,7 +197,7 @@ struct CargoSheetParser {
 
     private static let lengthUnit = "(?:mm|cm|ミリ|センチ|メートル|インチ|inch(?:es)?|in(?![a-z])|ft(?![a-z])|m(?![a-z0-9]))"
     private static let weightUnit = "(?:kg(?![a-wyz])|k\\s?[q9](?![a-z0-9])|キロ(?:グラム)?|トン|ポンド|グラム|lbs?(?![a-z])|oz(?![a-z])|tons?(?![a-z])|t(?![a-z])|k(?![a-z])|g(?![a-z]))"
-    private static let quantityUnit = "(?:個|脚|面|コ(?![ァ-ヶー])|ケース|ケ(?![ァ-ヶー])|ヶ|箱|本|缶|袋|枚|台|体|巻|束|梱包|梱|丁|基|セット|パレット|pcs?(?![a-z])|pieces?(?![a-z])|ctns?(?![a-z])|cartons?(?![a-z])|box(?:es)?(?![a-z])|bags?(?![a-z])|drums?(?![a-z])|sets?(?![a-z])|ea(?![a-z])|units?(?![a-z])|c/?s(?![a-z])|p/?l(?![a-z]))"
+    private static let quantityUnit = "(?:個|脚|面|コ(?![ァ-ヶー])|ケース|ケ(?![ァ-ヶー])|ヶ|箱|本|缶|袋|枚|台|体|巻|束|梱包|梱|丁|基|セット|パレット|p[ce]s?(?![a-z])|pieces?(?![a-z])|ctns?(?![a-z])|cartons?(?![a-z])|box(?:es)?(?![a-z])|bags?(?![a-z])|drums?(?![a-z])|sets?(?![a-z])|ea(?![a-z])|units?(?![a-z])|c/?s(?![a-z])|p/?l(?![a-z]))"
     private static let number = "(\\d+(?:\\.\\d+)?)(?!\\d|\\.\\d)"
     /// 寸法の最後の数字が、実は重さや個数ではないことを確かめる
     private static let notOther = "(?!\\s*(?:" + weightUnit + "|" + quantityUnit + "))"
@@ -239,6 +302,8 @@ struct CargoSheetParser {
         while let m = Rx("(\\d)[,，](\\d{3})(?!\\d)").first(s) {
             s = (s as NSString).replacingCharacters(in: m.range, with: m.text(1, in: s)! + m.text(2, in: s)!)
         }
+        // 「48,5」は小数点の読み違い
+        s = s.replacingOccurrences(of: "(?<=\\d),(?=\\d{1,2}(?!\\d))", with: ".", options: .regularExpression)
         return s
     }
 
@@ -255,6 +320,8 @@ struct CargoSheetParser {
         for m in Rx("(?<=\\d)[lI](?=\\d)|(?<![a-z\\d])[lI](?=0)").all(s as String) { s.replaceCharacters(in: m.range, with: "1") }
         let times = Rx("\\d\\s*(?:" + lengthUnit + "|φ|[LWDH])?\\s*([x*×✕✖╳⨯✗✘хХメ〆乂+])(?=\\s*[φLWDH]?\\s*\\d)")
         for m in times.all(s as String) { s.replaceCharacters(in: m.range(at: 1), with: "×") }
+        // 手書きの「φ」は「中」や「$」と読まれることがある
+        for m in Rx("[中$¢](?=\\s?\\d+(?:\\.\\d+)?\\s*×)").all(s as String) { s.replaceCharacters(in: m.range, with: "φ") }
         return s as String
     }
 
@@ -289,7 +356,10 @@ struct CargoSheetParser {
             for t in source {
                 let s = CargoSheetParser.clean(t.text)
                 guard !s.isEmpty else { continue }
-                if !joined.isEmpty { joined += " " }
+                // 「12. 5kg」のように小数点の後ろで切れていれば、つなげて読む
+                let split = tokens.count > 1 && s.first?.isNumber == true
+                    && joined.range(of: "\\d\\.$", options: .regularExpression) != nil
+                if !joined.isEmpty, !split { joined += " " }
                 ranges.append(NSRange(location: (joined as NSString).length, length: (s as NSString).length))
                 joined += s
                 tokens.append(t)
@@ -303,7 +373,6 @@ struct CargoSheetParser {
         func touched(_ r: NSRange) -> [ScanToken] {
             zip(tokens, ranges).filter { NSIntersectionRange($0.1, r).length > 0 }.map(\.0)
         }
-        func sure(_ r: NSRange) -> Bool { touched(r).allSatisfy { $0.confidence >= 0.5 } }
         func span(_ r: NSRange) -> (CGFloat, CGFloat) {
             let boxes = touched(r).map(\.box)
             return (boxes.map(\.minX).min() ?? 0, boxes.map(\.maxX).max() ?? 0)
@@ -351,19 +420,15 @@ struct CargoSheetParser {
         for m in P.noise.all(row.text) { row.erase(m.range) }
         if let m = P.leadingNumber.first(row.text) { row.erase(m.range) }
 
-        func note(_ field: ScanField, _ r: NSRange) { if !row.sure(r) { rec.check.insert(field) } }
-
         // 寸法
         if let m = P.round.first(row.text) {
             rec.cylinder = true
-            note(.size, m.range)
             let front = m.number(1, in: row.text) != nil
             let d = front ? m.number(1, in: row.text) : m.number(3, in: row.text)
             P.setSize(&rec, [d, nil, m.number(5, in: row.text)],
                       units: [P.inputUnit(m.text(front ? 2 : 4, in: row.text)), nil, P.inputUnit(m.text(6, in: row.text))])
             row.erase(m.range)
         } else if let m = P.size3.first(row.text) {
-            note(.size, m.range)
             let letters = (0..<3).map { (m.text($0 * 4 + 1, in: row.text) ?? m.text($0 * 4 + 4, in: row.text))?.uppercased() }
             let values = (0..<3).map { m.number($0 * 4 + 2, in: row.text) }
             let units = (0..<3).map { P.inputUnit(m.text($0 * 4 + 3, in: row.text)) }
@@ -376,7 +441,6 @@ struct CargoSheetParser {
         } else {
             for (rx, slot) in [(P.labelLength, 0), (P.labelWidth, 1), (P.labelHeight, 2)] {
                 guard let m = rx.first(row.text), let v = m.number(1, in: row.text) else { continue }
-                note(.size, m.range)
                 var values: [Double?] = [nil, nil, nil], units: [InputUnit?] = [nil, nil, nil]
                 values[slot] = v
                 units[slot] = P.inputUnit(m.text(2, in: row.text))
@@ -389,7 +453,6 @@ struct CargoSheetParser {
                 row.erase(m.range)
             }
             if !rec.hasSize, let m = P.size2.first(row.text) {
-                note(.size, m.range)
                 var a = m.number(2, in: row.text)
                 let b = m.number(6, in: row.text)
                 let ua = P.inputUnit(m.text(3, in: row.text)), ub = P.inputUnit(m.text(7, in: row.text))
@@ -407,7 +470,6 @@ struct CargoSheetParser {
 
         // 重さ
         if let m = P.labelTotalWeight.first(row.text) {
-            note(.weight, m.range)
             totalWeight = m.number(1, in: row.text)
             rec.weightUnit = P.inputUnit(m.text(2, in: row.text))
             row.erase(m.range)
@@ -420,10 +482,8 @@ struct CargoSheetParser {
                 if kind == .totalWeight {
                     totalWeight = v
                     rec.weightUnit = rec.weightUnit ?? unit
-                    note(.weight, m.range)
                 } else if kind != .other {
                     weights.append((v, unit))
-                    note(.weight, m.range)
                 }
             }
             row.erase(m.range)
@@ -434,7 +494,6 @@ struct CargoSheetParser {
             if P.column(at: row.span(m.range), in: header)?.kind != .other {
                 if rec.quantity == nil {
                     rec.quantity = m.number(1, in: row.text)
-                    note(.quantity, m.range)
                 } else {
                     rec.check.insert(.quantity)
                 }
@@ -471,7 +530,6 @@ struct CargoSheetParser {
         if rec.weight != nil, rec.weightUnit == nil { rec.weightUnit = header?.weightUnit }
 
         rec.name = name(from: row, header: header)
-        if !rec.name.isEmpty, row.tokens.contains(where: { $0.confidence < 0.5 }) { rec.check.insert(.name) }
         return rec
     }
 
@@ -494,20 +552,19 @@ struct CargoSheetParser {
         }
         var inSize: [Item] = []
         for item in items {
-            func note(_ f: ScanField) { if !row.sure(item.range) { rec.check.insert(f) } }
             switch item.column.kind {
             case .name: continue
             case .other: break
             case .size: inSize.append(item)
-            case .length where rec.length == nil: P.setSize(&rec, [item.value], units: [item.unit]); note(.size)
-            case .width where rec.width == nil: P.setSize(&rec, [nil, item.value], units: [nil, item.unit]); note(.size)
-            case .height where rec.height == nil: P.setSize(&rec, [nil, nil, item.value], units: [nil, nil, item.unit]); note(.size)
+            case .length where rec.length == nil: P.setSize(&rec, [item.value], units: [item.unit])
+            case .width where rec.width == nil: P.setSize(&rec, [nil, item.value], units: [nil, item.unit])
+            case .height where rec.height == nil: P.setSize(&rec, [nil, nil, item.value], units: [nil, nil, item.unit])
             case .diameter where rec.length == nil:
                 rec.cylinder = true
-                P.setSize(&rec, [item.value], units: [item.unit]); note(.size)
-            case .weight where rec.weight == nil: rec.weight = item.value; note(.weight)
-            case .totalWeight where totalWeight == nil: totalWeight = item.value; note(.weight)
-            case .quantity where rec.quantity == nil: rec.quantity = item.value; note(.quantity)
+                P.setSize(&rec, [item.value], units: [item.unit])
+            case .weight where rec.weight == nil: rec.weight = item.value
+            case .totalWeight where totalWeight == nil: totalWeight = item.value
+            case .quantity where rec.quantity == nil: rec.quantity = item.value
             default: continue
             }
             row.erase(item.range)
