@@ -11,13 +11,6 @@ struct LoadSimApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let demo = UserDefaults.standard.string(forKey: "scanDemo") {
-                ScanReviewView(result: ScanResult.read(demo.split(separator: ",").compactMap { UIImage(named: $0 + ".jpg") }, source: .photos),
-                               source: .photos, hasCargo: true, onRetake: {}) { _, _ in }
-                    .tint(Theme.accent).preferredColorScheme(.light)
-            } else if UserDefaults.standard.bool(forKey: "pickDemo") {
-                CargoScanView(source: .photos, hasCargo: true) { _, _ in }
-            } else {
             HomeView()
                 .environmentObject(store)
                 .environmentObject(pro)
@@ -27,7 +20,6 @@ struct LoadSimApp: App {
                 .id(lang)  // 言語を変えたら画面を作り直す
                 .tint(Theme.accent)
                 .preferredColorScheme(.light)
-            }
         }
     }
 }
@@ -40,7 +32,7 @@ struct HomeView: View {
     @AppStorage("lang") private var lang = "auto"
     @AppStorage(DisplayUnits.key) private var imperial = false
     @State private var page: TransportGroup = .truck
-    @State private var path: [Route] = UserDefaults.standard.bool(forKey: "cargoDemo") ? [.cargo(.cargoFirst)] : []
+    @State private var path: [Route] = []
     @State private var history = ForwardHistory()
     @State private var showSavedPlans = false
     @State private var showPro = false
