@@ -1,117 +1,137 @@
-# 積付シミュレーター（Load Simulator）引き継ぎメモ
+# Cargo Fit 3D（Load Simulator）引き継ぎメモ
+
+2026年12月28日時点の内容。コードと食い違うときは、コードを正とすること。
 
 ## 1. 基本情報
 
 | 項目 | 内容 |
 |---|---|
-| リポジトリ | https://github.com/NAHARA58/Load-Simulator（public、ブランチ `main` のみ） |
-| アプリ名（表示名） | 積付シミュレーター（英語：Load Simulator） |
+| アプリ名 | Cargo Fit 3D（日本語・英語とも同じ） |
+| 旧名 | 積付シミュレーター、Load Simulator、Cargo Fit、Cargo Fit Pro（画面には使わない） |
+| 内容 | 荷物をトラック・コンテナ・パレットにどれだけ積めるかを、3Dで確認するiPhoneアプリ |
+| 状態 | バージョン1.0をApp Storeで公開中（https://apps.apple.com/jp/app/id6845349275） |
+| リポジトリ | https://github.com/NAHARA58/Load-Simulator （public、ブランチは `main`） |
 | Bundle ID | `com.nahara.loadsim` |
-| 対応 | iPhone のみ（`TARGETED_DEVICE_FAMILY: 1`）、iOS 17.0 以上、縦向き＋横向き |
-| 言語 | 日本語・英語（アプリ内で切り替え可。iPhone の言語に自動で合わせるのが既定） |
-| 技術 | SwiftUI ＋ SceneKit（3D表示）。外部ライブラリなし |
+| 課金 | 「Pro機能」（英語は Pro Features）。買い切り、製品IDは `com.nahara.loadsim.pro` |
+| 対応 | iPhoneのみ（`TARGETED_DEVICE_FAMILY: 1`）、iOS 17.0以上、縦と横 |
+| 言語 | 日本語・英語（アプリ内で切り替え可） |
+| 技術 | SwiftUI ＋ SceneKit。外部ライブラリは libxlsxwriter（Excel出力）だけ |
 | プロジェクト生成 | XcodeGen（`project.yml`）。`.xcodeproj` はリポジトリに入れていない |
-| バージョン | `MARKETING_VERSION: 0.1`。ビルド番号は配信時に GitHub Actions の実行番号を自動で入れる |
-| 最後の TestFlight 配信 | ビルド 23（2026-12-17、パレットの隙間なしまで入り） |
-| 未配信の変更 | なし（`7b38105` パレットの隙間なしまで配信済み） |
+| 公開した版 | ビルド67（コミット `0a6518f`） |
 
-## 2. 開発環境（オーナー側）
-
-- オーナーは **Windows のみで Mac を持っていない**。実機は iPhone 15。
-- ビルドと配信は **すべて GitHub Actions（macos-15 ランナー、Xcode 26）** で行う。
-  - ローカルでの Xcode ビルドはできない前提で進めること。
-- 動作の確認は、オーナーが TestFlight で入れて実機で見る。
-
-## 3. ビルドと配信（GitHub Actions）
-
-### `.github/workflows/build-check.yml`
-- push のたびに自動で動く。署名なしでビルドが通るかだけを確認する。
-- 流れ：Xcode 26 を選ぶ → `brew install xcodegen` → `xcodegen generate` → `xcodebuild build`（署名なし）
-- コンパイルエラーは Actions の注釈（annotations）に出るので、ログを開かなくても確認できる。
-
-### `.github/workflows/release.yml`
-- **手動実行**（`workflow_dispatch`）で、App Store Connect（TestFlight）へアップロードする。
-  - 実行コマンドの例：`gh workflow run release.yml -R NAHARA58/Load-Simulator --ref main`
-- 署名なしでアーカイブし、書き出しのときに Apple のクラウド署名を使う（`-allowProvisioningUpdates` ＋ App Store Connect API キー）。
-  - アーカイブのときに署名すると、毎回開発用証明書が作られて上限に達し失敗するため、この形にしている。
-- ビルド番号は `CURRENT_PROJECT_VERSION=${{ github.run_number }}`。
-- 必要な Secrets（すでに登録済み）
-  - `ASC_KEY_ID`
-  - `ASC_ISSUER_ID`
-  - `ASC_KEY_P8`（.p8 の中身）
-  - `APPLE_TEAM_ID`
-- TestFlight の内部テストは自動配信がオンになっている。アップロード後、テスターに自動で届く。
-
-### 注意点
-- **macOS ランナーが混んでいると、始まる前に止まる（cancelled、ステップ 0）ことがよくある。** その場合は `gh run rerun <id>` でやり直せば通る。
-- .p8 キーなどの秘密情報は、チャットや Issue に貼らないこと。
-
-## 4. オーナーとの約束ごと（大事）
+## 2. オーナーとの約束ごと（大事）
 
 - **説明はすべて日本語で**（修正内容の報告も日本語）。
 - **頼まれていない修正は、先に確認を取ってからやる。**
-- **配信（release.yml の実行）は、オーナーが「配信して」と言ったときだけ。** 修正したら push して build-check が通るところまで確かめて報告する。
-- 「OK するまで実装しないで」と言われたら待つ。見た目の変更は、先にイメージを見せると話が早い。
+- **配信（`release.yml` の実行）は、オーナーが「配信して」と言ったときだけ。**
+- **App Storeの審査への提出は、オーナーの了承を得てから。**
+- 「OKするまで実装しないで」「イメージ見せて」と言われたら、見本だけ見せて待つ。
+- `.p8` キーなどの秘密情報は、チャットやIssueに貼らないこと。
 
-## 5. ファイル構成（`LoadSim/`、Swift 約 5,000 行）
+## 3. 開発環境
 
-| ファイル | 中身 |
-|---|---|
-| `PlanView.swift` | アプリの入口（`LoadSimApp`）、初期画面（`HomeView`：「輸送機器から選ぶ」「荷物から選ぶ」「保存した状態を開く」）、荷物一覧（`CargoListView`）、積み方の提案（`ProposalView`）、輸送機器の詳細シート |
-| `LoadView.swift` | 3D の確認画面。上のツールバー（保存・輸送機器の切り替え・元に戻す・やり直し・カメラ）、個数／重量／容積率、追加積込みのバー、複数選択、荷物として登録、回転ボタン、全部出す・未積載・自動積込 |
-| `SceneController.swift` | SceneKit の 3D 表示と操作。荷物のドラッグ（置き場所の影：水色＝置ける、赤＝置けない）、スロットへの吸着、輸送機器のサイズ変更ハンドル、追加積込み分の表示、格闘ゲーム風の白いマス目の背景 |
-| `Packer.swift` | 自動積込みの計算。エクストリームポイント法、`SpatialGrid`（重なり判定を速くする）、置けない点を覚えておく工夫、`PackMode`（`.wall` 壁から積む／`.flat` 平らに積む）、種類ごとにまとめる、重心のバランス |
-| `PackOptions.swift` | 積み方の条件（重量順・容積順・数量順の昇順／降順、種類ごとに積む）と、その設定画面 |
-| `PalletPattern.swift` | パレットに 1 種類の段ボールを積むときのハイ組（レンガ積み・風車積み。多く積める方を使い、同数なら風車積み。段ごとに向きを反転） |
-| `Models.swift` | データ（`ContainerSpec`・`CargoType`・`CargoPart`・`Placed`・`LoadUnit`）、`PlanStore`（状態の保存・読み込み）、言語切り替え（`Lang`、`tr(日本語, 英語)`） |
-| `Catalog.swift` | 輸送機器のプリセット（コンテナ・トラック・パレットなどの寸法） |
-| `Editors.swift` | 輸送機器・荷物の入力画面。数値入力（`NumberField`、長押しで加速する `FastStepper`）、色選び（`HuePalette`）、自分で作った荷物（`SavedCargo`）、自分で作った輸送機器（`SavedTransport`） |
-| `SavedPlans.swift` | 積付状態の保存・一覧・開く・削除（`Documents/plans.json`） |
-| `Theme.swift` | 色（水色と白） |
-| `Assets.xcassets` | アプリアイコン、初期画面のアイコン（トラック・コンテナ・パレット・荷物など） |
+- オーナーは **Windowsのみで、Macを持っていない**。実機はiPhone 15。
+- ビルドと配信は **すべてGitHub Actions**（`macos-15` ランナー、Xcode 26）で行う。
+- 動作の確認は、オーナーがTestFlightで入れて実機で見る。
 
-### 文字の出し方
-- 画面の文字は `tr("日本語", "English")` で両方を並べて書く。
-- `Localizable.strings` は使っていない（`InfoPlist.strings` だけある）。
+## 4. ビルドと配信（GitHub Actions）
 
-### 保存先
-- `UserDefaults`
-  - 言語：`lang`
-  - 複数選択：`multiSelect`
-  - 積み方：`packMode`
-  - 積み方の条件
-  - 自分で作った荷物・輸送機器
-  - 今の状態（`PlanStore`）
+1. 直したら `main` にpushする。
+2. `build-check.yml` が自動で動く（署名なし）。通るまで確かめて、日本語で報告する。
+3. 「配信して」と言われたら、`release.yml` を手動で実行する。
+   - 例：`gh workflow run release.yml -R NAHARA58/Load-Simulator --ref main`
+4. アップロードが終わると、内部テスターに自動で届く。
+
+### 次に配信する前に
+
+- **`project.yml` の `MARKETING_VERSION` を上げる。** 公開済みの「1.0」のままだと、新しいビルドを受け付けてもらえない。番号はオーナーに確認する。
+
+### 注意点
+
+- **macOSランナーが混んでいると、始まる前に止まる（ステップ0）ことがよくある。** コードの問題ではない。続けて再実行せず、時間を空けて `gh run rerun <id>` でやり直す。
+- **GitHubの実行番号とTestFlightのビルド番号は一致しない**（実行72がビルド67だった）。番号はTestFlightの画面で確かめる。
+- `release.yml` は署名なしでアーカイブし、書き出しのときにAppleのクラウド署名を使う。アーカイブで署名すると、毎回開発用証明書が作られて上限に達し、失敗するため。
+- 必要なSecretsは登録済み：`ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_P8`、`APPLE_TEAM_ID`
+- 2027年4月からはiOS 27 SDKでのビルドが必要になる。それまでにXcodeの版を上げる。
+
+## 5. ファイル構成（`LoadSim/`、Swift 約10,000行）
+
+| 分類 | ファイル | 中身 |
+|---|---|---|
+| 画面 | `PlanView.swift` | アプリの入口（`LoadSimApp`）、ホーム、荷物一覧、輸送機器の提案 |
+| 画面 | `LoadView.swift` | 3Dの確認画面。ツールバー、個数・重量・容積率、追加積込み、保存と出力のメニュー |
+| 画面 | `Editors.swift` | 荷物と輸送機器の入力、数値入力、色選び、自分で登録した荷物と輸送機器 |
+| 画面 | `LoadPlayback.swift` | 積付手順の再生 |
+| 画面 | `ProStore.swift` | 課金の処理（StoreKit 2）と購入画面 |
+| 画面 | `PrivacySheet.swift` | プライバシーの説明 |
+| 3D | `SceneController.swift` | 表示、ドラッグ、カメラ、寸法変更のハンドル |
+| 3D | `CargoModel.swift`、`BulkBag.swift` | 荷物とフレコンの形 |
+| 3D | `ContactShadows.swift` | 荷物の境目の陰影 |
+| 3D | `CargoDrop.swift` | ドラッグ先の判定、2台目以降の荷台 |
+| 計算 | `Packer.swift` | 自動積込 |
+| 計算 | `PackOptions.swift` | 積む順番の条件と設定画面 |
+| 計算 | `PalletPattern.swift` | レンガ積みと風車積み |
+| パレット | `PalletSet.swift` | パレットのセット登録 |
+| パレット | `PalletUnpack.swift` | 登録したパレットを荷物1個ずつにバラす |
+| パレット | `PalletContents.swift` | パレット1枚ごとの内訳 |
+| 帳票 | `LoadPDF.swift`、`LoadExcel.swift` | PDFとExcelの出力 |
+| 帳票 | `LoadMap.swift`、`PalletMap.swift` | 荷重分布図、パレット配置図 |
+| 帳票 | `XlsxPreview.swift` | iPhoneのプレビューで模様の見本を出すための処理 |
+| データ | `Models.swift` | データの型、`PlanStore`、言語の切り替え（`Lang`、`tr`） |
+| データ | `Catalog.swift` | 輸送機器と荷物のプリセット |
+| データ | `SavedPlans.swift` | 名前を付けた積付状態の保存 |
+| 単位 | `DisplayUnits.swift` | メートル法とヤード・ポンド法の換算 |
+| 見た目 | `Theme.swift`、`CargoIcon.swift`、`CargoPattern.swift`、`TransportThumbnail.swift` | 色、荷物のアイコン、模様、輸送機器の図 |
+
+`docs/` はGitHub Pagesで公開しているサポートとプライバシーポリシーのページ（日英）。**pushすると公開中のページも変わる。**
+
+### 書き方の決まり
+
+- 画面の文字は `tr("日本語", "English")` で両方を並べて書く。`Localizable.strings` は使っていない。
+- 計算と保存は常にmmとkg。換算は表示と帳票のときだけ行う。
+- 英語は長くなりやすいので、文字を足したら英語とヤード・ポンド法でも切れないか確かめる。
+
+### 保存データ
+
+- `UserDefaults`：言語、単位、積み方と条件、自分で登録した荷物と輸送機器など
+- `Documents/plan.json`：作業中の状態（自動保存）
 - `Documents/plans.json`：名前を付けて保存した積付状態
+- **公開後なので、使っている人の古いデータも読めるようにする。** 型に項目を足すときは `decodeIfPresent` を使う（例：`PackOptions.swift`）。
 
-## 6. いまの主な仕様（オーナーの希望で決まったもの）
+## 6. 決まっている仕様（オーナーの希望で決まったもの）
 
 ### 積み方
-- **抜き取り禁止**：上に荷物が載っている荷物は取り出せない。物流的にあり得ない動きはさせない。
-- **平に積む**：高さをそろえるのが最優先。その中で、種類ごとにまとめる。
-- **種類ごとに積む**：同じ種類がひと塊になり、面で接する置き方を優先する。隙間も埋める。
-- **パレット**：荷物どうしの間に隙間を作らない。全部置いてから、荷物全体をパレットの真ん中に寄せる。
-- **追加積込み**：積みきれない荷物を、同じ輸送機器か別の輸送機器に入れる。確認画面で横に並べて表示する。
-- 積み方の条件を変えたら、確認画面に戻ったときに積み直す。
 
-### 3D 画面の操作
-- 複数選択がオフのときは、荷物をタップせずにそのままドラッグして動かせる。
-- 複数選択がオンのときは、タップで選んでから動かす。
-- 外に出した荷物は、床に落とす（空中に浮かせない）。元の場所に戻すこともできる。
+- **抜き取り禁止**：上に荷物が載っている荷物は取り出せない。
+- 積み方は「奥から詰める」（`.wall`）と「平らにバランスよく」（`.flat`）の2つ。種類ごとにまとめる設定は、積み方の条件にある。
+- 「平らにバランスよく」は、左右と前後の重さもそろえる。
+- パレットは荷物の間に隙間を作らず、レンガ積みと風車積みを優先する。
+- 積みきれない荷物は、追加の輸送機器に積んで横に並べる。空の輸送機器は使い回す。
+- 「積みきれない輸送機器」の並びは、容積の小さい順のままにする。
 
-### 荷物・輸送機器
-- 自分で作った荷物と輸送機器を登録できる。荷物は荷物選択画面の「その他」に入る。輸送機器は削除もできる。
-- 同じ名前があるときは、上書きする前に確認する。
-- パレットに積んだ状態を名前を付けて「荷物」として登録できる。中の荷物の形も保存する。
-- 規定値がある輸送機器のサイズを変えたら、「規定値に戻す」ボタンを出す。
+### 3D画面
 
-### 見た目
-- アプリ全体の色は水色と白。
+- 複数選択がオフなら、荷物をそのままドラッグできる。オンなら、タップで選んでから動かす。
+- 外に出した荷物は床に置く（空中に浮かせない）。
+- 輸送機器をタップすると、2台目以降も寸法と荷重分布図を出す。
+- フレコンどうしの境目には陰影を付けない。
 
-## 7. Codex に最初に渡す指示の例
+### 荷物と輸送機器
 
-> リポジトリ NAHARA58/Load-Simulator の iOS アプリ「積付シミュレーター」の開発を引き継いでください。
-> オーナーは Windows のみで Mac がないため、ビルドと配信は GitHub Actions（build-check.yml／release.yml）だけで行います。
-> 修正したら main に push し、build-check が通ることを確認してから、日本語で報告してください。
-> release.yml（TestFlight 配信）は、私が「配信して」と言ったときだけ実行してください。頼んでいない修正は、先に確認してください。
-> 詳しくはリポジトリ直下の AGENTS.md を読んでください。
+- 同じ名前で登録するときは、上書きする前に確認する。
+- 規定値がある輸送機器の寸法を変えたら、「規定値に戻す」ボタンを出す。
+
+### 帳票
+
+- PDFとExcelに、荷重分布図とパレット配置図（番号と色）を載せる。
+- 登録したパレットは、1枚ごとの荷物の内訳を出す。
+- 全部の荷物が無地なら、Excelの模様の列をなくす。模様の見本はセルの大きさに合わせて伸び縮みさせる。
+- iPhoneのプレビューはセル内の画像を表示せず、図の位置も少しずれる。Excelの図を変えたら、iPhoneでも確かめる。
+
+### 名前と課金
+
+- アプリ名は「Cargo Fit 3D」、課金は「Pro機能 / Pro Features」。
+- 購入画面を開くホーム下部のボタンは「Cargo Fit 3D」。審査メモとサポートページも、この名前で案内している。
+- Pro機能は、積付状態の保存と読み込み、PDFとExcelの出力、パレットの登録。自動積込と3Dの編集は無料。
+- TestFlightで一度買うと、アプリを入れ直しても購入前の画面には戻らない（購入記録がApple IDに残るため）。
+- 中国本土では配信しない。
