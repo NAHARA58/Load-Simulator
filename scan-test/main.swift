@@ -75,13 +75,41 @@ check("関係ない行", ["札幌倉庫 御中", "TEL 011-123-4567", "2026年12�
 check("同上", ["木箱 400×300×300mm 10kg 2個", "〃 500×300×300mm 12kg 1個"], ["木箱|箱|400x300x300mm|10kg|2", "木箱|箱|500x300x300mm|12kg|1"])
 print("失敗 \(failed) 件\n")
 
+
+import Vision
+func variant(_ image: CGImage, _ langs: [String], _ fix: Bool, _ scale: CGFloat) -> [ScanLine] {
+    var img = image
+    if scale != 1 {
+        let w = Int(CGFloat(image.width) * scale), h = Int(CGFloat(image.height) * scale)
+        let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.interpolationQuality = .high
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h)); img = c.makeImage()!
+    }
+    let r = VNRecognizeTextRequest(); r.recognitionLanguages = langs; r.usesLanguageCorrection = fix
+    try! VNImageRequestHandler(cgImage: img).perform([r])
+    return (r.results ?? []).map { o in
+        let b = o.boundingBox
+        let t = o.topCandidates(1)[0]
+        return ScanLine(tokens: t.string.split(separator: " ").map { ScanToken(text: String($0), box: CGRect(x: b.minX * CGFloat(img.width), y: (1 - b.maxY) * CGFloat(img.height), width: b.width * CGFloat(img.width), height: b.height * CGFloat(img.height)), confidence: t.confidence) })
+    }
+}
 for path in CommandLine.arguments.dropFirst() {
     guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
     print("== \((path as NSString).lastPathComponent)")
-    let lines = try ScanReader.lines(in: image)
-    for l in lines { print("   [\(l.tokens.map { "\($0.text)" }.joined(separator: "␣"))] \(l.tokens[0].confidence)") }
-    let page = CargoSheetParser().parse(lines)
+    let page = CargoSheetParser().parse(try ScanReader.lines(in: image))
     for r in page.records { print(" → \(line(r))  要確認:\(r.check.map { "\($0)" }.sorted())") }
-    print("   除外 \(page.skipped.count)行  推測単位 \(CargoSheetParser.guessUnit(page.records, imperial: false).rawValue)")
+    print("   除外 \(page.skipped.count)行")
+    for (n, l, f, sc) in [("ja+en fix", ["ja-JP","en-US"], true, 1.0), ("en+ja", ["en-US","ja-JP"], false, 1.0), ("en", ["en-US"], false, 1.0), ("ja x0.6", ["ja-JP","en-US"], false, 0.6), ("ja x1.5", ["ja-JP","en-US"], false, 1.5)] as [(String,[String],Bool,CGFloat)] {
+        let t = Date(); let v = variant(image, l, f, sc)
+        print("  [\(n)] \(Int(Date().timeIntervalSince(t)*1000))ms " + v.map { $0.tokens.map(\.text).joined(separator: "␣") }.joined(separator: " / "))
+    }
+    if path.contains("c_nounit") {
+        let r = VNRecognizeTextRequest(); r.recognitionLanguages = ["ja-JP","en-US"]; r.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([r])
+        for o in r.results ?? [] { let c = o.topCandidates(1)[0]; let s = c.string
+            print("  char: " + s.indices.map { i in let b = try? c.boundingBox(for: i..<s.index(after: i))?.boundingBox; return "\(s[i])\(Int((b?.minX ?? 0) * CGFloat(image.width)))-\(Int((b?.maxX ?? 0) * CGFloat(image.width)))" }.joined(separator: " "))
+            print("  alt: " + o.topCandidates(4).map(\.string).joined(separator: " // "))
+        }
+    }
 }

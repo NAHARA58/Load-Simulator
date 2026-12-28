@@ -133,7 +133,7 @@ struct CargoSheetParser {
     }
 
     private static let lengthUnit = "(?:mm|cm|ミリ|センチ|メートル|インチ|inch(?:es)?|in(?![a-z])|ft(?![a-z])|m(?![a-z0-9]))"
-    private static let weightUnit = "(?:k\\s?[gq9](?![a-z0-9])|キロ(?:グラム)?|トン|ポンド|グラム|lbs?(?![a-z])|oz(?![a-z])|tons?(?![a-z])|t(?![a-z])|k(?![a-z])|g(?![a-z]))"
+    private static let weightUnit = "(?:kg(?![a-wyz])|k\\s?[q9](?![a-z0-9])|キロ(?:グラム)?|トン|ポンド|グラム|lbs?(?![a-z])|oz(?![a-z])|tons?(?![a-z])|t(?![a-z])|k(?![a-z])|g(?![a-z]))"
     private static let quantityUnit = "(?:個|脚|面|コ(?![ァ-ヶー])|ケース|ケ(?![ァ-ヶー])|ヶ|箱|本|缶|袋|枚|台|体|巻|束|梱包|梱|丁|基|セット|パレット|pcs?(?![a-z])|pieces?(?![a-z])|ctns?(?![a-z])|cartons?(?![a-z])|box(?:es)?(?![a-z])|bags?(?![a-z])|drums?(?![a-z])|sets?(?![a-z])|ea(?![a-z])|units?(?![a-z])|c/?s(?![a-z])|p/?l(?![a-z]))"
     private static let number = "(\\d+(?:\\.\\d+)?)(?!\\d|\\.\\d)"
     /// 寸法の最後の数字が、実は重さや個数ではないことを確かめる
@@ -150,8 +150,8 @@ struct CargoSheetParser {
     private static let labelTotalWeight = Rx("(?:総重量|合計重量|重量計|total\\s*(?:weight|wt\\.?))\\s*[:=]?\\s*" + number + "\\s*(" + weightUnit + ")?")
     private static let labelWeight = Rx("(?:重量|重さ|単重|質量|weight|wt\\.?|g\\.?w\\.?)\\s*[:=]?\\s*" + number + "\\s*(" + weightUnit + ")?")
     // 「4tトラック」「10t車」は輸送機器の呼び名なので重さにしない
-    private static let unitWeight = Rx("(?<![\\d.])" + number + "\\s*(" + weightUnit + ")(?!\\s*(?:トラック|車|ウイング|ウィング|平ボディ|truck))")
-    private static let labelQuantity = Rx("(?:数量|個数|員数|本数|枚数|箱数|qty\\.?|quantity|数)\\s*[:=]?\\s*(\\d+)(?!\\d|\\.\\d)")
+    private static let unitWeight = Rx("(?<![\\d.])" + number + "\\s*(" + weightUnit + ")(?!\\s*(?:トラック|車|ウイング|ウィング|平ボディ|用|truck))")
+    private static let labelQuantity = Rx("(?:数量|個数|員数|本数|枚数|箱数|qty\\.?|quantity|数)\\s*[:=]?\\s*(\\d+)(?!\\d|\\.\\d)(?:\\s*" + quantityUnit + ")?")
     // 「12個入」は中身の数なので個数にしない
     private static let unitQuantity = Rx("(?<![\\d.])(\\d+)\\s*" + quantityUnit + "(?!\\s*(?:入|目))")
     private static let timesQuantity = Rx("(?<![a-z0-9])[×x*]\\s*(\\d+)(?!\\d|\\.\\d)")
@@ -167,7 +167,7 @@ struct CargoSheetParser {
     private static let leadingIndex = Rx("^\\s*\\d{1,3}\\s+(?=\\p{L})")
     private static let ditto = Rx("^\\s*(?:〃|々|同上|同じ|\"|''|′′|ditto)\\s*$")
     private static let roundWords = Rx("ドラム|円柱|円筒|ロール|パイプ|ペール|丸缶|drum|cylinder|roll(?![a-z])|pipe|pail")
-    private static let leftoverLabels = Rx("(?<![\\d\\p{L}])(?:品名|品目|名称|名前|荷物名?|商品名?|貨物|寸法|サイズ|大きさ|重量|重さ|単重|総重量|数量|個数|直径|長さ|幅|高さ|size|dimensions?|weight|qty\\.?|quantity|item|name|description|約|各)\\s*[:=]?(?=\\s|$|[:=])|品名\\s*[:=]\\s*|(?:item|name)\\s*[:=]\\s*")
+    private static let leftoverLabels = Rx("(?<![\\d\\p{L}])(?:品名|品目|名称|名前|荷物名?|商品名?|貨物|寸法|サイズ|大きさ|重量|重さ|単重|総重量|数量|個数|直径|長さ|幅|高さ|size|dimensions?|weight|qty\\.?|quantity|約|各)\\s*[:=]?(?=\\s|$|[:=])|(?:品名|item|name|description)\\s*[:=]\\s*")
     private static let headerUnit = Rx("(?:^|[(\\[/\\s:]|[\\p{Han}\\p{Hiragana}\\p{Katakana}])(mm|cm|m|in|ft|kg|t|g|lbs?|oz)\\s*[)\\]]?$")
 
     private static let kinds: [(Kind, Rx)] = [
@@ -188,19 +188,45 @@ struct CargoSheetParser {
     /// 傾いた手書きでもつながるように、行の右端の文字と高さを比べながら右へつなぐ
     static func rows(_ lines: [ScanLine]) -> [[ScanToken]] {
         var rows: [[ScanToken]] = []
+        let slope = tilt(lines.flatMap(\.tokens).map(\.box))
         for line in lines.sorted(by: { $0.tokens[0].box.minX < $1.tokens[0].box.minX }) {
             let head = line.tokens[0].box
             var best: (index: Int, overlap: CGFloat)?
             for (i, row) in rows.enumerated() {
                 guard let last = row.last?.box, last.midX < head.midX else { continue }
-                let shared = min(last.maxY, head.maxY) - max(last.minY, head.minY)
+                // 間の欄が空いている表でも、紙の傾きの分だけ高さを直して比べる
+                let shift = (head.midX - last.midX) * slope
+                let shared = min(last.maxY + shift, head.maxY) - max(last.minY + shift, head.minY)
                 let overlap = shared / max(min(last.height, head.height), 1)
                 if overlap > 0.45, overlap > (best?.overlap ?? 0) { best = (i, overlap) }
             }
             if let best { rows[best.index] += line.tokens } else { rows.append(line.tokens) }
         }
-        func middle(_ row: [ScanToken]) -> CGFloat { row.reduce(0) { $0 + $1.box.midY } / CGFloat(row.count) }
+        func middle(_ row: [ScanToken]) -> CGFloat {
+            row.reduce(0) { $0 + $1.box.midY - $1.box.midX * slope } / CGFloat(row.count)
+        }
         return rows.sorted { middle($0) < middle($1) }
+    }
+
+    /// 紙の傾き（右へ1進むと下へいくつずれるか）。文字がいちばん横一列にそろう傾きを探す
+    private static func tilt(_ boxes: [CGRect]) -> CGFloat {
+        let sample = boxes.count > 300 ? Array(boxes.prefix(300)) : boxes
+        guard sample.count > 3 else { return 0 }
+        let height = sample.map(\.height).sorted()[sample.count / 2]
+        var best: (slope: CGFloat, score: CGFloat) = (0, -1)
+        for step in -30...30 {
+            let slope = CGFloat(step) * 0.0018   // 約0.1度ずつ、左右3度まで
+            var score = -abs(CGFloat(step)) * 0.01
+            for i in sample.indices {
+                for j in sample.indices where sample[j].minX > sample[i].maxX {
+                    let off = abs(sample[j].midY - sample[i].midY - (sample[j].midX - sample[i].midX) * slope) / height
+                    // 近くの文字どうしほど重く見る
+                    if off < 0.4 { score += (0.4 - off) * height * 8 / (height * 8 + sample[j].midX - sample[i].midX) }
+                }
+            }
+            if score > best.score { best = (slope, score) }
+        }
+        return best.slope
     }
 
     // MARK: 文字の整え方
@@ -294,6 +320,14 @@ struct CargoSheetParser {
         }
     }
 
+    /// 手書きの「φ585」は「9585」と読まれやすい。直径が高さの2倍を超える大きな数なら、先頭をφとみなす
+    private static func withoutMisreadPhi(_ d: Double?, height: Double?) -> Double? {
+        guard let d, let height, d >= 1000, d > height * 2, d == d.rounded() else { return d }
+        let digits = String(Int(d))
+        guard "469".contains(digits.first!), let rest = Double(digits.dropFirst()), !digits.dropFirst().hasPrefix("0") else { return d }
+        return rest
+    }
+
     private static func setSize(_ rec: inout ScanRecord, _ values: [Double?], units: [InputUnit?]) {
         // 単位が混ざっているときは、最後に書かれた単位にそろえる
         let unit = units.compactMap { $0 }.last
@@ -356,11 +390,13 @@ struct CargoSheetParser {
             }
             if !rec.hasSize, let m = P.size2.first(row.text) {
                 note(.size, m.range)
-                let a = m.number(2, in: row.text), b = m.number(6, in: row.text)
+                var a = m.number(2, in: row.text)
+                let b = m.number(6, in: row.text)
                 let ua = P.inputUnit(m.text(3, in: row.text)), ub = P.inputUnit(m.text(7, in: row.text))
                 if P.roundWords.hits(row.text) {
                     rec.cylinder = true
                     rec.check.insert(.size)
+                    a = P.withoutMisreadPhi(a, height: b)
                     P.setSize(&rec, [a, nil, b], units: [ua, nil, ub])
                 } else {
                     P.setSize(&rec, [a, b, nil], units: [ua, ub, nil])
