@@ -344,7 +344,7 @@ struct ScanReviewView: View {
         VStack(spacing: 6) {
             if unfinished > 0 {
                 Text(tr("赤い欄がある荷物が\(unfinished)種類あります。入力するか、チェックを外してください。",
-                        "\(unfinished) item(s) have red fields. Fill them in or uncheck them."))
+                        "Items with red fields: \(unfinished). Fill them in or uncheck the item."))
                     .font(.footnote).foregroundStyle(.red)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -352,7 +352,7 @@ struct ScanReviewView: View {
             Button {
                 if hasCargo { askImport = true } else { finish(replace: false) }
             } label: {
-                Label(tr("\(chosen.count)種類の荷物を作成", "Create \(chosen.count) cargo item(s)"), systemImage: "shippingbox")
+                Label(tr("\(chosen.count)種類の荷物を作成", chosen.count == 1 ? "Create 1 item" : "Create \(chosen.count) items"), systemImage: "shippingbox")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -402,10 +402,10 @@ private struct ScanStrip: View {
     var body: some View {
         Image(uiImage: image)
             .resizable()
-            .scaledToFit()
-            .frame(maxWidth: .infinity, maxHeight: 110)
+            .aspectRatio(image.size, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
+            .frame(maxWidth: .infinity, maxHeight: 110)
             .accessibilityLabel(tr("紙の写し", "Copy of the paper"))
     }
 }

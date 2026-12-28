@@ -145,7 +145,20 @@ struct HomeView: View {
                 case .load: LoadView()
                 }
             }
-            .onAppear { page = TransportGroup.of(store.container.category) }
+            .onAppear {
+                page = TransportGroup.of(store.container.category)
+                guard let demo = UserDefaults.standard.string(forKey: "importDemo") else { return }
+                let found = ScanResult.read(["a_lines_ja.jpg"].compactMap { UIImage(named: $0) }).drafts
+                let cargo = found.enumerated().compactMap { $0.element.cargo(number: $0.offset + 1, hue: HuePalette.presets[($0.offset * 3) % 10]) }
+                store.record(replacingCargoWith: cargo)
+                store.cargo = cargo
+                store.syncPlacedWithCargo()
+                if demo == "load" {
+                    store.container = Catalog.containers.first { $0.id == "truck-4t-wing" }!
+                    store.placed = Packer(container: store.container, types: Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) }), mode: .saved).pack(cargo).placed
+                }
+                path = demo == "load" ? [.cargo(.cargoFirst), .load] : demo == "proposal" ? [.cargo(.cargoFirst), .proposal] : [.cargo(.cargoFirst)]
+            }
         }
         .onChange(of: path) { previous, current in
             history.update(from: previous, to: current, cargo: store.cargo, container: store.container)
@@ -504,7 +517,7 @@ private struct CargoListView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(tr("紙のリストを撮影して追加", "Scan a paper list"))
                             Text(tr("例：", "e.g. ") + CargoScanExample.text)
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Theme.muted)
                         }
                     } icon: {
                         Image(systemName: "doc.viewfinder.fill")

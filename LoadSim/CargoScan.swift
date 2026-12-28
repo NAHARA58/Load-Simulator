@@ -233,6 +233,8 @@ struct CargoSheetParser {
     private static let leftoverLabels = Rx("(?<![\\d\\p{L}])(?:品名|品目|名称|名前|荷物名?|商品名?|貨物|寸法|サイズ|大きさ|重量|重さ|単重|総重量|数量|個数|直径|長さ|幅|高さ|size|dimensions?|weight|qty\\.?|quantity|約|各)\\s*[:=]?(?=\\s|$|[:=])|(?:品名|item|name|description)\\s*[:=]\\s*")
     private static let headerUnit = Rx("(?:^|[(\\[/\\s:]|[\\p{Han}\\p{Hiragana}\\p{Katakana}])(mm|cm|m|in|ft|kg|t|g|lbs?|oz)\\s*[)\\]]?$")
 
+    private static let unitOnly = Rx("^[(\\[]?(?:mm|cm|m|in|ft|kg|t|g|lbs?|oz)[)\\]]?$")
+
     private static let kinds: [(Kind, Rx)] = [
         (.totalWeight, Rx("総重量|合計重量|重量計|計重量|total\\s*w")),
         (.other, Rx("^no\\.?$|番号|備考|メモ|remark|note|容積|体積|才数|m3|cbm|入数|金額|単価|price|届|行先|コード|code")),
@@ -661,8 +663,9 @@ struct CargoSheetParser {
         var i = 0
         while i < words.count {
             let box = row.tokens[i].box
-            // 「重 量」のように離れて書かれた見出しは、次の文字とつなげてみる
-            if let k = kind(words[i]) {
+            if let last = h.columns.last, P.unitOnly.hits(words[i]) {
+                addUnit(words[i], to: last.kind)
+            } else if let k = kind(words[i]) {
                 var c = Column(kind: k, minX: box.minX, maxX: box.maxX)
                 if k == .size, let up = Rx("H|高").first(words[i])?.range.location {
                     let others = Rx("[LWD]|縦|長|幅|横|奥").all(words[i]).filter { $0.range.location < up }.count
@@ -671,11 +674,10 @@ struct CargoSheetParser {
                 h.columns.append(c)
                 addUnit(words[i], to: k)
             } else if i + 1 < words.count, let k = kind(words[i] + words[i + 1]) {
+                // 「重 量」のように離れて書かれた見出し
                 h.columns.append(Column(kind: k, minX: box.minX, maxX: row.tokens[i + 1].box.maxX))
                 addUnit(words[i + 1], to: k)
                 i += 1
-            } else if let last = h.columns.last {
-                addUnit(words[i], to: last.kind)
             }
             i += 1
         }
