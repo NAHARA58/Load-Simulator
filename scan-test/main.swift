@@ -87,7 +87,7 @@ for path in CommandLine.arguments.dropFirst() {
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
     if photo {
-        print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
+        print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height) 傾き \(try ScanReader.read(image).angle)")
         for r in try ScanReader.read(image).records { print("  補正なし: \(line(r))") }
     }
     for r in page.records { print(" → \(line(r))  要確認:\(r.check.map { "\($0)" }.sorted())") }

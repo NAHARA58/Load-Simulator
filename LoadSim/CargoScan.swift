@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import CoreImage
+import ImageIO
 import Vision
 
 // 紙に書いた荷物の一覧を読み取る（文字認識と、荷物1種類ずつへの組み立て）。
@@ -17,6 +18,8 @@ struct ScanToken {
 /// Vision が返す1行（表では1マスごとに分かれることが多い）
 struct ScanLine {
     var tokens: [ScanToken]
+    /// 文字の並びの傾き（ラジアン。右下がりが正）
+    var angle: CGFloat = 0
 }
 
 enum ScanField: Hashable { case name, size, weight, quantity }
@@ -56,6 +59,10 @@ struct ScanPage {
     var skipped: [CGRect] = []
     /// 読み取れた項目の合計
     fileprivate var score: Int { records.reduce(0) { $0 + $1.filled } }
+    /// 寸法のほかに重さか個数まで読めた荷物がある
+    fileprivate var readable: Bool { records.contains { $0.filled >= 4 } }
+    /// 文字の並びの傾き（ラジアン。右下がりが正）
+    var angle: CGFloat = 0
 
     /// 同じ紙を2回読んだ結果を突き合わせる。よく読めているほうを使い、違うところに印を付ける
     static func compare(_ a: ScanPage, _ b: ScanPage) -> ScanPage {
@@ -114,22 +121,53 @@ enum ScanReader {
         let first = try lines(in: image, japanese: true, correction: false)
         let hasJapanese = first.contains { $0.tokens.contains { $0.text.range(of: "[\\p{Han}\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil } }
         let parser = CargoSheetParser()
+        var page: ScanPage
         if hasJapanese {
             let second = try lines(in: image, japanese: true, correction: true)
-            return ScanPage.compare(parser.parse(first), parser.parse(second))
+            page = ScanPage.compare(parser.parse(first), parser.parse(second))
+        } else {
+            // 英数字だけの紙は、英語として読むほうが正確
+            let second = try lines(in: image, japanese: false, correction: false)
+            page = ScanPage.compare(parser.parse(second), parser.parse(first))
         }
-        // 英数字だけの紙は、英語として読むほうが正確
-        let second = try lines(in: image, japanese: false, correction: false)
-        return ScanPage.compare(parser.parse(second), parser.parse(first))
+        let angles = first.map(\.angle).sorted()
+        page.angle = angles.isEmpty ? 0 : angles[angles.count / 2]
+        return page
     }
 
-    /// 写真から読むとき。斜めに写った紙はまっすぐに直して読み、そのままの写真よりよく読めたほうを使う。
+    typealias PhotoPage = (image: CGImage, page: ScanPage)
+
+    /// 写真から読むとき。紙の写り方がまちまちなので、向きを直しながら読み、いちばんよく読めたものを使う。
     /// 返す画像は、読み取った位置を切り抜くためのもの
-    static func readPhoto(_ image: CGImage) throws -> (image: CGImage, page: ScanPage) {
-        let plain = try read(image)
-        guard let flat = straightened(image), let page = try? read(flat), !page.records.isEmpty,
-              page.score >= plain.score else { return (image, plain) }
-        return (flat, page)
+    static func readPhoto(_ image: CGImage) throws -> PhotoPage {
+        var best = try readStraight(image)
+        // ほとんど読めなければ、横向きや逆さまに撮った写真とみなして回してみる
+        for turn in [CGImagePropertyOrientation.right, .left, .down] where !best.page.readable {
+            guard let turned = render(CIImage(cgImage: image).oriented(turn)), let other = try? readStraight(turned) else { continue }
+            if other.page.score > best.page.score { best = other }
+        }
+        return best
+    }
+
+    private static func readStraight(_ image: CGImage) throws -> PhotoPage {
+        var best: PhotoPage = (image, try read(image))
+        func attempt(_ other: CGImage?) {
+            guard let other, let page = try? read(other), !page.records.isEmpty, page.score >= best.page.score else { return }
+            best = (other, page)
+        }
+        attempt(straightened(image))
+        // 紙の輪郭が見つからなくても、文字の並びが傾いていれば水平に直す
+        if abs(best.page.angle) > 0.035 {
+            attempt(render(CIImage(cgImage: best.image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
+        }
+        return best
+    }
+
+    private static func render(_ image: CIImage) -> CGImage? {
+        guard !image.extent.isInfinite, image.extent.width > 50, image.extent.height > 50 else { return nil }
+        // 回してできた余白は白で埋める
+        let area = image.extent.integral
+        return CIContext().createCGImage(image.composited(over: CIImage(color: .white).cropped(to: area)), from: area)
     }
 
     /// 写真の中から紙を見つけて、正面から見た形に直す。紙が見つからなければ nil
@@ -144,8 +182,7 @@ enum ScanReader {
             "inputTopLeft": corner(paper.topLeft), "inputTopRight": corner(paper.topRight),
             "inputBottomLeft": corner(paper.bottomLeft), "inputBottomRight": corner(paper.bottomRight),
         ])
-        guard !flat.extent.isInfinite, flat.extent.width > 50, flat.extent.height > 50 else { return nil }
-        return CIContext().createCGImage(flat, from: flat.extent)
+        return render(flat)
     }
 
     static func lines(in image: CGImage, japanese: Bool, correction: Bool) throws -> [ScanLine] {
@@ -180,7 +217,9 @@ enum ScanReader {
                 tokens.append(ScanToken(text: String(text[start..<end]), box: box))
                 start = end
             }
-            return tokens.isEmpty ? nil : ScanLine(tokens: tokens)
+            let dx = (observation.topRight.x - observation.topLeft.x) * w
+            let dy = (observation.topLeft.y - observation.topRight.y) * h
+            return tokens.isEmpty ? nil : ScanLine(tokens: tokens, angle: atan2(dy, dx))
         }
     }
 }

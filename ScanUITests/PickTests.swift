@@ -16,8 +16,10 @@ final class PickTests: XCTestCase {
         // 追加したばかりの写真（左上）を選ぶ
         let cells = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'"))
         print("IMAGES", app.images.count, cells.count)
-        if cells.count > 0 { cells.element(boundBy: 0).tap() }
-        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.42)).tap() }
+        let ready = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: cells.element(boundBy: 0))
+        _ = XCTWaiter().wait(for: [ready], timeout: 90)
+        sleep(3); shot("t2_picker")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: cells.element(boundBy: 0).frame.midX, dy: cells.element(boundBy: 0).frame.midY)).tap()
         sleep(2); shot("t3_picked")
         let add = app.navigationBars.buttons.matching(NSPredicate(format: "label IN {'Add','追加','Done','完了'}")).firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 5)); add.tap()
