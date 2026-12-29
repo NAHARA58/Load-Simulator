@@ -28,10 +28,9 @@ jobs:
           mkdir -p shots
           shot(){ n=$1; shift; xcrun simctl terminate $UDID com.nahara.loadsim || true; xcrun simctl launch $UDID com.nahara.loadsim "$@"; sleep ${W:-15}; xcrun simctl io $UDID screenshot --type=jpeg shots/$n.jpg; }
           rm -f shots/*
-          W=60 shot warm -lang en -imperialUnits YES
-          W=45 shot list_en -lang en -cargoDemo YES -imperialUnits YES
-          W=30 shot list_en2 -lang en -cargoDemo YES -imperialUnits YES
-          ls ~/Library/Logs/DiagnosticReports | grep -i loadsim || echo "クラッシュ記録なし"
-          W=300 shot p6_ja -lang ja -scanDemo YES -scanImage p6_survey
+          W=60 shot warm -lang ja
+          W=30 shot b0_en -lang en -blankDemo YES
+          TEST_RUNNER_SHOTS=$PWD/shots xcodebuild test -project LoadSim.xcodeproj -scheme LoadSim -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || true
+          grep -E "error:|Test Case|TEST" test.log | cut -c1-300 | head -30
           git config user.name bot; git config user.email bot@users.noreply.github.com
           git add -f shots && git commit -qm shots && git push -q origin HEAD:test/cargo-scan

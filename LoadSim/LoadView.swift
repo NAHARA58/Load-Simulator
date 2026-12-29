@@ -952,7 +952,7 @@ struct LoadView: View {
         let packer = Packer(container: plan.container, types: types, mode: PackMode.saved)
         let justPacked = plan == lastAutoLoad
         let task = Task.detached(priority: .utility) { () -> ExtraNeed? in
-            var counts = Dictionary(uniqueKeysWithValues: plan.cargo.map { ($0.id, $0.quantity) })
+            var counts = Dictionary(uniqueKeysWithValues: plan.cargo.map { ($0.id, $0.loadableQuantity) })
             for unit in plan.extras {
                 for p in unit.placed { counts[p.typeID, default: 0] -= 1 }
             }

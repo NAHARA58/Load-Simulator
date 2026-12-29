@@ -43,6 +43,7 @@ struct Packer {
 
     /// すべて積み直す
     func pack(_ cargo: [CargoType], keep existing: [Placed] = []) -> Result {
+        let cargo = cargo.filter { !$0.sizeBlank }   // 大きさが分からない荷物は積めない
         // 大きい（体積→底面積）順
         // 「平らにバランスよく」は重い荷物から（下の段に重いものが来る）。それ以外は大きい（体積）順
         let order = cargo.sorted {

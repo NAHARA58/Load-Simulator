@@ -11,8 +11,8 @@ struct LoadSimApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if UserDefaults.standard.bool(forKey: "scanDemo") {
-                CargoScanDemo().tint(Theme.accent).preferredColorScheme(.light)
+            if UserDefaults.standard.bool(forKey: "blankDemo") {
+                CargoBlankDemo().tint(Theme.accent).preferredColorScheme(.light)
             } else {
             HomeView()
                 .environmentObject(store)
@@ -28,17 +28,31 @@ struct LoadSimApp: App {
     }
 }
 
-struct CargoScanDemo: View {
-    @State private var result: ScanResult?
+/// 空欄のある読み取り結果 → 作成 → 荷物の入力
+struct CargoBlankDemo: View {
+    @StateObject private var store = PlanStore()
+    @State private var made = false
     var body: some View {
-        if let result {
-            ScanReviewView(result: result, source: .photos, hasCargo: true, onRetake: {}) { _, _ in }
-        } else {
-            ProgressView().task {
-                let name = UserDefaults.standard.string(forKey: "scanImage") ?? ""
-                result = await Task.detached { ScanResult.read([UIImage(named: name + ".jpg")!], source: .photos) }.value
+        if made { HomeView().environmentObject(store) } else {
+            ScanReviewView(result: result, source: .photos, hasCargo: true, onRetake: {}) { cargo, _ in
+                store.cargo = cargo
+                store.placed = []
+                store.extras = []
+                made = true
             }
         }
+    }
+    private var result: ScanResult {
+        func rec(_ n: String, _ l: Double?, _ w: Double?, _ h: Double?, _ kg: Double?, _ q: Double?) -> ScanDraft {
+            var r = ScanRecord()
+            r.name = n; r.length = l; r.width = w; r.height = h; r.weight = kg; r.quantity = q; r.lengthUnit = .cm
+            return ScanDraft(record: r, guessed: .cm, strip: nil)
+        }
+        var out = ScanResult()
+        out.guessed = .cm
+        out.drafts = [rec("スチール机", 70, 140, 70, nil, nil), rec("ロッカー", 45, 90, nil, nil, 3), rec("金庫", nil, nil, nil, nil, nil),
+                      rec("段ボール", 40, 30, 30, 10, 20), rec("", nil, nil, nil, nil, nil)]
+        return out
     }
 }
 
@@ -50,7 +64,7 @@ struct HomeView: View {
     @AppStorage("lang") private var lang = "auto"
     @AppStorage(DisplayUnits.key) private var imperial = false
     @State private var page: TransportGroup = .truck
-    @State private var path: [Route] = UserDefaults.standard.bool(forKey: "cargoDemo") ? [.cargo(.cargoFirst)] : []
+    @State private var path: [Route] = UserDefaults.standard.bool(forKey: "blankDemo") ? [.cargo(.cargoFirst)] : []
     @State private var history = ForwardHistory()
     @State private var showSavedPlans = false
     @State private var showPro = false
@@ -215,7 +229,7 @@ struct HomeView: View {
                 LineArt(name: "IconCargo")
                     .frame(maxWidth: 160, maxHeight: 125)
                 Text(store.cargo.isEmpty ? tr("タップして荷物を追加", "Tap to add cargo")
-                     : tr("\(store.cargo.count)種類・合計\(store.totalCount)個", "\(store.cargo.count) types · \(store.totalCount) items"))
+                     : tr("\(store.cargo.count)種類・合計\(store.listedCount)個", "\(store.cargo.count) types · \(store.listedCount) items"))
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
                 if !store.cargo.isEmpty {
                     Text(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))
@@ -432,11 +446,16 @@ private struct CargoListView: View {
                     CargoIcon(cargo: t)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.displayName).font(.headline).foregroundStyle(Theme.ink)
-                        Text("\(t.sizeText)・\(Fmt.kg(t.weightKg))")
+                        Text("\(t.sizeText)・\(t.weightText)")
                             .font(.caption).foregroundStyle(.secondary)
-                        Text(Fmt.itemVolume(t.unitVolumeM3, quantity: t.quantity))
-                            .font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(1).minimumScaleFactor(0.75)
+                        if !t.sizeBlank {
+                            Text(Fmt.itemVolume(t.unitVolumeM3, quantity: t.quantity))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                        }
+                        if let blank = t.blankText {
+                            Text(blank).font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                        }
                     }
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -464,6 +483,7 @@ private struct CargoListView: View {
             let next = store.cargo[index].quantity + delta
             guard (1...Limits.cargoQuantity).contains(next) else { return }
             store.cargo[index].quantity = next
+            store.cargo[index].fill(.quantity)
             store.syncPlacedWithCargo()
         } label: {
             Image(systemName: delta > 0 ? "plus" : "minus")
@@ -531,8 +551,11 @@ private struct CargoListView: View {
             } header: {
                 Text(tr("荷物", "Cargo"))
             } footer: {
-                Text(tr("合計 \(store.totalCount) 個・\(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))",
-                        "Total \(store.totalCount) items · \(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))"))
+                VStack(alignment: .leading, spacing: 6) {
+                if let note = store.sizeBlankNote { Text(note).foregroundStyle(.orange) }
+                Text(tr("合計 \(store.listedCount) 個・\(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))",
+                        "Total \(store.listedCount) items · \(Fmt.kg(store.cargo.reduce(0) { $0 + $1.weightKg * Double($1.quantity) }))"))
+                }
             }
         }
         .themedList()
@@ -552,7 +575,7 @@ private struct CargoListView: View {
                             packAndShow()
                         }
                     }
-                    .disabled(store.cargo.isEmpty || busy)
+                    .disabled(store.totalCount == 0 || busy)
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -570,8 +593,8 @@ private struct CargoListView: View {
             }
             Button(tr("キャンセル", "Cancel"), role: .cancel) {}
         } message: {
-            Text(tr("一覧の荷物（合計 \(store.totalCount) 個）を削除します。保存済みの積付状態や登録済みの荷物は残ります。",
-                    "All \(store.totalCount) items will be removed from this list. Saved plans and cargo presets will be kept."))
+            Text(tr("一覧の荷物（合計 \(store.listedCount) 個）を削除します。保存済みの積付状態や登録済みの荷物は残ります。",
+                    "All \(store.listedCount) items will be removed from this list. Saved plans and cargo presets will be kept."))
         }
         .safeAreaInset(edge: .bottom) {
             Button {
@@ -588,7 +611,7 @@ private struct CargoListView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .font(.headline).buttonBorderShape(.roundedRectangle(radius: 14))
-            .disabled(store.cargo.isEmpty || busy)
+            .disabled(store.totalCount == 0 || busy)
             .padding(.horizontal)
             .padding(.vertical, 8)
             .background(Theme.background)
@@ -663,6 +686,9 @@ private struct ProposalView: View {
         let fitting = candidates.filter { results[$0.id] == total }
         let notFitting = candidates.filter { r in results[r.id].map { $0 < total } ?? false }
         List {
+            if let note = store.sizeBlankNote {
+                Text(note).font(.callout).foregroundStyle(.orange)
+            }
             if !done {
                 HStack { ProgressView(); Text(tr("積めるか計算しています…", "Checking what fits…")).foregroundStyle(.secondary) }
             }
@@ -708,7 +734,7 @@ private struct ProposalView: View {
                             use(store.container)
                         }
                     }
-                    .disabled(store.cargo.isEmpty)
+                    .disabled(store.totalCount == 0)
                 }
             }
         }

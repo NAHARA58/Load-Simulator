@@ -43,6 +43,8 @@ struct ScanRecord {
     var weightUnit: InputUnit?
     /// 2回の読み取りで食い違った、または並び順から推測した項目
     var check: Set<ScanField> = []
+    /// 表の中の行。名前だけでも荷物として扱う
+    var inTable = false
     /// ページ内の位置（紙の写しを切り抜くため）
     var box: CGRect = .null
 
@@ -995,7 +997,7 @@ struct CargoSheetParser {
         func flush() {
             defer { current = nil }
             guard let r = current else { return }
-            if r.hasNumbers { page.records.append(r) } else { page.skipped.append(r.box) }
+            if r.hasNumbers || (r.inTable && r.name.contains(where: \.isLetter)) { page.records.append(r) } else { page.skipped.append(r.box) }
         }
 
         let usesTally = lines.contains { $0.tokens.contains { $0.text.hasPrefix("正") && Rx("^正[正王玉E]*[一ー二丅TㄒF下止]?$").hits($0.text) } }
@@ -1040,6 +1042,7 @@ struct CargoSheetParser {
             }
             var r = read(row, header: table)
             if r.hasNumbers { headerOpen = false }
+            r.inTable = table != nil && !headerOpen
             if let table, let hole = P.hole(in: r, row: row, header: table, slope: slope) {
                 if r.length != nil, r.width != nil, r.height != nil { page.countHoles.append(hole) } else { page.holes.append(hole) }
             }

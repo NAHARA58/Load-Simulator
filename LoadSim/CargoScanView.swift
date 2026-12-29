@@ -44,10 +44,18 @@ struct ScanDraft: Identifiable {
     var sizeOK: Bool {
         millimeters(length) != nil && millimeters(height) != nil && (shape == .cylinder || millimeters(width) != nil)
     }
-    func lengthOK(_ v: Double?) -> Bool { millimeters(v) != nil }
-    var weightOK: Bool { weight.map { (0...Limits.cargoWeight).contains(weightUnit.metric($0)) } ?? false }
-    var quantityOK: Bool { quantity.map { $0 == $0.rounded() && (1...Double(Limits.cargoQuantity)).contains($0) } ?? false }
-    var ready: Bool { sizeOK && weightOK && quantityOK }
+    // 空欄はそのまま取り込める。入力できない大きさの数字だけを止める
+    func lengthOK(_ v: Double?) -> Bool { v == nil || millimeters(v) != nil }
+    var weightOK: Bool { weight.map { (0...Limits.cargoWeight).contains(weightUnit.metric($0)) } ?? true }
+    var quantityOK: Bool { quantity.map { $0 == $0.rounded() && (1...Double(Limits.cargoQuantity)).contains($0) } ?? true }
+    var ready: Bool {
+        lengthOK(length) && lengthOK(height) && (shape == .cylinder || lengthOK(width)) && weightOK && quantityOK
+    }
+    /// 名前でも数字でも、何か1つは入っている
+    var hasContent: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
+            || [length, shape == .cylinder ? nil : width, height, weight, quantity].contains { $0 != nil }
+    }
 
     /// 1個の容積（m³）。寸法がそろうまでは nil
     var volumeM3: Double? {
@@ -57,12 +65,24 @@ struct ScanDraft: Identifiable {
     }
 
     func cargo(number: Int, hue: Double) -> CargoType? {
-        guard ready, let l = millimeters(length), let h = millimeters(height), let weight, let quantity else { return nil }
+        guard ready, hasContent else { return nil }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
+        var blanks: Set<CargoType.Blank> = []
+        func size(_ v: Double?, _ blank: CargoType.Blank) -> Double {
+            if let mm = millimeters(v) { return mm }
+            blanks.insert(blank)
+            return 1   // 空欄の印が付いている間は使われない
+        }
+        let l = size(length, .length), h = size(height, .height)
+        let w = shape == .cylinder ? l : size(width, .width)
+        if weight == nil { blanks.insert(.weight) }
+        if quantity == nil { blanks.insert(.quantity) }
         var c = CargoType(name: trimmed.isEmpty ? tr("荷物 \(number)", "Item \(number)") : trimmed,
-                          shape: shape, lengthMM: l, widthMM: shape == .cylinder ? l : millimeters(width) ?? l,
-                          heightMM: h, weightKg: weightUnit.metric(weight), quantity: Int(quantity),
+                          shape: shape, lengthMM: l, widthMM: w, heightMM: h,
+                          weightKg: weight.map { weightUnit.metric($0) } ?? 0, quantity: quantity.map { Int($0) } ?? 1,
                           hue: hue, custom: true)
+        if shape == .cylinder, blanks.contains(.length) { blanks.insert(.width) }
+        c.blanks = blanks.isEmpty ? nil : blanks
         c.nameEdited = true
         return c
     }
@@ -312,8 +332,9 @@ struct ScanReviewView: View {
         self.onImport = onImport
     }
 
-    private var chosen: [ScanDraft] { drafts.filter(\.include) }
+    private var chosen: [ScanDraft] { drafts.filter { $0.include && $0.hasContent } }
     private var unfinished: Int { chosen.filter { !$0.ready }.count }
+    private var sizeBlank: Int { chosen.filter { !$0.sizeOK }.count }
     private var hasUnwrittenUnit: Bool { drafts.contains { !$0.unitWritten } }
 
     var body: some View {
@@ -390,8 +411,8 @@ struct ScanReviewView: View {
                         Text(tr("紙に単位が書かれていない荷物の単位です。数字の大きさから推測したので、違うときは選び直してください。",
                                 "Used for items with no unit on the paper. This is a guess from the numbers, so change it if it's wrong."))
                     }
-                    Text(tr("紙の写しと見比べて、違うところを直してください。オレンジの欄は、特に確認が必要です。",
-                            "Compare each item with the paper and fix any mistakes. Check the orange fields carefully."))
+                    Text(tr("紙の写しと見比べて、違うところを直してください。オレンジの欄は、特に確認が必要です。空欄のままでも作成できます（重さは0kg、個数は1個として扱います）。",
+                            "Compare each item with the paper and fix any mistakes. Check the orange fields carefully. You can leave fields blank (weight counts as 0 and quantity as 1)."))
                 }
             }
 
@@ -433,9 +454,16 @@ struct ScanReviewView: View {
     private var importBar: some View {
         VStack(spacing: 6) {
             if unfinished > 0 {
-                Text(tr("赤い欄がある荷物が\(unfinished)種類あります。入力するか、チェックを外してください。",
-                        "Items with red fields: \(unfinished). Fill them in or uncheck the item."))
+                Text(tr("入力できない数字（赤い欄）がある荷物が\(unfinished)種類あります。直すか、チェックを外してください。",
+                        "Items with invalid numbers (red): \(unfinished). Fix them or uncheck the item."))
                     .font(.footnote).foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if unfinished == 0, sizeBlank > 0 {
+                Text(tr("サイズが空欄の荷物（\(sizeBlank)種類）は、作成後に入力するまで積込みの計算に入りません。",
+                        "Items with blank sizes (\(sizeBlank)) are left out of loading until you enter the size."))
+                    .font(.footnote).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -547,13 +575,13 @@ private struct ScanDraftCard: View {
         }
         HStack(alignment: .bottom, spacing: 8) {
             ScanNumberField(title: tr("1個の重さ", "Weight each"), value: $draft.weight,
-                            state: !draft.weightOK ? .missing : draft.check.contains(.weight) ? .check : .normal) {
+                            state: !draft.weightOK ? .invalid : draft.weight == nil ? .blank : draft.check.contains(.weight) ? .check : .normal) {
                 draft.check.remove(.weight)
             }
             InputUnitMenu(title: tr("重量", "Weight"), selection: $draft.weightUnit)
                 .frame(height: 40)
             ScanNumberField(title: tr("個数", "Quantity"), value: $draft.quantity, whole: true,
-                            state: !draft.quantityOK ? .missing : draft.check.contains(.quantity) ? .check : .normal) {
+                            state: !draft.quantityOK ? .invalid : draft.quantity == nil ? .blank : draft.check.contains(.quantity) ? .check : .normal) {
                 draft.check.remove(.quantity)
             }
         }
@@ -567,19 +595,20 @@ private struct ScanDraftCard: View {
 
     private func size(_ title: String, _ path: WritableKeyPath<ScanDraft, Double?>) -> some View {
         ScanNumberField(title: title, value: $draft[dynamicMember: path],
-                        state: !draft.lengthOK(draft[keyPath: path]) ? .missing : draft.check.contains(.size) ? .check : .normal) {
+                        state: !draft.lengthOK(draft[keyPath: path]) ? .invalid : draft[keyPath: path] == nil ? .blank : draft.check.contains(.size) ? .check : .normal) {
             draft.check.remove(.size)
         }
     }
 }
 
 private enum ScanFieldState {
-    case normal, check, missing
+    case normal, check, blank, invalid
     var color: Color {
         switch self {
         case .normal: return Theme.line
         case .check: return .orange
-        case .missing: return .red
+        case .blank: return Theme.muted
+        case .invalid: return .red
         }
     }
     var fill: Color { self == .normal ? .white : color.opacity(0.1) }

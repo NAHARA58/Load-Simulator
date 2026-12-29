@@ -215,6 +215,33 @@ struct CargoType: Codable, Identifiable, Equatable {
     }
     var packingShape: CargoShape { isBulkBag ? .cylinder : shape }
 
+    /// 紙から取り込んだときに空欄だった項目（以前のデータにはないので Optional）。
+    /// 重さは 0kg、個数は 1 個として扱う。サイズが空欄の荷物は、入力するまで積込みの計算に入れない
+    enum Blank: String, Codable { case length, width, height, weight, quantity }
+    var blanks: Set<Blank>? = nil
+    func isBlank(_ b: Blank) -> Bool { blanks?.contains(b) ?? false }
+    mutating func fill(_ filled: Blank...) {
+        guard var left = blanks else { return }
+        left.subtract(filled)
+        blanks = left.isEmpty ? nil : left
+    }
+    var sizeBlank: Bool {
+        isBlank(.length) || isBlank(.height) || (packingShape == .box && isBlank(.width))
+    }
+    /// 積込みの計算に入れる個数
+    var loadableQuantity: Int { sizeBlank ? 0 : quantity }
+    var weightText: String { isBlank(.weight) ? tr("重さ —", "weight —") : Fmt.kg(weightKg) }
+    /// 「未入力：高さ・重さ」
+    var blankText: String? {
+        var names: [String] = []
+        if isBlank(.length) { names.append(packingShape == .box ? tr("長さ", "length") : tr("直径", "diameter")) }
+        if isBlank(.width), packingShape == .box { names.append(tr("幅", "width")) }
+        if isBlank(.height) { names.append(tr("高さ", "height")) }
+        if isBlank(.weight) { names.append(tr("重さ", "weight")) }
+        if isBlank(.quantity) { names.append(tr("個数", "quantity")) }
+        return names.isEmpty ? nil : tr("未入力：", "Blank: ") + names.joined(separator: tr("・", ", "))
+    }
+
     // 名前を編集・複製しても元の荷姿を表示する。
     var iconLabel: String? = nil
     var isDrum: Bool { cargoLabel == .drum100 || cargoLabel == .drum200 }
@@ -243,9 +270,11 @@ struct CargoType: Codable, Identifiable, Equatable {
 
     var sizeText: String {
         packingShape == .box
-            ? "\(Fmt.mm(lengthMM)) × \(Fmt.mm(widthMM)) × \(Fmt.mm(heightMM)) \(DisplayUnits.Quantity.length.symbol)"
-            : "φ\(Fmt.mm(diameterMM)) × \(Fmt.mm(heightMM)) \(DisplayUnits.Quantity.length.symbol)"
+            ? "\(sizePart(lengthMM, .length)) × \(sizePart(widthMM, .width)) × \(sizePart(heightMM, .height)) \(DisplayUnits.Quantity.length.symbol)"
+            : "φ\(sizePart(diameterMM, .length)) × \(sizePart(heightMM, .height)) \(DisplayUnits.Quantity.length.symbol)"
     }
+
+    private func sizePart(_ v: Double, _ b: Blank) -> String { isBlank(b) ? "—" : Fmt.mm(v) }
 
     /// 1 個の体積（m³）。円柱は実際の体積
     var unitVolumeM3: Double {
@@ -496,7 +525,15 @@ final class PlanStore: ObservableObject {
     func type(_ id: UUID) -> CargoType? { cargo.first { $0.id == id } }
 
     // 集計
-    var totalCount: Int { cargo.reduce(0) { $0 + $1.quantity } }
+    /// 積込みの対象になる個数（サイズが空欄の荷物は除く）
+    var totalCount: Int { cargo.reduce(0) { $0 + $1.loadableQuantity } }
+    /// 一覧にある個数
+    var listedCount: Int { cargo.reduce(0) { $0 + $1.quantity } }
+    var sizeBlankNote: String? {
+        let n = cargo.filter(\.sizeBlank).count
+        return n == 0 ? nil : tr("サイズが未入力の荷物が\(n)種類あります。入力するまで、積込みの計算と3D表示に入りません。",
+                                 "Items with blank sizes: \(n). They are left out of loading and 3D until you enter the size.")
+    }
     /// 輸送機器の中に積んである荷物（外に出したものは除く）
     var inside: [Placed] { placed.filter { !$0.outside } }
     var outsideItems: [Placed] { placed.filter { $0.outside } }
@@ -864,7 +901,7 @@ final class PlanStore: ObservableObject {
     func outsideCount(of id: UUID) -> Int { placed.filter { $0.typeID == id && $0.outside }.count }
     /// 輸送機器に積めていない個数（外に出しているものも含む）
     func notLoaded(of t: CargoType) -> Int {
-        max(0, t.quantity - placed.filter { $0.typeID == t.id && !$0.outside }.count - extrasCount(of: t.id))
+        max(0, t.loadableQuantity - placed.filter { $0.typeID == t.id && !$0.outside }.count - extrasCount(of: t.id))
     }
 
     /// 追加積込みに入れた個数
