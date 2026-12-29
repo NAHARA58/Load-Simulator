@@ -418,11 +418,14 @@ enum Fmt {
         guard let quantity else { return one }
         return one + tr("・計 ", " · total ") + cargoVolume(each * Double(quantity))
     }
-    /// 荷物の容積。小さい荷物でも0にならないよう、10未満は小数第3位まで出す
+    /// 荷物の容積。小さい荷物でも0にならないよう、小さいほど細かい位まで出す
     static func cargoVolume(_ v: Double) -> String {
         let unit = DisplayUnits.Quantity.volume
         let n = unit.display(v)
-        return n.formatted(.number.precision(.fractionLength(0...(n < 10 ? 3 : n < 100 ? 2 : 1)))) + " " + unit.symbol
+        let style = FloatingPointFormatStyle<Double>.number.rounded(rule: .toNearestOrAwayFromZero)
+        let text = n < 0.01 ? n.formatted(style.precision(.significantDigits(1...2)))
+                            : n.formatted(style.precision(.fractionLength(0...(n < 10 ? 3 : n < 100 ? 2 : 1))))
+        return text + " " + unit.symbol
     }
     static func pct(_ v: Double) -> String { String(format: "%.1f%%", v * 100) }
 }
