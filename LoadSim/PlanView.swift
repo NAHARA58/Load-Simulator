@@ -591,6 +591,11 @@ private struct CargoListView: View {
                 store.record(replacingCargoWith: cargo)
                 store.cargo = cargo
                 store.syncPlacedWithCargo()
+            }, onPickMany: { made in
+                let cargo = store.cargo + made
+                store.record(replacingCargoWith: cargo)
+                store.cargo = cargo
+                store.syncPlacedWithCargo()
             }) { c in
                 store.cargo.append(c)
                 editingID = c.id

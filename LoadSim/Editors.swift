@@ -485,6 +485,8 @@ struct CargoPresetPicker: View {
     let allowPalletSets: Bool
     let hasCargo: Bool
     let onPickSet: (PalletSet, Bool) -> Void
+    /// 「一気に入力」で作った荷物
+    let onPickMany: ([CargoType]) -> Void
     let onPick: (CargoType) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var saved = SavedCargo.load()
@@ -508,6 +510,12 @@ struct CargoPresetPicker: View {
                         pick(CargoType(name: CargoLabel.cylinder.localized, shape: .cylinder, lengthMM: 400, widthMM: 400, heightMM: 600,
                                        weightKg: 20, quantity: 4, custom: true))
                     } label: { Label(tr("円柱（フリー）", "Cylinder (custom)"), systemImage: "cylinder") }
+                    NavigationLink {
+                        BulkEntryView { cargo in
+                            onPickMany(cargo)
+                            dismiss()
+                        }
+                    } label: { Label(tr("一気に入力", "Quick entry"), systemImage: "tablecells").foregroundStyle(Theme.accent) }
                 }
                 let presets = Catalog.cargoPresets
                 ForEach(Array(Set(presets.map(\.group))).sorted(by: { a, b in
