@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import CoreImage
+import ImageIO
 import Vision
 
 // 紙に書いた荷物の一覧を読み取る（文字認識と、荷物1種類ずつへの組み立て）。
@@ -17,6 +18,8 @@ struct ScanToken {
 /// Vision が返す1行（表では1マスごとに分かれることが多い）
 struct ScanLine {
     var tokens: [ScanToken]
+    /// 文字の並びの傾き（ラジアン。右下がりが正）
+    var angle: CGFloat = 0
 }
 
 enum ScanField: Hashable { case name, size, weight, quantity }
@@ -45,6 +48,9 @@ struct ScanRecord {
     fileprivate var filled: Int {
         [length, cylinder ? height : width, height, weight, quantity].filter { $0 != nil }.count + (name.isEmpty ? 0 : 1)
     }
+    fileprivate var complete: Bool {
+        length != nil && height != nil && (cylinder || width != nil) && weight != nil && quantity != nil
+    }
     fileprivate func sameSize(_ o: ScanRecord) -> Bool {
         cylinder == o.cylinder && length == o.length && width == o.width && height == o.height && lengthUnit == o.lengthUnit
     }
@@ -54,8 +60,10 @@ struct ScanPage {
     var records: [ScanRecord] = []
     /// 荷物として扱わなかった行（見落としを利用者が確かめられるように残す）
     var skipped: [CGRect] = []
-    /// 読み取れた項目の合計
-    fileprivate var score: Int { records.reduce(0) { $0 + $1.filled } }
+    /// 読み取れた項目の合計。すべてそろった荷物を重く数える
+    fileprivate var score: Int { records.reduce(0) { $0 + $1.filled + ($1.complete ? 4 : 0) } }
+    /// 文字の並びの傾き（ラジアン。右下がりが正）
+    var angle: CGFloat = 0
 
     /// 同じ紙を2回読んだ結果を突き合わせる。よく読めているほうを使い、違うところに印を付ける
     static func compare(_ a: ScanPage, _ b: ScanPage) -> ScanPage {
@@ -114,22 +122,47 @@ enum ScanReader {
         let first = try lines(in: image, japanese: true, correction: false)
         let hasJapanese = first.contains { $0.tokens.contains { $0.text.range(of: "[\\p{Han}\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil } }
         let parser = CargoSheetParser()
+        var page: ScanPage
         if hasJapanese {
             let second = try lines(in: image, japanese: true, correction: true)
-            return ScanPage.compare(parser.parse(first), parser.parse(second))
+            page = ScanPage.compare(parser.parse(first), parser.parse(second))
+        } else {
+            // 英数字だけの紙は、英語として読むほうが正確
+            let second = try lines(in: image, japanese: false, correction: false)
+            page = ScanPage.compare(parser.parse(second), parser.parse(first))
         }
-        // 英数字だけの紙は、英語として読むほうが正確
-        let second = try lines(in: image, japanese: false, correction: false)
-        return ScanPage.compare(parser.parse(second), parser.parse(first))
+        let angles = first.map(\.angle).sorted()
+        page.angle = angles.isEmpty ? 0 : angles[angles.count / 2]
+        if abs(page.angle) < 0.035 {
+            // 数字だけの短い文字では傾きが返らないことがあるので、文字どうしの位置からも求める
+            page.angle = atan(CargoSheetParser.tilt(first.flatMap(\.tokens).map(\.box), step: 0.005, count: 72))
+        }
+        return page
     }
 
-    /// 写真から読むとき。斜めに写った紙はまっすぐに直して読み、そのままの写真よりよく読めたほうを使う。
+    typealias PhotoPage = (image: CGImage, page: ScanPage)
+
+    /// 写真から読むとき。紙の写り方がまちまちなので、向きを直しながら読み、いちばんよく読めたものを使う。
     /// 返す画像は、読み取った位置を切り抜くためのもの
-    static func readPhoto(_ image: CGImage) throws -> (image: CGImage, page: ScanPage) {
-        let plain = try read(image)
-        guard let flat = straightened(image), let page = try? read(flat), !page.records.isEmpty,
-              page.score >= plain.score else { return (image, plain) }
-        return (flat, page)
+    static func readPhoto(_ image: CGImage) throws -> PhotoPage {
+        var best: PhotoPage = (image, try read(image))
+        func attempt(_ other: CGImage?) {
+            guard let other, let page = try? read(other), !page.records.isEmpty, page.score >= best.page.score else { return }
+            best = (other, page)
+        }
+        // 文字の並びが傾いていれば水平に直す。横向きや逆さまに撮った写真もここで起こす
+        if abs(best.page.angle) > 0.035 {
+            attempt(render(CIImage(cgImage: image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
+        }
+        attempt(straightened(best.image))
+        return best
+    }
+
+    private static func render(_ image: CIImage) -> CGImage? {
+        guard !image.extent.isInfinite, image.extent.width > 50, image.extent.height > 50 else { return nil }
+        // 回してできた余白は白で埋める
+        let area = image.extent.integral
+        return CIContext().createCGImage(image.composited(over: CIImage(color: .white).cropped(to: area)), from: area)
     }
 
     /// 写真の中から紙を見つけて、正面から見た形に直す。紙が見つからなければ nil
@@ -144,8 +177,7 @@ enum ScanReader {
             "inputTopLeft": corner(paper.topLeft), "inputTopRight": corner(paper.topRight),
             "inputBottomLeft": corner(paper.bottomLeft), "inputBottomRight": corner(paper.bottomRight),
         ])
-        guard !flat.extent.isInfinite, flat.extent.width > 50, flat.extent.height > 50 else { return nil }
-        return CIContext().createCGImage(flat, from: flat.extent)
+        return render(flat)
     }
 
     static func lines(in image: CGImage, japanese: Bool, correction: Bool) throws -> [ScanLine] {
@@ -180,7 +212,9 @@ enum ScanReader {
                 tokens.append(ScanToken(text: String(text[start..<end]), box: box))
                 start = end
             }
-            return tokens.isEmpty ? nil : ScanLine(tokens: tokens)
+            let dx = (observation.topRight.x - observation.topLeft.x) * w
+            let dy = (observation.topLeft.y - observation.topRight.y) * h
+            return tokens.isEmpty ? nil : ScanLine(tokens: tokens, angle: atan2(dy, dx))
         }
     }
 }
@@ -301,15 +335,16 @@ struct CargoSheetParser {
         return rows.sorted { middle($0) < middle($1) }
     }
 
-    /// 紙の傾き（右へ1進むと下へいくつずれるか）。文字がいちばん横一列にそろう傾きを探す
-    private static func tilt(_ boxes: [CGRect]) -> CGFloat {
+    /// 紙の傾き（右へ1進むと下へいくつずれるか）。文字がいちばん横一列にそろう傾きを探す。
+    /// 初めの値では約0.1度ずつ、左右3度まで
+    static func tilt(_ boxes: [CGRect], step: CGFloat = 0.0018, count: Int = 30) -> CGFloat {
         let sample = boxes.count > 300 ? Array(boxes.prefix(300)) : boxes
         guard sample.count > 3 else { return 0 }
         let height = sample.map(\.height).sorted()[sample.count / 2]
         var best: (slope: CGFloat, score: CGFloat) = (0, -1)
-        for step in -30...30 {
-            let slope = CGFloat(step) * 0.0018   // 約0.1度ずつ、左右3度まで
-            var score = -abs(CGFloat(step)) * 0.01
+        for k in -count...count {
+            let slope = CGFloat(k) * step
+            var score = -abs(CGFloat(k)) * 0.01
             for i in sample.indices {
                 for j in sample.indices where sample[j].minX > sample[i].maxX {
                     let off = abs(sample[j].midY - sample[i].midY - (sample[j].midX - sample[i].midX) * slope) / height
@@ -579,6 +614,12 @@ struct CargoSheetParser {
         if doubled, items.count == columns.count, !columns.contains(where: { $0.kind == .size }) {
             for i in items.indices { items[i].column = columns[i] }
             rec.check.formUnion([.size, .weight, .quantity])
+        } else if doubled {
+            // 見出しの「幅」などを1つだけ読み落としていれば、数字の並びから補う
+            if let full = P.withMissingSide(columns), items.count == full.count {
+                for i in items.indices { items[i].column = full[i] }
+            }
+            rec.check.formUnion([.size, .weight, .quantity])
         }
         var inSize: [Item] = []
         for item in items {
@@ -603,6 +644,21 @@ struct CargoSheetParser {
             P.setSize(&rec, inSize.prefix(3).map { Optional($0.value) }, units: inSize.prefix(3).map(\.unit))
             rec.check.insert(.size)
         }
+    }
+
+    /// 長さ・幅・高さの見出しのうち1つだけが欠けているとき、あるはずの場所に足す
+    private static func withMissingSide(_ columns: [Column]) -> [Column]? {
+        func place(_ k: Kind) -> Int? { columns.firstIndex { $0.kind == k } }
+        let at: Int, kind: Kind
+        switch (place(.length), place(.width), place(.height)) {
+        case (nil, let w?, let h?) where w < h: (at, kind) = (w, .length)
+        case (let l?, nil, let h?) where l < h: (at, kind) = (l + 1, .width)
+        case (let l?, let w?, nil) where l < w: (at, kind) = (w + 1, .height)
+        default: return nil
+        }
+        var full = columns
+        full.insert(Column(kind: kind, minX: 0, maxX: 0), at: at)
+        return full
     }
 
     /// 見出しも単位もないとき：寸法3つ、個数、重さの順とみなす
