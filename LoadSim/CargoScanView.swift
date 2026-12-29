@@ -49,6 +49,13 @@ struct ScanDraft: Identifiable {
     var quantityOK: Bool { quantity.map { $0 == $0.rounded() && (1...Double(Limits.cargoQuantity)).contains($0) } ?? false }
     var ready: Bool { sizeOK && weightOK && quantityOK }
 
+    /// 1個の容積（m³）。寸法がそろうまでは nil
+    var volumeM3: Double? {
+        guard sizeOK, let l = millimeters(length), let h = millimeters(height) else { return nil }
+        return CargoType(name: "", shape: shape, lengthMM: l, widthMM: shape == .cylinder ? l : millimeters(width) ?? l,
+                         heightMM: h, weightKg: 0, quantity: 1, hue: 0, custom: true).unitVolumeM3
+    }
+
     func cargo(number: Int, hue: Double) -> CargoType? {
         guard ready, let l = millimeters(length), let h = millimeters(height), let weight, let quantity else { return nil }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -549,6 +556,12 @@ private struct ScanDraftCard: View {
                             state: !draft.quantityOK ? .missing : draft.check.contains(.quantity) ? .check : .normal) {
                 draft.check.remove(.quantity)
             }
+        }
+        if let volume = draft.volumeM3 {
+            Text(Fmt.itemVolume(volume, quantity: draft.quantityOK ? draft.quantity.map { Int($0) } : nil))
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

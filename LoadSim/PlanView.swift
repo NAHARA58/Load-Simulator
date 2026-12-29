@@ -11,12 +11,8 @@ struct LoadSimApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let demo = UserDefaults.standard.string(forKey: "scanDemo") {
-                ScanReviewView(result: ScanResult.read(demo.split(separator: ",").compactMap { UIImage(named: $0 + ".jpg") }, source: .photos),
-                               source: .photos, hasCargo: true, onRetake: {}) { _, _ in }
-                    .tint(Theme.accent).preferredColorScheme(.light)
-            } else if UserDefaults.standard.bool(forKey: "pickDemo") {
-                CargoScanView(source: .photos, hasCargo: true) { _, _ in }
+            if UserDefaults.standard.bool(forKey: "scanDemo") {
+                CargoScanDemo().tint(Theme.accent).preferredColorScheme(.light)
             } else {
             HomeView()
                 .environmentObject(store)
@@ -27,6 +23,20 @@ struct LoadSimApp: App {
                 .id(lang)  // 言語を変えたら画面を作り直す
                 .tint(Theme.accent)
                 .preferredColorScheme(.light)
+            }
+        }
+    }
+}
+
+struct CargoScanDemo: View {
+    @State private var result: ScanResult?
+    var body: some View {
+        if let result {
+            ScanReviewView(result: result, source: .photos, hasCargo: true, onRetake: {}) { _, _ in }
+        } else {
+            ProgressView().task {
+                let name = UserDefaults.standard.string(forKey: "scanImage") ?? ""
+                result = await Task.detached { ScanResult.read([UIImage(named: name + ".jpg")!], source: .photos) }.value
             }
         }
     }
@@ -423,6 +433,8 @@ private struct CargoListView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.displayName).font(.headline).foregroundStyle(Theme.ink)
                         Text("\(t.sizeText)・\(Fmt.kg(t.weightKg))")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.itemVolume(t.unitVolumeM3, quantity: t.quantity))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .multilineTextAlignment(.leading)

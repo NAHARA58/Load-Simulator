@@ -77,6 +77,10 @@ check("同上", ["木箱 400×300×300mm 10kg 2個", "〃 500×300×300mm 12kg 1
 check("読み違いの補正", ["ドラム缶 中585X880mm 200kg 6本", "樽 $ 585 x 880 mm 200 kg 6 pes", "箱 1100x 800x 750mm 12. 5kg 3 pcs", "棚 90×45×180cm 48,5 kg 2台"],
       ["ドラム缶|円|585x-x880mm|200kg|6", "樽|円|585x-x880mm|200kg|6", "箱|箱|1100x800x750mm|12.5kg|3", "棚|箱|90x45x180cm|48.5kg|2"])
 check("小数の行番号と間違えない", ["12. 箱 400×300×300mm 10kg 2個"], ["箱|箱|400x300x300mm|10kg|2"])
+check("調査表", ["¦¦寸 法 (単位cm)¦¦¦", "物 品 名¦数量¦¦¦¦備 考", "¦¦幅(W)¦奥(D)¦高(H)¦", "1スチール両袖机¦¦140¦70¦70¦", "2ロッカー (4人用)¦¦90¦45¦180¦", "3書庫 (H90cm)¦¦90¦45¦90¦", "4ラック (W180*H180cm)¦¦180¦50¦180¦", "5パソコン¦正正T¦50¦50¦45¦", "6モニター¦正¦50¦30¦100¦", "7金庫¦¦¦¦¦", "8¦¦¦¦¦"],
+      ["スチール両袖机|箱|70x140x70cm|-?|-", "ロッカー (4人用)|箱|45x90x180cm|-?|-", "書庫 (H90cm)|箱|45x90x90cm|-?|-", "ラック (W180*H180cm)|箱|50x180x180cm|-?|-", "パソコン|箱|50x50x45cm|-?|12", "モニター|箱|30x50x100cm|-?|5"])
+check("幅しか見出しを読めない調査表", ["物品名¦数量¦幅(W)¦¦¦備考", "机¦¦140¦70¦75¦", "棚¦3¦90¦45¦180¦"], ["机|箱|70x140x75?|-?|-", "棚|箱|45x90x180?|-?|3"])
+check("名前の頭の数字は残す", ["品名¦幅¦奥行¦高さ¦数量", "2段ベッド¦100¦200¦160¦1", "4人用机¦120¦80¦70¦2"], ["2段ベッド|箱|200x100x160?|-?|1", "4人用机|箱|80x120x70?|-?|2"])
 check("見出しの幅を読み落とした表", ["品名¦長さ¦¦高さ¦重さ(kg)¦数量", "ポンプ¦620¦480¦550¦48.5¦3"], ["ポンプ|箱|620x480x550?|48.5kg|3"])
 check("見出しの長さを読み落とした表", ["品名¦¦幅¦高さ¦重さ(kg)¦数量", "ポンプ¦620¦480¦550¦48.5¦3"], ["ポンプ|箱|620x480x550?|48.5kg|3"])
 check("見出しの高さを読み落とした表", ["品名¦長さ¦幅¦¦数量", "ポンプ¦620¦480¦550¦3"], ["ポンプ|箱|620x480x550?|-?|3"])
@@ -91,13 +95,6 @@ for path in CommandLine.arguments.dropFirst() {
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
     if photo {
-        if path.contains("p3") || path.contains("p1") {
-            let a = try ScanReader.read(image).angle
-            let t = ScanReader.render(CIImage(cgImage: image).transformed(by: CGAffineTransform(rotationAngle: a)))!
-            print("  回転 \(t.width)x\(t.height)")
-            for l in try ScanReader.lines(in: t, japanese: true, correction: false) { print("   [\(l.tokens.map(\.text).joined(separator: "␣"))] \(Int(l.tokens[0].box.minX)),\(Int(l.tokens[0].box.midY))") }
-            for r in try ScanReader.read(t).records { print("  回転後: \(line(r))") }
-        }
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height) 傾き \(try ScanReader.read(image).angle)")
         for r in try ScanReader.read(image).records { print("  補正なし: \(line(r))") }
     }

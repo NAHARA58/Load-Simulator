@@ -158,7 +158,7 @@ enum ScanReader {
         return best
     }
 
-    static func render(_ image: CIImage) -> CGImage? {
+    private static func render(_ image: CIImage) -> CGImage? {
         guard !image.extent.isInfinite, image.extent.width > 50, image.extent.height > 50 else { return nil }
         // 回してできた余白は白で埋める
         let area = image.extent.integral
@@ -255,6 +255,8 @@ struct CargoSheetParser {
         var columns: [Column] = []
         var lengthUnit: InputUnit?
         var weightUnit: InputUnit?
+        /// 個数を「正」の字で数えている表
+        var tally = false
     }
 
     private static let lengthUnit = "(?:mm|cm|ミリ|センチ|メートル|インチ|inch(?:es)?|in(?![a-z])|ft(?![a-z])|m(?![a-z0-9]))"
@@ -304,9 +306,9 @@ struct CargoSheetParser {
         (.weight, Rx("重量|重さ|単重|質量|weight|^wt|^g\\.?w|^\\(?kg\\)?$")),
         (.quantity, Rx("数量|個数|員数|本数|枚数|箱数|ケース数|qty|quantity|pcs|^数$|^count$")),
         (.diameter, Rx("直径|^径|^φ|^dia")),
-        (.height, Rx("高さ|^高$|厚さ|厚み|height|^H(?![a-z])")),
+        (.height, Rx("高さ|^高|厚さ|厚み|height|^H(?![a-z])")),
         (.width, Rx("幅|巾|^横|よこ|ヨコ|width|^W(?![a-z])")),
-        (.length, Rx("長さ|^長$|^縦|たて|タテ|奥行|length|^[LD](?![a-z])")),
+        (.length, Rx("長さ|^長$|^縦|たて|タテ|^奥|奥行|length|^[LD](?![a-z])")),
         (.name, Rx("品名|品目|名称|名前|荷物|商品|品番|内容|貨物|荷姿|item|name|description|cargo|goods|product")),
     ]
 
@@ -485,6 +487,15 @@ struct CargoSheetParser {
         for m in P.noise.all(row.text) { row.erase(m.range) }
         if let m = P.leadingNumber.first(row.text) { row.erase(m.range) }
 
+        // 寸法の欄が分かれている表では、名前の中の「H180cm」「4人用」を寸法や個数として読まない
+        var label: String?
+        if let header, header.columns.contains(where: { $0.kind == .name }),
+           header.columns.contains(where: { [.size, .length, .width, .height, .diameter].contains($0.kind) }) {
+            label = name(from: row, header: header)
+            for (token, range) in zip(row.tokens, row.ranges)
+            where P.column(at: (token.box.minX, token.box.maxX), in: header)?.kind == .name { row.erase(range) }
+        }
+
         // 寸法
         if let m = P.round.first(row.text) {
             rec.cylinder = true
@@ -578,6 +589,12 @@ struct CargoSheetParser {
             rec.weightUnit = use.1
         }
 
+        if header?.tally == true, rec.quantity == nil, let count = P.tally(row, header: header) {
+            rec.quantity = count.value
+            rec.check.insert(.quantity)
+            row.erase(count.range)
+        }
+
         if let m = P.leadingIndex.first(row.text), rec.hasNumbers || header != nil { row.erase(m.range) }
 
         // 単位も見出し語もない数字
@@ -594,8 +611,46 @@ struct CargoSheetParser {
         if rec.hasSize, rec.lengthUnit == nil { rec.lengthUnit = header?.lengthUnit }
         if rec.weight != nil, rec.weightUnit == nil { rec.weightUnit = header?.weightUnit }
 
-        rec.name = name(from: row, header: header)
+        rec.name = label ?? name(from: row, header: header)
         return rec
+    }
+
+    private static let tallyText = Rx("^(正*)([一ー二丅TㄒF下止]?)$")
+
+    /// 個数の欄に「正」の字で書かれた数。書きかけは画数で数える
+    private static func tally(_ row: Row, header: Header?) -> (value: Double, range: NSRange)? {
+        let ns = row.text as NSString
+        let marks = zip(row.tokens, row.ranges).filter { token, _ in
+            column(at: (token.box.minX, token.box.maxX), in: header)?.kind == .quantity
+        }.map(\.1)
+        guard let first = marks.first, let last = marks.last else { return nil }
+        let text = marks.map { ns.substring(with: $0) }.joined().replacingOccurrences(of: " ", with: "")
+        guard !text.isEmpty, let m = tallyText.first(text) else { return nil }
+        let rest: Double
+        switch m.text(2, in: text) ?? "" {
+        case "一", "ー": rest = 1
+        case "二", "丅", "T", "ㄒ": rest = 2
+        case "下", "F": rest = 3
+        case "止": rest = 4
+        default: rest = 0
+        }
+        return (Double(m.range(at: 1).length) * 5 + rest, NSUnionRange(first, last))
+    }
+
+    /// 表の行番号が名前にくっついて読まれたとき（「5ロッカー」「6書庫」）、続き番号になっていれば外す
+    private static func removeRowNumbers(_ records: inout [ScanRecord]) {
+        let pattern = Rx("^(\\d{1,2})\\s*(?=[\\p{L}(])")
+        let numbers = records.map { r in pattern.first(r.name).flatMap { $0.number(1, in: r.name) }.map { Int($0) } }
+        // 行番号の左が切れていても、下1けたは続いている
+        func follows(_ a: Int, _ b: Int, by rows: Int) -> Bool { ((b - a) % 10 + 10) % 10 == rows % 10 }
+        let found = numbers.enumerated().compactMap { i, n in n.map { (i, $0) } }
+        let chained = zip(found, found.dropFirst()).filter { follows($0.1, $1.1, by: $1.0 - $0.0) }
+        guard chained.count >= 2, chained.count * 2 >= found.count - 1 else { return }
+        let rows = Set(chained.flatMap { [$0.0.0, $0.1.0] })
+        for i in rows {
+            guard let m = pattern.first(records[i].name) else { continue }
+            records[i].name = (records[i].name as NSString).substring(from: m.range.length)
+        }
     }
 
     /// 表：見出しの位置に合わせて数字を割り当てる
@@ -609,15 +664,17 @@ struct CargoSheetParser {
         }
         // 同じ欄に重なったときは、数字の数と欄の数が合えば左から順に当てる
         let columns = header.columns.filter { $0.kind != .name }.sorted { $0.minX < $1.minX }
-        let doubled = Dictionary(grouping: items.filter { $0.column.kind != .size && $0.column.kind != .name }, by: { $0.column.minX })
+        items.removeAll { $0.column.kind == .name }
+        let doubled = Dictionary(grouping: items.filter { $0.column.kind != .size }, by: { $0.column.minX })
             .values.contains { $0.count > 1 }
-        if doubled, items.count == columns.count, !columns.contains(where: { $0.kind == .size }) {
-            for i in items.indices { items[i].column = columns[i] }
-            rec.check.formUnion([.size, .weight, .quantity])
+        // 見出しの「幅」「奥」などを読み落としていれば、数字の並びから補う
+        let spans = items.map { row.span($0.range) }
+        if let filled = P.columnsWithMissingSides(columns, middles: spans.map { ($0.0 + $0.1) / 2 }) {
+            for i in items.indices { items[i].column = filled[i] }
+            rec.check.formUnion(doubled ? [.size, .weight, .quantity] : [.size])
         } else if doubled {
-            // 見出しの「幅」などを1つだけ読み落としていれば、数字の並びから補う
-            if let full = P.withMissingSide(columns), items.count == full.count {
-                for i in items.indices { items[i].column = full[i] }
+            if items.count == columns.count, !columns.contains(where: { $0.kind == .size }) {
+                for i in items.indices { items[i].column = columns[i] }
             }
             rec.check.formUnion([.size, .weight, .quantity])
         }
@@ -646,19 +703,42 @@ struct CargoSheetParser {
         }
     }
 
-    /// 長さ・幅・高さの見出しのうち1つだけが欠けているとき、あるはずの場所に足す
-    private static func withMissingSide(_ columns: [Column]) -> [Column]? {
-        func place(_ k: Kind) -> Int? { columns.firstIndex { $0.kind == k } }
-        let at: Int, kind: Kind
-        switch (place(.length), place(.width), place(.height)) {
-        case (nil, let w?, let h?) where w < h: (at, kind) = (w, .length)
-        case (let l?, nil, let h?) where l < h: (at, kind) = (l + 1, .width)
-        case (let l?, let w?, nil) where l < w: (at, kind) = (w + 1, .height)
-        default: return nil
+    /// 長さ・幅・高さの見出しのうち1つか2つが欠けているとき、並んだ3つの数字を寸法とみなして欄を決める。
+    /// どの3つかは、読めている見出しとの近さで選ぶ
+    private static func columnsWithMissingSides(_ columns: [Column], middles: [CGFloat]) -> [Column]? {
+        let sides: [Kind] = [.length, .width, .height]
+        let known = columns.filter { sides.contains($0.kind) }
+        guard (1...2).contains(known.count), middles.count >= 3, middles == middles.sorted(),
+              !columns.contains(where: { $0.kind == .size || $0.kind == .diameter }) else { return nil }
+        let others = columns.filter { !sides.contains($0.kind) }
+        func gap(_ x: CGFloat, _ c: Column) -> CGFloat { abs((c.minX + c.maxX) / 2 - x) }
+        var best: (cost: CGFloat, columns: [Column])?
+        for start in 0...(middles.count - 3) {
+            // 寸法以外の数字は、それぞれ別の欄に入るはず
+            var cost: CGFloat = 0
+            var out: [Column] = []
+            var used: Set<CGFloat> = []
+            for (i, x) in middles.enumerated() {
+                if (start..<start + 3).contains(i) { out.append(known[0]); continue }
+                guard let c = others.min(by: { gap(x, $0) < gap(x, $1) }), used.insert(c.minX).inserted else { cost = .infinity; break }
+                cost += gap(x, c)
+                out.append(c)
+            }
+            guard cost.isFinite else { continue }
+            let places = known.count == 1 ? [[0], [1], [2]] : [[0, 1], [0, 2], [1, 2]]
+            for place in places {
+                let total = cost + zip(place, known).reduce(0) { $0 + gap(middles[start + $1.0], $1.1) }
+                guard total < best?.cost ?? .infinity else { continue }
+                var rest = sides.filter { k in !known.contains { $0.kind == k } }
+                var filled = out
+                for n in 0..<3 {
+                    if let k = place.firstIndex(of: n) { filled[start + n] = known[k] }
+                    else { filled[start + n] = Column(kind: rest.removeFirst(), minX: middles[start + n], maxX: middles[start + n]) }
+                }
+                best = (total, filled)
+            }
         }
-        var full = columns
-        full.insert(Column(kind: kind, minX: 0, maxX: 0), at: at)
-        return full
+        return best?.columns
     }
 
     /// 見出しも単位もないとき：寸法3つ、個数、重さの順とみなす
@@ -732,7 +812,9 @@ struct CargoSheetParser {
 
     private func header(from row: Row) -> Header? {
         typealias P = CargoSheetParser
-        guard !Rx("\\d").hits(row.text.replacingOccurrences(of: "m3", with: "")) else { return nil }
+        // 「奥(D)」が「奥(0)」と読まれることがあるので、かっこの中の1文字は数えない
+        let plain = row.text.replacingOccurrences(of: "m3|\\(\\d\\)", with: "", options: .regularExpression)
+        guard !Rx("\\d").hits(plain) else { return nil }
         let words = row.ranges.map { (row.text as NSString).substring(with: $0) }
         var h = Header()
         func kind(_ s: String) -> Kind? { P.kinds.first { $0.1.hits(s) }?.0 }
@@ -787,6 +869,8 @@ struct CargoSheetParser {
         var page = ScanPage()
         var table: Header?
         var previousWasHeader = false
+        /// 「寸法」だけが上の段に離れている見出し
+        var upperHeader: Header?
         var pageUnit: InputUnit?
         var current: ScanRecord?
 
@@ -795,6 +879,8 @@ struct CargoSheetParser {
             guard let r = current else { return }
             if r.hasNumbers { page.records.append(r) } else { page.skipped.append(r.box) }
         }
+
+        let usesTally = lines.contains { $0.tokens.contains { $0.text.hasPrefix("正") && Rx("^正+[一ー二丅TㄒF下止]?$").hits($0.text) } }
 
         for tokens in P.rows(lines) {
             var row = Row(tokens)
@@ -808,15 +894,24 @@ struct CargoSheetParser {
                 let kinds = h.columns.filter { $0.kind != .other }
                 if previousWasHeader, let upper = table {
                     table = P.merge(upper, h)
+                    table?.tally = usesTally
                     continue
                 }
                 if kinds.count >= 2 {
                     flush()
-                    table = h
+                    table = upperHeader.map { P.merge($0, h) } ?? h
+                    table?.tally = usesTally
+                    upperHeader = nil
                     previousWasHeader = true
                     continue
                 }
+                if kinds.first?.kind == .size, row.tokens.count <= 4 {
+                    upperHeader = h
+                    page.skipped.append(row.box)
+                    continue
+                }
             }
+            upperHeader = nil
             previousWasHeader = false
             if P.total.hits(row.text) {
                 flush()
@@ -825,6 +920,8 @@ struct CargoSheetParser {
             }
             var r = read(row, header: table)
             if P.ditto.hits(r.name) { r.name = current?.name ?? page.records.last?.name ?? "" }
+            // 行番号だけが印刷された空の行
+            if table != nil, !r.hasNumbers, Rx("^\\d{0,3}$").hits(r.name) { continue }
             guard r.hasNumbers || !r.name.isEmpty else {
                 if row.text.contains(where: \.isLetter) || row.text.contains(where: \.isNumber) { page.skipped.append(row.box) }
                 continue
@@ -844,6 +941,7 @@ struct CargoSheetParser {
                 page.records[i].lengthUnit = pageUnit
             }
         }
+        P.removeRowNumbers(&page.records)
         // 円柱は直径と高さだけを使う
         for i in page.records.indices where page.records[i].cylinder { page.records[i].width = nil }
         return page

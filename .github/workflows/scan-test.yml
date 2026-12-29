@@ -12,3 +12,26 @@ jobs:
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)"
           swiftc -O LoadSim/CargoScan.swift LoadSim/DisplayUnits.swift scan-test/main.swift -o scan && ./scan LoadSim/ScanDemo/*.jpg
+  screens:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)"
+          brew install xcodegen && xcodegen generate
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];c=[x for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'] in ('iPhone 16','iPhone 17','iPhone 15')];print(c[-1]['udid'])")
+          xcrun simctl boot $UDID || true
+          set -o pipefail
+          xcodebuild -project LoadSim.xcodeproj -scheme LoadSim -configuration Debug -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E "error:" build.log | sort -u; tail -5 build.log; exit 1; }
+          grep -E "warning:" build.log | grep -E "CargoScan" | sort -u || true
+          xcrun simctl install $UDID build/Build/Products/Debug-iphonesimulator/LoadSim.app
+          mkdir -p shots
+          shot(){ n=$1; shift; xcrun simctl terminate $UDID com.nahara.loadsim || true; xcrun simctl launch $UDID com.nahara.loadsim "$@"; sleep ${W:-15}; xcrun simctl io $UDID screenshot --type=jpeg shots/$n.jpg; }
+          rm -f shots/*
+          W=30 shot warm -lang ja
+          shot list_ja -lang ja -cargoDemo YES
+          shot list_en -lang en -cargoDemo YES -imperialUnits YES
+          W=240 shot p6_ja -lang ja -scanDemo YES -scanImage p6_survey
+          W=120 shot e_en -lang en -scanDemo YES -scanImage e_lines_en
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git add -f shots && git commit -qm shots && git push -q origin HEAD:test/cargo-scan

@@ -384,6 +384,16 @@ enum Fmt {
         let unit = DisplayUnits.Quantity.volume
         return String(format: "%.2f", unit.display(v)) + " " + unit.symbol
     }
+    /// 荷物1種類の容積。「1個 0.036 m³・合計 0.72 m³」
+    static func itemVolume(_ each: Double, quantity: Int?) -> String {
+        let unit = DisplayUnits.Quantity.volume
+        func text(_ v: Double) -> String {
+            unit.display(v).formatted(.number.precision(.fractionLength(0...3))) + " " + unit.symbol
+        }
+        guard let quantity else { return tr("容積 1個 \(text(each))", "Volume \(text(each)) each") }
+        return tr("容積 1個 \(text(each))・合計 \(text(each * Double(quantity)))",
+                  "Volume \(text(each)) each · \(text(each * Double(quantity))) total")
+    }
     static func pct(_ v: Double) -> String { String(format: "%.1f%%", v * 100) }
 }
 
