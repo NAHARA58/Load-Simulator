@@ -64,6 +64,8 @@ struct ScanPage {
     var skipped: [CGRect] = []
     /// 表の中で、寸法などの数字が抜けている場所
     fileprivate var holes: [CGRect] = []
+    /// 寸法はそろっていて、「正」の字の個数だけが抜けている場所
+    fileprivate var countHoles: [CGRect] = []
     /// 読み取りの良さ。寸法がそろった荷物を重く数え、ばらばらになった行の多さでは勝てないようにする
     fileprivate var score: Int {
         records.reduce(0) { sum, r in
@@ -150,9 +152,9 @@ enum ScanReader {
 
     /// filling が true なら、表で抜けた数字を読み直して埋める（時間がかかるので、使う画像が決まってから行う）
     private static func page(_ readings: [Reading], in image: CGImage, filling: Bool) -> ScanPage {
-        let pages = readings.map { r in
-            filling ? parse(r.lines, in: image, japanese: r.japanese, correction: r.correction) : CargoSheetParser().parse(r.lines)
-        }
+        // 読み直しは1回だけ行い、2つの結果の両方で使う（読み直した数字には必ず「要確認」が付く）
+        let added = filling ? missingLines(readings[0], in: image) : []
+        let pages = readings.map { CargoSheetParser().parse($0.lines + unseen(added, in: $0.lines)) }
         var page = ScanPage.compare(pages[0], pages[1])
         let lines = readings[0].lines
         let angles = lines.map(\.angle).sorted()
@@ -166,48 +168,52 @@ enum ScanReader {
 
     /// 表で数字が抜けた行は、その行だけを切り出して読み直す。
     /// ページ全体では、縦に並んだ数字が縦書きとして読まれることがあるため
-    private static func parse(_ lines: [ScanLine], in image: CGImage, japanese: Bool, correction: Bool) -> ScanPage {
+    private static func missingLines(_ reading: Reading, in image: CGImage) -> [ScanLine] {
         let parser = CargoSheetParser()
-        var page = parser.parse(lines)
-        var all = lines
-        // 広めに切り出しても抜けた数字は、幅を狭めると読めることがある
-        for inset in [0, 0.1] as [CGFloat] where !page.holes.isEmpty {
-            let holes = page.holes.prefix(60).map { $0.insetBy(dx: $0.width * inset, dy: 0) }
-            let added = reread(holes, in: image, known: all, japanese: japanese, correction: correction)
-            guard !added.isEmpty else { continue }
-            all += added
-            page = parser.parse(all)
-        }
-        return page
-    }
-
-    private static func reread(_ holes: [CGRect], in image: CGImage, known lines: [ScanLine],
-                               japanese: Bool, correction: Bool) -> [ScanLine] {
-        let known = lines.filter { !$0.stacked }.flatMap(\.tokens).map(\.box)
         var added: [ScanLine] = []
-        for hole in holes {
-            guard let strip = enlarged(image, hole),
-                  let found = try? self.lines(in: strip.image, japanese: japanese, correction: correction) else { continue }
-            for line in found where !line.stacked {
-                let tokens = line.tokens.compactMap { token -> ScanToken? in
-                    var t = token
-                    t.reread = true
-                    t.box = CGRect(x: strip.area.minX + t.box.minX / strip.scale, y: strip.area.minY + t.box.minY / strip.scale,
-                                   width: t.box.width / strip.scale, height: t.box.height / strip.scale)
-                    // 端に写り込んだ上下の行と、すでに読めている文字は使わない
-                    guard abs(t.box.midY - strip.area.midY) < strip.area.height * 0.3,
-                          // 切り口にかかった数字は、けたが欠けているかもしれない
-                          t.box.minX > strip.area.minX + 3, t.box.maxX < strip.area.maxX - 3,
-                          !known.contains(where: { k in
-                              let shared = k.intersection(t.box)
-                              return !shared.isNull && shared.width * shared.height > 0.3 * min(k.width * k.height, t.box.width * t.box.height)
-                          }) else { return nil }
-                    return t
-                }
-                if !tokens.isEmpty { added.append(ScanLine(tokens: tokens, angle: line.angle)) }
-            }
+        var page = parser.parse(reading.lines)
+        // 広めに切り出しても抜けた寸法は、幅を狭めると読めることがある
+        for inset in [0, 0.1] as [CGFloat] {
+            let holes = (page.holes + (inset == 0 ? page.countHoles : [])).prefix(60)
+            guard !holes.isEmpty else { break }
+            let found = holes.flatMap { reread($0.insetBy(dx: $0.width * inset, dy: 0), in: image, reading) }
+            added += unseen(found, in: reading.lines + added)
+            page = parser.parse(reading.lines + added)
         }
         return added
+    }
+
+    /// すでに読めている文字と重なるものを除く
+    private static func unseen(_ found: [ScanLine], in lines: [ScanLine]) -> [ScanLine] {
+        let known = lines.filter { !$0.stacked }.flatMap(\.tokens).map(\.box)
+        return found.compactMap { line in
+            var line = line
+            line.tokens.removeAll { token in
+                known.contains { k in
+                    let shared = k.intersection(token.box)
+                    return !shared.isNull && shared.width * shared.height > 0.3 * min(k.width * k.height, token.box.width * token.box.height)
+                }
+            }
+            return line.tokens.isEmpty ? nil : line
+        }
+    }
+
+    private static func reread(_ hole: CGRect, in image: CGImage, _ reading: Reading) -> [ScanLine] {
+        guard let strip = enlarged(image, hole),
+              let found = try? lines(in: strip.image, japanese: reading.japanese, correction: reading.correction) else { return [] }
+        return found.filter { !$0.stacked }.compactMap { line in
+            let tokens = line.tokens.compactMap { token -> ScanToken? in
+                var t = token
+                t.reread = true
+                t.box = CGRect(x: strip.area.minX + t.box.minX / strip.scale, y: strip.area.minY + t.box.minY / strip.scale,
+                               width: t.box.width / strip.scale, height: t.box.height / strip.scale)
+                // 端に写り込んだ上下の行と、切り口にかかってけたが欠けたかもしれない数字は使わない
+                guard abs(t.box.midY - strip.area.midY) < strip.area.height * 0.3,
+                      t.box.minX > strip.area.minX + 3, t.box.maxX < strip.area.maxX - 3 else { return nil }
+                return t
+            }
+            return tokens.isEmpty ? nil : ScanLine(tokens: tokens, angle: line.angle)
+        }
     }
 
     private static func enlarged(_ image: CGImage, _ rect: CGRect) -> (image: CGImage, area: CGRect, scale: CGFloat)? {
@@ -1034,7 +1040,9 @@ struct CargoSheetParser {
             }
             var r = read(row, header: table)
             if r.hasNumbers { headerOpen = false }
-            if let table, let hole = P.hole(in: r, row: row, header: table, slope: slope) { page.holes.append(hole) }
+            if let table, let hole = P.hole(in: r, row: row, header: table, slope: slope) {
+                if r.length != nil, r.width != nil, r.height != nil { page.countHoles.append(hole) } else { page.holes.append(hole) }
+            }
             if P.ditto.hits(r.name) { r.name = current?.name ?? page.records.last?.name ?? "" }
             // 行番号だけが印刷された空の行
             if table != nil, !r.hasNumbers, Rx("^\\d{0,3}$").hits(r.name) { continue }
