@@ -50,9 +50,7 @@ struct ScanRecord {
     fileprivate var filled: Int {
         [length, cylinder ? height : width, height, weight, quantity].filter { $0 != nil }.count + (name.isEmpty ? 0 : 1)
     }
-    fileprivate var complete: Bool {
-        length != nil && height != nil && (cylinder || width != nil) && weight != nil && quantity != nil
-    }
+    fileprivate var sized: Bool { length != nil && height != nil && (cylinder || width != nil) }
     fileprivate func sameSize(_ o: ScanRecord) -> Bool {
         cylinder == o.cylinder && length == o.length && width == o.width && height == o.height && lengthUnit == o.lengthUnit
     }
@@ -64,8 +62,13 @@ struct ScanPage {
     var skipped: [CGRect] = []
     /// 表の中で、寸法などの数字が抜けている場所
     fileprivate var holes: [CGRect] = []
-    /// 読み取れた項目の合計。すべてそろった荷物を重く数える
-    fileprivate var score: Int { records.reduce(0) { $0 + $1.filled + ($1.complete ? 4 : 0) } }
+    /// 読み取りの良さ。寸法がそろった荷物を重く数え、ばらばらになった行の多さでは勝てないようにする
+    fileprivate var score: Int {
+        records.reduce(0) { sum, r in
+            let rest = [r.weight, r.quantity].filter { $0 != nil }.count + (r.name.contains(where: \.isLetter) ? 1 : 0)
+            return sum + (r.sized ? 6 + rest : rest >= 2 ? 1 : 0)
+        }
+    }
     /// 文字の並びの傾き（ラジアン。右下がりが正）
     var angle: CGFloat = 0
 
@@ -169,7 +172,7 @@ enum ScanReader {
                           }) else { return nil }
                     return t
                 }
-                if !tokens.isEmpty { added.append(ScanLine(tokens: tokens)) }
+                if !tokens.isEmpty { added.append(ScanLine(tokens: tokens, angle: line.angle)) }
             }
         }
         return added.isEmpty ? page : parser.parse(lines + added)
@@ -365,7 +368,7 @@ struct CargoSheetParser {
     /// 傾いた手書きでもつながるように、行の右端の文字と高さを比べながら右へつなぐ
     static func rows(_ lines: [ScanLine]) -> [[ScanToken]] {
         var rows: [[ScanToken]] = []
-        let slope = tilt(lines.flatMap(\.tokens).map(\.box))
+        let slope = tilt(of: lines)
         for line in lines.sorted(by: { $0.tokens[0].box.minX < $1.tokens[0].box.minX }) {
             let head = line.tokens[0].box
             var best: (index: Int, overlap: CGFloat)?
@@ -385,9 +388,15 @@ struct CargoSheetParser {
         return rows.sorted { middle($0) < middle($1) }
     }
 
+    private static func tilt(of lines: [ScanLine]) -> CGFloat {
+        let angles = lines.map(\.angle).sorted()
+        let middle = angles.isEmpty ? 0 : angles[angles.count / 2]
+        return tilt(lines.flatMap(\.tokens).map(\.box), near: abs(middle) < 0.06 ? tan(middle) : 0)
+    }
+
     /// 紙の傾き（右へ1進むと下へいくつずれるか）。文字がいちばん横一列にそろう傾きを探す。
     /// 初めの値では約0.1度ずつ、左右3度まで
-    static func tilt(_ boxes: [CGRect], step: CGFloat = 0.0018, count: Int = 30) -> CGFloat {
+    static func tilt(_ boxes: [CGRect], step: CGFloat = 0.0018, count: Int = 30, near expected: CGFloat? = nil) -> CGFloat {
         let sample = boxes.count > 300 ? Array(boxes.prefix(300)) : boxes
         guard sample.count > 3 else { return 0 }
         let height = sample.map(\.height).sorted()[sample.count / 2]
@@ -402,6 +411,8 @@ struct CargoSheetParser {
                     if off < 0.4 { score += (0.4 - off) * height * 8 / (height * 8 + sample[j].midX - sample[i].midX) }
                 }
             }
+            // 行の多い表では1行ずれた並びもそろって見えるので、文字そのものの傾きに近いほうを選ぶ
+            if let expected { score *= max(0, 1 - 4 * abs(slope - expected)) }
             if score > best.score { best = (slope, score) }
         }
         return best.slope
@@ -926,7 +937,7 @@ struct CargoSheetParser {
     func parse(_ source: [ScanLine]) -> ScanPage {
         typealias P = CargoSheetParser
         let lines = source.filter { !$0.stacked }
-        let slope = P.tilt(lines.flatMap(\.tokens).map(\.box))
+        let slope = P.tilt(of: lines)
         var page = ScanPage()
         var table: Header?
         var previousWasHeader = false
