@@ -26,7 +26,7 @@ final class PickTests: XCTestCase {
         XCTAssertTrue(button(app, "積める輸送機器を提案").waitForExistence(timeout: 30))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'サイズが未入力の荷物が2種類'")).firstMatch.exists)
         button(app, "ロッカー,").tap(); sleep(3); shot("b3_editor")
-        let height = app.textFields["高さ"].firstMatch
+        let height = app.textFields.matching(NSPredicate(format: "placeholderValue == '未入力'")).firstMatch
         height.tap(); sleep(1); height.typeText("1800")
         button(app, "完了").tap(); sleep(2)
         if app.navigationBars.buttons["完了"].exists { app.navigationBars.buttons["完了"].tap() }

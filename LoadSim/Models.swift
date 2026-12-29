@@ -230,7 +230,6 @@ struct CargoType: Codable, Identifiable, Equatable {
     }
     /// 積込みの計算に入れる個数
     var loadableQuantity: Int { sizeBlank ? 0 : quantity }
-    var weightText: String { isBlank(.weight) ? tr("重さ —", "weight —") : Fmt.kg(weightKg) }
     /// 「未入力：高さ・重さ」
     var blankText: String? {
         var names: [String] = []

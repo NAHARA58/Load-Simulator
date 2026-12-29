@@ -29,7 +29,6 @@ jobs:
           shot(){ n=$1; shift; xcrun simctl terminate $UDID com.nahara.loadsim || true; xcrun simctl launch $UDID com.nahara.loadsim "$@"; sleep ${W:-15}; xcrun simctl io $UDID screenshot --type=jpeg shots/$n.jpg; }
           rm -f shots/*
           W=60 shot warm -lang ja
-          W=30 shot b0_en -lang en -blankDemo YES
           TEST_RUNNER_SHOTS=$PWD/shots xcodebuild test -project LoadSim.xcodeproj -scheme LoadSim -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || true
           grep -E "error:|Test Case|TEST" test.log | cut -c1-300 | head -30
           git config user.name bot; git config user.email bot@users.noreply.github.com

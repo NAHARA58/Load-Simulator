@@ -447,7 +447,7 @@ private struct CargoListView: View {
                     CargoIcon(cargo: t)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.displayName).font(.headline).foregroundStyle(Theme.ink)
-                        Text("\(t.sizeText)・\(t.weightText)")
+                        Text(t.isBlank(.weight) ? t.sizeText : "\(t.sizeText)・\(Fmt.kg(t.weightKg))")
                             .font(.caption).foregroundStyle(.secondary)
                         if !t.sizeBlank {
                             Text(Fmt.itemVolume(t.unitVolumeM3, quantity: t.quantity))
