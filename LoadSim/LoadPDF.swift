@@ -258,6 +258,20 @@ private struct LoadDocument: FileDocument {
                     withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular),
                                      .foregroundColor: ink, .paragraphStyle: style])
             }
+            /// 欄に収まらないときは文字を小さくする（数字の末尾が切れて読み違えないように）
+            func fitted(_ value: String, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat,
+                        _ size: CGFloat = 10, bold: Bool = false, min smallest: CGFloat = 6) {
+                var s = size
+                while s > smallest, (value as NSString).size(withAttributes: [
+                    .font: UIFont.systemFont(ofSize: s, weight: bold ? .bold : .regular)]).width > width { s -= 0.5 }
+                line(value, x, top + (size - s) * 0.6, width, s, bold: bold)
+            }
+            // 荷物表の列（左端と幅）
+            let cargoX: CGFloat = 52, cargoWidth: CGFloat = 118
+            let sizeColumn = (x: CGFloat(174), width: CGFloat(116))
+            let eachWeight = (x: CGFloat(294), width: CGFloat(56)), eachVolume = (x: CGFloat(354), width: CGFloat(58))
+            let quantity = (x: CGFloat(416), width: CGFloat(34))
+            let allWeight = (x: CGFloat(454), width: CGFloat(54)), allVolume = (x: CGFloat(512), width: CGFloat(51))
             func begin() {
                 context.beginPage()
                 page += 1
@@ -315,11 +329,13 @@ private struct LoadDocument: FileDocument {
                     }
                     tint.setFill()
                     UIRectFill(CGRect(x: 32, y: y, width: 531, height: 25))
-                    line(tr("荷物", "Cargo"), 52, y + 5, 133, bold: true)
-                    line(tr("寸法", "Dimensions"), 187, y + 5, 155, bold: true)
-                    line(tr("単重", "Unit weight"), 345, y + 5, 85, bold: true)
-                    line(tr("個数", "Qty"), 431, y + 5, 45, bold: true)
-                    line(tr("合計重量", "Weight"), 479, y + 5, 83, bold: true)
+                    fitted(tr("荷物", "Cargo"), cargoX, y + 6, cargoWidth, bold: true)
+                    fitted(tr("寸法", "Dimensions"), sizeColumn.x, y + 6, sizeColumn.width, bold: true)
+                    fitted(tr("単重", "Unit weight"), eachWeight.x, y + 6, eachWeight.width, bold: true)
+                    fitted(tr("1個の容積", "Unit volume"), eachVolume.x, y + 6, eachVolume.width, bold: true)
+                    fitted(tr("個数", "Qty"), quantity.x, y + 6, quantity.width, bold: true)
+                    fitted(tr("合計重量", "Total weight"), allWeight.x, y + 6, allWeight.width, bold: true)
+                    fitted(tr("合計容積", "Total volume"), allVolume.x, y + 6, allVolume.width, bold: true)
                     y += 26
                 }
                 if y + 98 + (unit == nil ? 0 : viewsHeight) > 794 { begin() }
@@ -349,11 +365,13 @@ private struct LoadDocument: FileDocument {
                         cg.strokePath()
                         cg.restoreGState()
                     }
-                    line(item.displayName, 52 + indent, y + 5, 132 - indent)
-                    line(item.sizeText, 187, y + 5, 155, 10)
-                    line(weight.map { Fmt.kg($0) } ?? "—", 345, y + 5, 83)
-                    line(String(count), 431, y + 5, 46)
-                    line(weight.map { Fmt.kg($0 * Double(count)) } ?? "—", 479, y + 5, 84)
+                    fitted(item.displayName, cargoX + indent, y + 5, cargoWidth - indent, 11, min: 8)
+                    fitted(item.sizeText, sizeColumn.x, y + 6, sizeColumn.width)
+                    fitted(weight.map { Fmt.kg($0) } ?? "—", eachWeight.x, y + 6, eachWeight.width)
+                    fitted(Fmt.cargoVolume(item.unitVolumeM3), eachVolume.x, y + 6, eachVolume.width)
+                    fitted(String(count), quantity.x, y + 6, quantity.width)
+                    fitted(weight.map { Fmt.kg($0 * Double(count)) } ?? "—", allWeight.x, y + 6, allWeight.width)
+                    fitted(Fmt.cargoVolume(item.unitVolumeM3 * Double(count)), allVolume.x, y + 6, allVolume.width)
                     y += 26
                 }
                 for (item, count) in rows {

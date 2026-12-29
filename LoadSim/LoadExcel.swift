@@ -35,7 +35,7 @@ struct LoadExcel {
 
     /// Load シートの列幅（px）
     private static func loadWidths(_ showPatterns: Bool) -> [UInt32] {
-        [245] + (showPatterns ? [130] : []) + [112, 92, 110, 120, 86, 140, 140]
+        [245] + (showPatterns ? [130] : []) + [112, 92, 110, 120, 130, 86, 140, 140]
     }
     /// 図を2つ並べるとき、左の図に使う列の数
     private static let leftColumns = 4
@@ -130,11 +130,12 @@ struct LoadExcel {
         let widthCol = lengthCol + 1
         let heightCol = lengthCol + 2
         let eachCol = lengthCol + 3
-        let qtyCol = lengthCol + 4
-        let weightCol = lengthCol + 5
-        let volumeCol = lengthCol + 6
+        let eachVolumeCol = lengthCol + 4
+        let qtyCol = lengthCol + 5
+        let weightCol = lengthCol + 6
+        let volumeCol = lengthCol + 7
         let totalCols = [qtyCol, weightCol, volumeCol]
-        let letters = Array("ABCDEFGHI")
+        let letters = Array("ABCDEFGHIJ")
         func column(_ index: UInt16) -> Character { letters[Int(index)] }
         func heading(_ s: Sheet, _ r: UInt32, _ name: String) throws {
             try check(worksheet_set_row(s, r, 30, nil))
@@ -147,7 +148,7 @@ struct LoadExcel {
         let weight = tr("重量", "Weight") + " (" + weightSymbol + ")"
         let volume = tr("容積", "Volume") + " (" + volumeSymbol + ")"
         let sum = tr("合計", "Total")
-        var summaryWidths: [UInt32] = [245, showPatterns ? 130 : 100, 110, 126, 130, 106, 130, 110]
+        var summaryWidths: [UInt32] = [245, showPatterns ? 130 : 100, 110, 126, 130, 106, 130, 116, 140]
         if showPatterns { summaryWidths.append(116) }
         let summary = try sheet(tr("積み付け集計", "Summary"), summaryWidths)
         try heading(summary, 0, tr("積み付け集計", "Load summary"))
@@ -165,7 +166,10 @@ struct LoadExcel {
             let suffix = " (" + lengthSymbol + ")"
             var headers = [tr("荷物", "Cargo"), tr("長さ / 径", "L / Dia.") + suffix,
                            tr("幅", "Width") + suffix, tr("高さ", "Height") + suffix,
-                           tr("単重", "Each") + " (" + weightSymbol + ")", qty, weight, volume]
+                           tr("単重", "Each") + " (" + weightSymbol + ")",
+                           tr("1個の容積", "Each vol.") + " (" + volumeSymbol + ")", qty,
+                           tr("合計重量", "Total wt.") + " (" + weightSymbol + ")",
+                           tr("合計容積", "Total vol.") + " (" + volumeSymbol + ")"]
             if showPatterns { headers.insert(tr("模様", "Pattern"), at: 1) }
             try labels(s, row, headers)
             var values = [0.0, 0.0, 0.0]
@@ -213,7 +217,8 @@ struct LoadExcel {
                 if item.weight != nil { try number(s, r, weightCol, lineWeight, decimal, "=\(cell(eachCol))*\(cell(qtyCol))") }
                 let base = item.round ? "PI()*(\(cell(lengthCol))/2)^2" : "\(cell(lengthCol))*\(cell(widthCol))"
                 let divisor = lengthSymbol == "in" ? 1728 : 1_000_000_000
-                try number(s, r, volumeCol, lineVolume, decimal, "=\(base)*\(cell(heightCol))*\(cell(qtyCol))/\(divisor)")
+                try number(s, r, eachVolumeCol, item.volume, decimal, "=\(base)*\(cell(heightCol))/\(divisor)")
+                try number(s, r, volumeCol, lineVolume, decimal, "=\(cell(eachVolumeCol))*\(cell(qtyCol))")
                 values[0] += n
                 values[1] += lineWeight
                 values[2] += lineVolume
