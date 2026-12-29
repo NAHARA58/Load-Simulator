@@ -154,11 +154,24 @@ enum ScanReader {
     /// ページ全体では、縦に並んだ数字が縦書きとして読まれることがあるため
     private static func parse(_ lines: [ScanLine], in image: CGImage, japanese: Bool, correction: Bool) -> ScanPage {
         let parser = CargoSheetParser()
-        let page = parser.parse(lines)
-        guard !page.holes.isEmpty else { return page }
+        var page = parser.parse(lines)
+        var all = lines
+        // 広めに切り出しても抜けた数字は、幅を狭めると読めることがある
+        for inset in [0, 0.1] as [CGFloat] where !page.holes.isEmpty {
+            let holes = page.holes.prefix(60).map { $0.insetBy(dx: $0.width * inset, dy: 0) }
+            let added = reread(holes, in: image, known: all, japanese: japanese, correction: correction)
+            guard !added.isEmpty else { continue }
+            all += added
+            page = parser.parse(all)
+        }
+        return page
+    }
+
+    private static func reread(_ holes: [CGRect], in image: CGImage, known lines: [ScanLine],
+                               japanese: Bool, correction: Bool) -> [ScanLine] {
         let known = lines.filter { !$0.stacked }.flatMap(\.tokens).map(\.box)
         var added: [ScanLine] = []
-        for hole in page.holes.prefix(60) {
+        for hole in holes {
             guard let strip = enlarged(image, hole),
                   let found = try? self.lines(in: strip.image, japanese: japanese, correction: correction) else { continue }
             for line in found where !line.stacked {
@@ -169,6 +182,8 @@ enum ScanReader {
                                    width: t.box.width / strip.scale, height: t.box.height / strip.scale)
                     // 端に写り込んだ上下の行と、すでに読めている文字は使わない
                     guard abs(t.box.midY - strip.area.midY) < strip.area.height * 0.3,
+                          // 切り口にかかった数字は、けたが欠けているかもしれない
+                          t.box.minX > strip.area.minX + 3, t.box.maxX < strip.area.maxX - 3,
                           !known.contains(where: { k in
                               let shared = k.intersection(t.box)
                               return !shared.isNull && shared.width * shared.height > 0.3 * min(k.width * k.height, t.box.width * t.box.height)
@@ -178,7 +193,7 @@ enum ScanReader {
                 if !tokens.isEmpty { added.append(ScanLine(tokens: tokens, angle: line.angle)) }
             }
         }
-        return added.isEmpty ? page : parser.parse(lines + added)
+        return added
     }
 
     private static func enlarged(_ image: CGImage, _ rect: CGRect) -> (image: CGImage, area: CGRect, scale: CGFloat)? {
@@ -343,7 +358,7 @@ struct CargoSheetParser {
         + "|\\d{1,2}\\s*月\\s*\\d{1,2}\\s*日|(?<![\\d/])\\d{1,2}/\\d{1,2}(?:/\\d{1,2})?(?![\\d/])"
         + "|\\d+(?:\\.\\d+)?\\s*(?:m3|cbm|才(?!\\p{L}))")
     private static let total = Rx("^\\s*(?:合\\s*計|総\\s*計|小\\s*計|総合計|計(?!\\p{L})|sub\\s*total|total|grand)")
-    private static let pageUnit = Rx("(?:単\\s*位|units?)\\s*[:=]?\\s*\\(?\\s*(" + lengthUnit + ")")
+    private static let pageUnit = Rx("(?:単\\s*位|units?)\\s*[:=]?\\s*\\(?\\s*(c\\s?m|m\\s?m|" + lengthUnit + ")")
     private static let leadingNumber = Rx("^\\s*(?:no\\.?\\s*\\d{1,3}(?=\\s)|\\d{1,3}\\s*[.):、](?!\\d)|[・•●○◯■□◆◇★☆※\\-*]+)\\s*")
     private static let leadingIndex = Rx("^\\s*\\d{1,3}\\s+(?=\\p{L})")
     private static let ditto = Rx("^\\s*(?:〃|々|同上|同じ|\"|''|′′|ditto)\\s*$")
@@ -1024,6 +1039,11 @@ struct CargoSheetParser {
             }
         }
         P.removeRowNumbers(&page.records)
+        // 20mを超える荷物はないので、「m」は「cm」などの読み違い。単位は数字の大きさから推測し直す
+        for i in page.records.indices where page.records[i].lengthUnit == .m {
+            let r = page.records[i]
+            if [r.length, r.width, r.height].contains(where: { ($0 ?? 0) > 20 }) { page.records[i].lengthUnit = nil }
+        }
         // 円柱は直径と高さだけを使う
         for i in page.records.indices where page.records[i].cylinder { page.records[i].width = nil }
         return page
