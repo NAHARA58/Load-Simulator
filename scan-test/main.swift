@@ -93,8 +93,10 @@ for path in CommandLine.arguments.dropFirst() {
           let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
     print("== \((path as NSString).lastPathComponent)")
     let photo = path.contains("/p")
+    let began = Date()
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
+    print("  時間 \(Int(Date().timeIntervalSince(began) * 1000))ms")
     if photo {
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height) 傾き \(try ScanReader.read(image).angle)")
         let raw = try ScanReader.read(image)

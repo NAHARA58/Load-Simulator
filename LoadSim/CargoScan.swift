@@ -128,24 +128,38 @@ enum ScanReader {
     /// 読み方を変えて2回読み、食い違ったところを「要確認」にする。
     /// 認識の自信の値は、正しく読めていても低く出ることが多く、目印には使えないため
     static func read(_ image: CGImage) throws -> ScanPage {
-        let first = try lines(in: image, japanese: true, correction: false)
-        let hasJapanese = first.contains { $0.tokens.contains { $0.text.range(of: "[\\p{Han}\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil } }
-        var page: ScanPage
-        if hasJapanese {
-            let second = try lines(in: image, japanese: true, correction: true)
-            page = ScanPage.compare(parse(first, in: image, japanese: true, correction: false),
-                                    parse(second, in: image, japanese: true, correction: true))
-        } else {
-            // 英数字だけの紙は、英語として読むほうが正確
-            let second = try lines(in: image, japanese: false, correction: false)
-            page = ScanPage.compare(parse(second, in: image, japanese: false, correction: false),
-                                    parse(first, in: image, japanese: true, correction: false))
+        page(try recognize(image), in: image, filling: true)
+    }
+
+    /// ページ全体を1回読んだ結果
+    private struct Reading {
+        var lines: [ScanLine]
+        var japanese: Bool
+        var correction: Bool
+    }
+
+    private static func recognize(_ image: CGImage) throws -> [Reading] {
+        func reading(_ japanese: Bool, _ correction: Bool) throws -> Reading {
+            Reading(lines: try lines(in: image, japanese: japanese, correction: correction), japanese: japanese, correction: correction)
         }
-        let angles = first.map(\.angle).sorted()
+        let first = try reading(true, false)
+        let hasJapanese = first.lines.contains { $0.tokens.contains { $0.text.range(of: "[\\p{Han}\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil } }
+        // 英数字だけの紙は、英語として読むほうが正確
+        return hasJapanese ? [first, try reading(true, true)] : [try reading(false, false), first]
+    }
+
+    /// filling が true なら、表で抜けた数字を読み直して埋める（時間がかかるので、使う画像が決まってから行う）
+    private static func page(_ readings: [Reading], in image: CGImage, filling: Bool) -> ScanPage {
+        let pages = readings.map { r in
+            filling ? parse(r.lines, in: image, japanese: r.japanese, correction: r.correction) : CargoSheetParser().parse(r.lines)
+        }
+        var page = ScanPage.compare(pages[0], pages[1])
+        let lines = readings[0].lines
+        let angles = lines.map(\.angle).sorted()
         page.angle = angles.isEmpty ? 0 : angles[angles.count / 2]
         if abs(page.angle) < 0.035 {
             // 数字だけの短い文字では傾きが返らないことがあるので、文字どうしの位置からも求める
-            page.angle = atan(CargoSheetParser.tilt(first.filter { !$0.stacked }.flatMap(\.tokens).map(\.box), step: 0.005, count: 72))
+            page.angle = atan(CargoSheetParser.tilt(lines.filter { !$0.stacked }.flatMap(\.tokens).map(\.box), step: 0.005, count: 72))
         }
         return page
     }
@@ -213,17 +227,22 @@ enum ScanReader {
     /// 写真から読むとき。紙の写り方がまちまちなので、向きを直しながら読み、いちばんよく読めたものを使う。
     /// 返す画像は、読み取った位置を切り抜くためのもの
     static func readPhoto(_ image: CGImage) throws -> PhotoPage {
-        var best: PhotoPage = (image, try read(image))
-        func attempt(_ other: CGImage?) {
-            guard let other, let page = try? read(other), !page.records.isEmpty, page.score >= best.page.score else { return }
-            best = (other, page)
+        func attempt(_ image: CGImage) throws -> (image: CGImage, readings: [Reading], page: ScanPage) {
+            let readings = try recognize(image)
+            return (image, readings, page(readings, in: image, filling: false))
+        }
+        var best = try attempt(image)
+        func improve(_ other: CGImage?) {
+            guard let other, let next = try? attempt(other), !next.page.records.isEmpty,
+                  next.page.score >= best.page.score else { return }
+            best = next
         }
         // 文字の並びが傾いていれば水平に直す。横向きや逆さまに撮った写真もここで起こす
         if abs(best.page.angle) > 0.035 {
-            attempt(render(CIImage(cgImage: image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
+            improve(render(CIImage(cgImage: image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
         }
-        attempt(straightened(best.image))
-        return best
+        improve(straightened(best.image))
+        return (best.image, page(best.readings, in: best.image, filling: true))
     }
 
     private static func render(_ image: CIImage) -> CGImage? {
