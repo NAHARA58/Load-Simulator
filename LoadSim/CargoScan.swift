@@ -13,6 +13,8 @@ import Vision
 struct ScanToken {
     var text: String
     var box: CGRect
+    /// 行を切り出して読み直した文字
+    var reread = false
 }
 
 /// Vision が返す1行（表では1マスごとに分かれることが多い）
@@ -162,6 +164,7 @@ enum ScanReader {
             for line in found where !line.stacked {
                 let tokens = line.tokens.compactMap { token -> ScanToken? in
                     var t = token
+                    t.reread = true
                     t.box = CGRect(x: strip.area.minX + t.box.minX / strip.scale, y: strip.area.minY + t.box.minY / strip.scale,
                                    width: t.box.width / strip.scale, height: t.box.height / strip.scale)
                     // 端に写り込んだ上下の行と、すでに読めている文字は使わない
@@ -682,6 +685,7 @@ struct CargoSheetParser {
         if rec.weight != nil, rec.weightUnit == nil { rec.weightUnit = header?.weightUnit }
 
         rec.name = label ?? name(from: row, header: header)
+        if row.tokens.contains(where: \.reread) { rec.check.insert(.size) }
         return rec
     }
 
@@ -1034,7 +1038,10 @@ struct CargoSheetParser {
         guard r.length == nil || r.width == nil || r.height == nil || noCount else { return nil }
         let columns = sides + (noCount ? [quantity!] : [])
         let height = row.tokens.map(\.box.height).sorted()[row.tokens.count / 2]
-        let from = columns.map(\.minX).min()! - height, to = columns.map(\.maxX).max()! + height
+        // 数字は右寄せのことが多く見出しより外へはみ出すので、欄の幅の半分ほど広めに取る
+        let centers = sides.map { ($0.minX + $0.maxX) / 2 }.sorted()
+        let margin = max(height, (centers.last! - centers.first!) / CGFloat(centers.count - 1) * 0.6)
+        let from = columns.map(\.minX).min()! - margin, to = columns.map(\.maxX).max()! + margin
         let middle = last.midY + ((from + to) / 2 - last.midX) * slope
         return CGRect(x: from, y: middle - height * 0.75, width: to - from, height: height * 1.5)
     }
