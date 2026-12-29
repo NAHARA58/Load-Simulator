@@ -11,7 +11,7 @@ struct LoadSimApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if UserDefaults.standard.bool(forKey: "blankDemo") {
+            if UserDefaults.standard.string(forKey: "exportDemo") != nil { ExportDemo() } else if UserDefaults.standard.bool(forKey: "blankDemo") {
                 CargoBlankDemo().tint(Theme.accent).preferredColorScheme(.light)
             } else {
             HomeView()

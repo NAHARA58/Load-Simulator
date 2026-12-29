@@ -414,14 +414,15 @@ enum Fmt {
     }
     /// 荷物1種類の容積。「容積 0.036 m³・計 4.32 m³」
     static func itemVolume(_ each: Double, quantity: Int?) -> String {
-        let unit = DisplayUnits.Quantity.volume
-        func text(_ v: Double) -> String {
-            let n = unit.display(v)
-            return n.formatted(.number.precision(.fractionLength(0...(n < 10 ? 3 : n < 100 ? 2 : 1)))) + " " + unit.symbol
-        }
-        let one = tr("容積 ", "Vol. ") + text(each)
+        let one = tr("容積 ", "Vol. ") + cargoVolume(each)
         guard let quantity else { return one }
-        return one + tr("・計 ", " · total ") + text(each * Double(quantity))
+        return one + tr("・計 ", " · total ") + cargoVolume(each * Double(quantity))
+    }
+    /// 荷物の容積。小さい荷物でも0にならないよう、10未満は小数第3位まで出す
+    static func cargoVolume(_ v: Double) -> String {
+        let unit = DisplayUnits.Quantity.volume
+        let n = unit.display(v)
+        return n.formatted(.number.precision(.fractionLength(0...(n < 10 ? 3 : n < 100 ? 2 : 1)))) + " " + unit.symbol
     }
     static func pct(_ v: Double) -> String { String(format: "%.1f%%", v * 100) }
 }
