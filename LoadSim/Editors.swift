@@ -22,6 +22,12 @@ struct NumberField: View {
     var maxValue: Double = Limits.containerLength
     /// 指定すると −／＋ ボタンが付き、この幅で増減する（押し続けると連続で変わる）
     var step: Double? = nil
+    /// まだ入力されていない（数字の代わりに「未入力」と出す）
+    var blank = false
+
+    private var shown: Binding<Double?> {
+        Binding(get: { blank ? nil : clamped.wrappedValue }, set: { if let v = $0 { clamped.wrappedValue = v } })
+    }
 
     private var clamped: Binding<Double> {
         Binding(get: { unit.display(value) }, set: { input in
@@ -56,7 +62,8 @@ struct NumberField: View {
     }
 
     private func field(width: CGFloat) -> some View {
-        TextField(label, value: clamped, format: .number.precision(.fractionLength(0...(unit.digits))))
+        TextField(label, value: shown, format: .number.precision(.fractionLength(0...(unit.digits))),
+                  prompt: blank ? Text(tr("未入力", "Blank")).foregroundStyle(.orange) : nil)
             .id(unit)
             .keyboardType(.decimalPad)
             .multilineTextAlignment(.trailing)
@@ -641,6 +648,11 @@ struct CargoEditor: View {
     @State private var lengthUnit = InputUnit.length
     @State private var weightUnit = InputUnit.weight
 
+    /// 入力したら「未入力」の印を外す
+    private func filling(_ path: WritableKeyPath<CargoType, Double>, _ blank: CargoType.Blank) -> Binding<Double> {
+        Binding(get: { cargo[keyPath: path] }, set: { cargo[keyPath: path] = $0; cargo.fill(blank) })
+    }
+
     private func unitHeader(_ title: String, _ selection: Binding<InputUnit>) -> some View {
         HStack {
             Text(title)
@@ -664,32 +676,36 @@ struct CargoEditor: View {
                         .pickerStyle(.segmented)
                     }
                     if cargo.packingShape == .box {
-                        NumberField(label: tr("長さ", "Length"), value: $cargo.lengthMM, unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment)
-                        NumberField(label: tr("幅", "Width"), value: $cargo.widthMM, unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment)
+                        NumberField(label: tr("長さ", "Length"), value: filling(\.lengthMM, .length), unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment, blank: cargo.isBlank(.length))
+                        NumberField(label: tr("幅", "Width"), value: filling(\.widthMM, .width), unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment, blank: cargo.isBlank(.width))
                     } else {
                         NumberField(label: tr("直径", "Diameter"), value: Binding(
-                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0 }), unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment)
+                            get: { cargo.lengthMM }, set: { cargo.lengthMM = $0; cargo.widthMM = $0; cargo.fill(.length, .width) }), unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment, blank: cargo.isBlank(.length))
                     }
-                    NumberField(label: tr("高さ", "Height"), value: $cargo.heightMM, unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment)
-                    ScaleButtons(cargo: $cargo)
+                    NumberField(label: tr("高さ", "Height"), value: filling(\.heightMM, .height), unit: lengthUnit, maxValue: Limits.cargoSize, step: lengthUnit.increment, blank: cargo.isBlank(.height))
+                    ScaleButtons(cargo: $cargo).disabled(cargo.sizeBlank)
                 } header: {
                     unitHeader(tr("形と大きさ", "Shape & size"), $lengthUnit)
                 }
                 Section {
-                    NumberField(label: tr("1個の重さ", "Weight each"), value: $cargo.weightKg, unit: weightUnit, minValue: 0, maxValue: Limits.cargoWeight, step: weightUnit.increment)
+                    NumberField(label: tr("1個の重さ", "Weight each"), value: filling(\.weightKg, .weight), unit: weightUnit, minValue: 0, maxValue: Limits.cargoWeight, step: weightUnit.increment, blank: cargo.isBlank(.weight))
                     HStack {
                         Text(tr("個数", "Quantity"))
                         Spacer()
-                        TextField("", value: Binding(get: { cargo.quantity },
-                                                     set: { cargo.quantity = min(Limits.cargoQuantity, max(1, $0)) }),
-                                  format: .number)
+                        TextField("", value: Binding<Int?>(
+                                    get: { cargo.isBlank(.quantity) ? nil : cargo.quantity },
+                                    set: { if let n = $0 { cargo.quantity = min(Limits.cargoQuantity, max(1, n)); cargo.fill(.quantity) } }),
+                                  format: .number,
+                                  prompt: cargo.isBlank(.quantity) ? Text(tr("未入力", "Blank")).foregroundStyle(.orange) : nil)
                             .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
                             .textFieldStyle(.roundedBorder)
                             .modifier(NumericTapArea())
                         FastStepper {
                             cargo.quantity = min(Limits.cargoQuantity, cargo.quantity + 1)
+                            cargo.fill(.quantity)
                         } onDecrement: {
                             cargo.quantity = max(1, cargo.quantity - 1)
+                            cargo.fill(.quantity)
                         }
                     }
                 } header: {

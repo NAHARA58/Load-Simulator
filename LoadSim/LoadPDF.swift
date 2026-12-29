@@ -186,7 +186,7 @@ private struct LoadDocument: FileDocument {
                 return try excelItem(t, n, weight: t.weightKg)
             }
         }
-        var remaining = types.mapValues { $0.quantity }
+        var remaining = types.mapValues { $0.loadableQuantity }
         let details = try units.map { unit -> LoadExcel.Unit in
             let c = unit.container
             var counts: [UUID: Int] = [:]

@@ -12,7 +12,7 @@ struct SavedPlan: Codable, Identifiable {
     var extras: [LoadUnit]? = nil
 
     var insideCount: Int { placed.filter { !$0.outside }.count }
-    var totalCount: Int { cargo.reduce(0) { $0 + $1.quantity } }
+    var totalCount: Int { cargo.reduce(0) { $0 + $1.loadableQuantity } }
 }
 
 /// 保存先：Documents/plans.json
