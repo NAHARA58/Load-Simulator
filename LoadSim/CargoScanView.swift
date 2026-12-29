@@ -64,6 +64,14 @@ struct ScanDraft: Identifiable {
                          heightMM: h, weightKg: 0, quantity: 1, hue: 0, custom: true).unitVolumeM3
     }
 
+    /// 「70 × 140 × — cm・10 kg・3個」
+    var summary: String {
+        func text(_ v: Double?) -> String { v?.formatted(.number.precision(.fractionLength(0...2))) ?? "—" }
+        let size = shape == .box ? [length, width, height].map(text).joined(separator: " × ")
+                                 : "φ" + [length, height].map(text).joined(separator: " × ")
+        return "\(size) \(lengthUnit.symbol)・\(text(weight)) \(weightUnit.symbol)・" + tr("\(text(quantity))個", "×\(text(quantity))")
+    }
+
     func cargo(number: Int, hue: Double) -> CargoType? {
         guard ready, hasContent else { return nil }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -318,6 +326,8 @@ struct ScanReviewView: View {
     @State private var commonUnit: InputUnit
     @State private var askImport = false
     @State private var leaving: Leaving?
+    /// まとめて削除する（「荷物の入力」画面の編集と同じ）
+    @State private var editing = false
 
     private enum Leaving { case close, retake }
 
@@ -340,16 +350,22 @@ struct ScanReviewView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if drafts.isEmpty && skipped.isEmpty { empty } else { list }
+                if drafts.isEmpty && skipped.isEmpty { empty } else if editing { editList } else { list }
             }
             .background(Theme.background)
-            .navigationTitle(tr("読み取り結果の確認", "Check the results"))
+            .navigationTitle(tr("読み取り結果", "Results"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(tr("閉じる", "Close")) { if drafts.isEmpty { dismiss() } else { leaving = .close } }
+                    Button { if drafts.isEmpty { dismiss() } else { leaving = .close } } label: {
+                        Image(systemName: "chevron.backward").fontWeight(.semibold)
+                    }
+                    .accessibilityLabel(tr("閉じる", "Close"))
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if !drafts.isEmpty {
+                        Button(editing ? tr("完了", "Done") : tr("編集", "Edit")) { withAnimation { editing.toggle() } }
+                    }
                     Button(retakeTitle) { if drafts.isEmpty { onRetake() } else { leaving = .retake } }
                 }
             }
@@ -385,6 +401,30 @@ struct ScanReviewView: View {
         } actions: {
             Button(retakeTitle, action: onRetake).buttonStyle(.borderedProminent)
         }
+    }
+
+    /// 1種類を1行に縮めて、続けて削除しやすくした一覧
+    private var editList: some View {
+        List {
+            Section {
+                ForEach(drafts) { draft in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(draft.name.isEmpty ? tr("（名前なし）", "(no name)") : draft.name)
+                            .font(.headline).foregroundStyle(draft.name.isEmpty ? Theme.muted : Theme.ink)
+                        Text(draft.summary).font(.caption).foregroundStyle(Theme.muted)
+                    }
+                    .opacity(draft.include ? 1 : 0.5)
+                }
+                .onDelete { offsets in
+                    drafts.remove(atOffsets: offsets)
+                    if drafts.isEmpty { editing = false }
+                }
+            } footer: {
+                Text(tr("数字や名前を直すときは「完了」を押して、一覧に戻ってください。", "To change names or numbers, tap Done and go back to the list."))
+            }
+        }
+        .themedList()
+        .environment(\.editMode, .constant(.active))
     }
 
     private var list: some View {
@@ -607,11 +647,11 @@ private enum ScanFieldState {
         switch self {
         case .normal: return Theme.line
         case .check: return .orange
-        case .blank: return Theme.muted
+        case .blank: return Theme.line
         case .invalid: return .red
         }
     }
-    var fill: Color { self == .normal ? .white : color.opacity(0.1) }
+    var fill: Color { self == .normal ? .white : self == .blank ? Theme.muted.opacity(0.08) : color.opacity(0.1) }
 }
 
 private extension View {
@@ -620,7 +660,7 @@ private extension View {
         return padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: 40)
             .background(state.fill, in: shape)
-            .overlay(shape.strokeBorder(state.color, lineWidth: state == .normal ? 1 : 1.5).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(state.color, lineWidth: state == .normal || state == .blank ? 1 : 1.5).allowsHitTesting(false))
     }
 }
 

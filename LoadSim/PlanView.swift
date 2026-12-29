@@ -31,9 +31,10 @@ struct LoadSimApp: App {
 /// 空欄のある読み取り結果 → 作成 → 荷物の入力
 struct CargoBlankDemo: View {
     @StateObject private var store = PlanStore()
+    @StateObject private var pro = ProStore()
     @State private var made = false
     var body: some View {
-        if made { HomeView().environmentObject(store) } else {
+        if made { HomeView().environmentObject(store).environmentObject(pro) } else {
             ScanReviewView(result: result, source: .photos, hasCargo: true, onRetake: {}) { cargo, _ in
                 store.cargo = cargo
                 store.placed = []
@@ -51,7 +52,7 @@ struct CargoBlankDemo: View {
         var out = ScanResult()
         out.guessed = .cm
         out.drafts = [rec("スチール机", 70, 140, 70, nil, nil), rec("ロッカー", 45, 90, nil, nil, 3), rec("金庫", nil, nil, nil, nil, nil),
-                      rec("段ボール", 40, 30, 30, 10, 20), rec("", nil, nil, nil, nil, nil)]
+                      rec("段ボール", 40, 30, 30, 10, 20), rec("消す荷物", 10, 10, 10, nil, 1)]
         return out
     }
 }
