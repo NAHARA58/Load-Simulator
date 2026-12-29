@@ -59,8 +59,6 @@ struct ScanPage {
     var skipped: [CGRect] = []
     /// 読み取れた項目の合計
     fileprivate var score: Int { records.reduce(0) { $0 + $1.filled } }
-    /// 寸法のほかに重さか個数まで読めた荷物がある
-    fileprivate var readable: Bool { records.contains { $0.filled >= 4 } }
     /// 文字の並びの傾き（ラジアン。右下がりが正）
     var angle: CGFloat = 0
 
@@ -132,6 +130,10 @@ enum ScanReader {
         }
         let angles = first.map(\.angle).sorted()
         page.angle = angles.isEmpty ? 0 : angles[angles.count / 2]
+        if abs(page.angle) < 0.035 {
+            // 数字だけの短い文字では傾きが返らないことがあるので、文字どうしの位置からも求める
+            page.angle = atan(CargoSheetParser.tilt(first.flatMap(\.tokens).map(\.box), step: 0.005, count: 72))
+        }
         return page
     }
 
@@ -140,26 +142,16 @@ enum ScanReader {
     /// 写真から読むとき。紙の写り方がまちまちなので、向きを直しながら読み、いちばんよく読めたものを使う。
     /// 返す画像は、読み取った位置を切り抜くためのもの
     static func readPhoto(_ image: CGImage) throws -> PhotoPage {
-        var best = try readStraight(image)
-        // ほとんど読めなければ、横向きや逆さまに撮った写真とみなして回してみる
-        for turn in [CGImagePropertyOrientation.right, .left, .down] where !best.page.readable {
-            guard let turned = render(CIImage(cgImage: image).oriented(turn)), let other = try? readStraight(turned) else { continue }
-            if other.page.score > best.page.score { best = other }
-        }
-        return best
-    }
-
-    private static func readStraight(_ image: CGImage) throws -> PhotoPage {
         var best: PhotoPage = (image, try read(image))
         func attempt(_ other: CGImage?) {
             guard let other, let page = try? read(other), !page.records.isEmpty, page.score >= best.page.score else { return }
             best = (other, page)
         }
-        attempt(straightened(image))
-        // 紙の輪郭が見つからなくても、文字の並びが傾いていれば水平に直す
+        // 文字の並びが傾いていれば水平に直す。横向きや逆さまに撮った写真もここで起こす
         if abs(best.page.angle) > 0.035 {
-            attempt(render(CIImage(cgImage: best.image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
+            attempt(render(CIImage(cgImage: image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
         }
+        attempt(straightened(best.image))
         return best
     }
 
@@ -340,15 +332,16 @@ struct CargoSheetParser {
         return rows.sorted { middle($0) < middle($1) }
     }
 
-    /// 紙の傾き（右へ1進むと下へいくつずれるか）。文字がいちばん横一列にそろう傾きを探す
-    private static func tilt(_ boxes: [CGRect]) -> CGFloat {
+    /// 紙の傾き（右へ1進むと下へいくつずれるか）。文字がいちばん横一列にそろう傾きを探す。
+    /// 初めの値では約0.1度ずつ、左右3度まで
+    static func tilt(_ boxes: [CGRect], step: CGFloat = 0.0018, count: Int = 30) -> CGFloat {
         let sample = boxes.count > 300 ? Array(boxes.prefix(300)) : boxes
         guard sample.count > 3 else { return 0 }
         let height = sample.map(\.height).sorted()[sample.count / 2]
         var best: (slope: CGFloat, score: CGFloat) = (0, -1)
-        for step in -30...30 {
-            let slope = CGFloat(step) * 0.0018   // 約0.1度ずつ、左右3度まで
-            var score = -abs(CGFloat(step)) * 0.01
+        for k in -count...count {
+            let slope = CGFloat(k) * step
+            var score = -abs(CGFloat(k)) * 0.01
             for i in sample.indices {
                 for j in sample.indices where sample[j].minX > sample[i].maxX {
                     let off = abs(sample[j].midY - sample[i].midY - (sample[j].midX - sample[i].midX) * slope) / height
