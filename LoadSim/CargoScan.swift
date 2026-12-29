@@ -48,6 +48,9 @@ struct ScanRecord {
     fileprivate var filled: Int {
         [length, cylinder ? height : width, height, weight, quantity].filter { $0 != nil }.count + (name.isEmpty ? 0 : 1)
     }
+    fileprivate var complete: Bool {
+        length != nil && height != nil && (cylinder || width != nil) && weight != nil && quantity != nil
+    }
     fileprivate func sameSize(_ o: ScanRecord) -> Bool {
         cylinder == o.cylinder && length == o.length && width == o.width && height == o.height && lengthUnit == o.lengthUnit
     }
@@ -57,8 +60,8 @@ struct ScanPage {
     var records: [ScanRecord] = []
     /// 荷物として扱わなかった行（見落としを利用者が確かめられるように残す）
     var skipped: [CGRect] = []
-    /// 読み取れた項目の合計
-    fileprivate var score: Int { records.reduce(0) { $0 + $1.filled } }
+    /// 読み取れた項目の合計。すべてそろった荷物を重く数える
+    fileprivate var score: Int { records.reduce(0) { $0 + $1.filled + ($1.complete ? 4 : 0) } }
     /// 文字の並びの傾き（ラジアン。右下がりが正）
     var angle: CGFloat = 0
 
@@ -155,7 +158,7 @@ enum ScanReader {
         return best
     }
 
-    private static func render(_ image: CIImage) -> CGImage? {
+    static func render(_ image: CIImage) -> CGImage? {
         guard !image.extent.isInfinite, image.extent.width > 50, image.extent.height > 50 else { return nil }
         // 回してできた余白は白で埋める
         let area = image.extent.integral
@@ -611,6 +614,12 @@ struct CargoSheetParser {
         if doubled, items.count == columns.count, !columns.contains(where: { $0.kind == .size }) {
             for i in items.indices { items[i].column = columns[i] }
             rec.check.formUnion([.size, .weight, .quantity])
+        } else if doubled {
+            // 見出しの「幅」などを1つだけ読み落としていれば、数字の並びから補う
+            if let full = P.withMissingSide(columns), items.count == full.count {
+                for i in items.indices { items[i].column = full[i] }
+            }
+            rec.check.formUnion([.size, .weight, .quantity])
         }
         var inSize: [Item] = []
         for item in items {
@@ -635,6 +644,21 @@ struct CargoSheetParser {
             P.setSize(&rec, inSize.prefix(3).map { Optional($0.value) }, units: inSize.prefix(3).map(\.unit))
             rec.check.insert(.size)
         }
+    }
+
+    /// 長さ・幅・高さの見出しのうち1つだけが欠けているとき、あるはずの場所に足す
+    private static func withMissingSide(_ columns: [Column]) -> [Column]? {
+        func place(_ k: Kind) -> Int? { columns.firstIndex { $0.kind == k } }
+        let at: Int, kind: Kind
+        switch (place(.length), place(.width), place(.height)) {
+        case (nil, let w?, let h?) where w < h: (at, kind) = (w, .length)
+        case (let l?, nil, let h?) where l < h: (at, kind) = (l + 1, .width)
+        case (let l?, let w?, nil) where l < w: (at, kind) = (w + 1, .height)
+        default: return nil
+        }
+        var full = columns
+        full.insert(Column(kind: kind, minX: 0, maxX: 0), at: at)
+        return full
     }
 
     /// 見出しも単位もないとき：寸法3つ、個数、重さの順とみなす
