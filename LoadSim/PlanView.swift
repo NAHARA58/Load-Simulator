@@ -416,6 +416,9 @@ private struct CargoListView: View {
                         Text(t.displayName).font(.headline).foregroundStyle(Theme.ink)
                         Text("\(t.sizeText)・\(Fmt.kg(t.weightKg))")
                             .font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.itemVolume(t.unitVolumeM3, quantity: t.quantity))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.75)
                     }
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
