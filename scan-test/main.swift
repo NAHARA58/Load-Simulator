@@ -95,6 +95,14 @@ for path in CommandLine.arguments.dropFirst() {
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
     if photo {
+        if path.contains("p6") {
+            for (n, img) in [("元", image), ("直", read.0)] { for fix in [false, true] {
+                print("  ## \(n) 修正\(fix)")
+                for l in try ScanReader.lines(in: img, japanese: true, correction: fix).sorted(by: { $0.tokens[0].box.midY < $1.tokens[0].box.midY }) {
+                    print("   " + l.tokens.map { "[\($0.text)] \(Int($0.box.minX))-\(Int($0.box.maxX)),\(Int($0.box.midY))h\(Int($0.box.height))" }.joined(separator: " "))
+                }
+            } }
+        }
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height) 傾き \(try ScanReader.read(image).angle)")
         for r in try ScanReader.read(image).records { print("  補正なし: \(line(r))") }
     }
