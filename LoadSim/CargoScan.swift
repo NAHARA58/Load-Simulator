@@ -77,6 +77,8 @@ struct ScanPage {
     }
     /// 文字の並びの傾き（ラジアン。右下がりが正）
     var angle: CGFloat = 0
+    /// 行ごとの傾きのばらつき。紙でないものを紙と間違えて補正すると大きくなる
+    fileprivate var warp: CGFloat = 0
 
     /// 同じ紙を2回読んだ結果を突き合わせる。よく読めているほうを使い、違うところに印を付ける
     static func compare(_ a: ScanPage, _ b: ScanPage) -> ScanPage {
@@ -167,6 +169,11 @@ enum ScanReader {
         let lines = readings[0].lines
         let angles = lines.map(\.angle).sorted()
         page.angle = angles.isEmpty ? 0 : angles[angles.count / 2]
+        let long = lines.filter { l in
+            let box = l.tokens.reduce(CGRect.null) { $0.union($1.box) }
+            return box.width > box.height * 4
+        }.map(\.angle).sorted()
+        if long.count >= 8 { page.warp = long[long.count * 9 / 10] - long[long.count / 10] }
         if abs(page.angle) < 0.035 {
             // 数字だけの短い文字では傾きが返らないことがあるので、文字どうしの位置からも求める
             page.angle = atan(CargoSheetParser.tilt(lines.filter { !$0.stacked }.flatMap(\.tokens).map(\.box), step: 0.005, count: 72))
@@ -292,7 +299,7 @@ enum ScanReader {
         var best = try attempt(image)
         func improve(_ other: CGImage?) {
             guard let other, let next = try? attempt(other), !next.page.records.isEmpty,
-                  next.page.score >= best.page.score else { return }
+                  next.page.score >= best.page.score, next.page.warp < best.page.warp + 0.02 else { return }
             best = next
         }
         // 文字の並びが傾いていれば水平に直す。横向きや逆さまに撮った写真もここで起こす
@@ -420,6 +427,8 @@ struct CargoSheetParser {
         var tally = false
         /// 見出しのない表で、文字の並びから欄を決めたもの
         var inferred = false
+        /// 欄の場所を、見出しではなく中身の文字の並びから決めたもの
+        var laned = false
 
         /// 数字の並びから補った長さ・幅・高さの欄を、次の行からの見出しとして使う
         mutating func adopt(_ sides: [Column]) {
@@ -440,6 +449,8 @@ struct CargoSheetParser {
     private static let size2 = Rx("(?<![\\d.×])" + part + "\\s*×\\s*" + part + notOther)
     private static let round = Rx("(?:(?:φ|直径|(?<!直)径|diameter|dia\\.?)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?|(?<![\\d.])" + number + "\\s*(" + lengthUnit + ")?\\s*φ)"
         + "(?:[\\s×、,/]*(?:H|高さ|高|長さ|L)?\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther + ")?")
+    /// 「250×H600」のように、高さの前に数字が1つだけあるもの。直径の「φ」が抜けたか、「6250」のように数字に読まれている
+    private static let lostRound = Rx("(?<![\\p{L}\\d.×])(?<!×\\s)" + number + "\\s*(" + lengthUnit + ")?\\s*×\\s*H\\s*" + number + "\\s*(" + lengthUnit + ")?")
     private static let labelLength = Rx("(?:長さ|長|縦|たて|タテ|奥行き?|length|(?<![a-z\\d])[LD])\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
     private static let labelWidth = Rx("(?:幅|巾|横|よこ|ヨコ|width|(?<![a-z\\d])W)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
     private static let labelHeight = Rx("(?:高さ|高|厚さ|厚み|height|(?<![a-z\\d])H)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
@@ -465,7 +476,7 @@ struct CargoSheetParser {
     /// 表の下の注意書き
     private static let note = Rx("^\\s*(?:※|注\\s*[)\\d:])")
     private static let ditto = Rx("^\\s*(?:〃|々|同上|同じ|\"|''|′′|ditto)\\s*$")
-    private static let roundWords = Rx("ドラム|円柱|円筒|ロール|パイプ|ペール|丸缶|drum|cylinder|roll(?![a-z])|pipe|pail")
+    private static let roundWords = Rx("ドラム|円柱|円筒|円卓|円形|丸テーブル|丸椅子|丸イス|丸いす|ロール|パイプ|ペール|丸缶|drum|cylinder|roll(?![a-z])|pipe|pail")
     private static let leftoverLabels = Rx("(?<![\\d\\p{L}])(?:品名|品目|名称|名前|荷物名?|商品名?|貨物|寸法|サイズ|大きさ|重量|重さ|単重|総重量|数量|個数|直径|長さ|幅|高さ|size|dimensions?|weight|qty\\.?|quantity|約|各)\\s*[:=]?(?=\\s|$|[:=])|(?:品名|item|name|description)\\s*[:=]\\s*")
     private static let headerUnit = Rx("(?:^|[(\\[/\\s:]|[\\p{Han}\\p{Hiragana}\\p{Katakana}])(mm|cm|m|in|ft|kg|t|g|lbs?|oz)\\s*[)\\]]?$")
 
@@ -473,7 +484,7 @@ struct CargoSheetParser {
 
     private static let kinds: [(Kind, Rx)] = [
         (.totalWeight, Rx("総重量|合計重量|重量計|計重量|total\\s*w")),
-        (.other, Rx("^no\\.?$|番号|記号|場所|配置|設置|部屋|部署|室名|フロア|搬入|搬出|移動先|有無|備考|メモ|remark|note|容積|体積|才数|m3|cbm|入数|金額|単価|price|届|行先|コード|code")),
+        (.other, Rx("^no\\.?$|番号|記号|場所|配置|設置|部屋|部署|室名|フロア|^階$|分類|判定|メーカー|型番|型式|規格|特記|移転先|移転元|所在|写真|搬入|搬出|移動先|有無|備考|メモ|remark|note|容積|体積|才数|m3|cbm|入数|金額|単価|price|届|行先|コード|code")),
         (.size, Rx("寸法|外寸|内寸|サイズ|大きさ|size|dimension|(?:縦|長|L|W|H|高|幅|横|D|奥).{0,4}[×x*・/].{0,4}(?:縦|長|L|W|H|高|幅|横|D|奥)")),
         (.weight, Rx("重量|重さ|単重|質量|weight|^wt|^g\\.?w|^\\(?(?:単位\\s*[:.]?\\s*)?kg\\)?$")),
         (.quantity, Rx("数量|個数|員数|本数|枚数|箱数|ケース数|qty|quantity|pcs|^数$|^count$")),
@@ -489,14 +500,14 @@ struct CargoSheetParser {
     /// 傾いた手書きでもつながるように、行の右端の文字と高さを比べながら右へつなぐ
     static func rows(_ lines: [ScanLine]) -> [[ScanToken]] {
         var rows: [[ScanToken]] = []
-        let slope = tilt(of: lines)
+        let slopeAt = slopes(of: lines)
         for line in lines.sorted(by: { $0.tokens[0].box.minX < $1.tokens[0].box.minX }) {
             let head = line.tokens[0].box
             var best: (index: Int, overlap: CGFloat)?
             for (i, row) in rows.enumerated() {
                 guard let last = row.last?.box, last.midX < head.midX else { continue }
                 // 間の欄が空いている表でも、紙の傾きの分だけ高さを直して比べる
-                let shift = (head.midX - last.midX) * slope
+                let shift = (head.midX - last.midX) * slopeAt((head.midY + last.midY) / 2)
                 let shared = min(last.maxY + shift, head.maxY) - max(last.minY + shift, head.minY)
                 let overlap = shared / max(min(last.height, head.height), 1)
                 if overlap > 0.45, overlap > (best?.overlap ?? 0) { best = (i, overlap) }
@@ -504,9 +515,37 @@ struct CargoSheetParser {
             if let best { rows[best.index] += line.tokens } else { rows.append(line.tokens) }
         }
         func middle(_ row: [ScanToken]) -> CGFloat {
-            row.reduce(0) { $0 + $1.box.midY - $1.box.midX * slope } / CGFloat(row.count)
+            row.reduce(0) { $0 + $1.box.midY - $1.box.midX * slopeAt($1.box.midY) } / CGFloat(row.count)
         }
         return rows.sorted { middle($0) < middle($1) }
+    }
+
+    /// 斜めから撮った写真では、上のほうの行と下のほうの行で傾きが違う。上半分と下半分で別に測り、間をなめらかにつなぐ
+    private static func slopes(of lines: [ScanLine]) -> (CGFloat) -> CGFloat {
+        let whole = tilt(of: lines)
+        let middles = lines.map { $0.tokens[0].box.midY }.sorted()
+        guard lines.count >= 40 else { return { _ in whole } }
+        let middle = middles[middles.count / 2]
+        let upper = lines.filter { $0.tokens[0].box.midY < middle }, lower = lines.filter { $0.tokens[0].box.midY >= middle }
+        // 文字そのものの傾きにも同じ違いが出ているときだけ使う
+        func angle(_ part: [ScanLine]) -> CGFloat? {
+            let long = part.filter { l in
+                let box = l.tokens.reduce(CGRect.null) { $0.union($1.box) }
+                return box.width > box.height * 4
+            }.map(\.angle).sorted()
+            return long.count >= 4 ? long[long.count / 2] : nil
+        }
+        guard let a = angle(upper), let b = angle(lower), abs(a - b) > 0.008, abs(a) < 0.2, abs(b) < 0.2 else { return { _ in whole } }
+        func near(_ part: [ScanLine], _ angle: CGFloat) -> CGFloat {
+            // 文字の傾きの近くだけを探す
+            let boxes = part.flatMap(\.tokens).map(\.box)
+            let flat = boxes.map { $0.offsetBy(dx: 0, dy: -$0.midX * tan(angle)) }
+            return tan(angle) + tilt(flat, count: 12, near: 0)
+        }
+        let s = (near(upper, a), near(lower, b))
+        let y = (middles[middles.count / 4], middles[middles.count * 3 / 4])
+        guard y.1 > y.0 else { return { _ in whole } }
+        return { s.0 + (s.1 - s.0) * ($0 - y.0) / (y.1 - y.0) }
     }
 
     private static func tilt(of lines: [ScanLine]) -> CGFloat {
@@ -567,6 +606,8 @@ struct CargoSheetParser {
         for m in Rx("(?<=\\d)[lI](?=\\d)|(?<![a-z\\d])[lI](?=0)").all(s as String) { s.replaceCharacters(in: m.range, with: "1") }
         let times = Rx("\\d\\s*(?:" + lengthUnit + "|φ|[LWDH])?\\s*([x*×✕✖╳⨯✗✘хХメ〆乂+])(?=\\s*[φLWDH]?\\s*\\d)")
         for m in times.all(s as String) { s.replaceCharacters(in: m.range(at: 1), with: "×") }
+        // 「W800・D800・H700」「φ250・H600」の区切り
+        for m in Rx("(?<=\\d)\\s?([・·•･])(?=\\s?[LWDHφ]\\s?\\d)").all(s as String) { s.replaceCharacters(in: m.range(at: 1), with: "×") }
         // 手書きの「φ」は「中」や「$」と読まれることがある
         for m in Rx("[中$¢](?=\\s?\\d+(?:\\.\\d+)?\\s*×)").all(s as String) { s.replaceCharacters(in: m.range, with: "φ") }
         return s as String
@@ -639,6 +680,9 @@ struct CargoSheetParser {
         let box = token.box
         let found = column(at: (box.minX, box.maxX), in: header)
         if found?.kind == .name, !token.text.contains(where: \.isLetter), strays((box.minX, box.maxX), in: header) { return nil }
+        // 欄の場所が文字の並びから分かっている表では、ほかの欄に重なる文字や、品名より左の文字を品名にしない
+        if header.laned, let found, found.kind != .name, let name = header.columns.first(where: { $0.kind == .name }),
+           (box.maxX > found.minX && box.minX < found.maxX) || box.midX < name.minX { return found }
         guard found?.kind != .name, let name = header.columns.first(where: { $0.kind == .name }),
               token.text.contains(where: \.isLetter), !token.text.hasPrefix("正"),
               let next = header.columns.map(\.minX).filter({ $0 > name.maxX }).min(),
@@ -739,6 +783,13 @@ struct CargoSheetParser {
             let flat = (0..<3).filter { $0 != up }
             P.setSize(&rec, [values[flat[0]], values[flat[1]], values[up]], units: [units[flat[0]], units[flat[1]], units[up]])
             row.erase(m.range)
+        } else if let m = P.lostRound.first(row.text) {
+            rec.cylinder = true
+            rec.check.insert(.size)
+            let height = m.number(3, in: row.text)
+            P.setSize(&rec, [P.withoutMisreadPhi(m.number(1, in: row.text), height: height), nil, height],
+                      units: [P.inputUnit(m.text(2, in: row.text)), nil, P.inputUnit(m.text(4, in: row.text))])
+            row.erase(m.range)
         } else {
             // 「幅400 奥行300」も紙の並び順にそろえる（消す前に位置と書き方を見ておく）
             let lengthAt = P.labelLength.first(row.text), widthAt = P.labelWidth.first(row.text)
@@ -830,7 +881,12 @@ struct CargoSheetParser {
             row.erase(count.range)
         }
 
-        if let m = P.leadingIndex.first(row.text), rec.hasNumbers || header != nil { row.erase(m.range) }
+        if let m = P.leadingIndex.first(row.text), rec.hasNumbers || header != nil {
+            // 表では、個数などの欄にある数字を行番号と間違えない
+            let digits = (row.text as NSString).rangeOfCharacter(from: .decimalDigits, options: [], range: m.range)
+            let kind = P.column(at: row.span(digits), in: header)?.kind
+            if kind == nil || kind == .other || kind == .name { row.erase(m.range) }
+        }
 
         // 単位も見出し語もない数字
         let rest = P.bare.all(row.text)
@@ -943,6 +999,13 @@ struct CargoSheetParser {
             rec.check.formUnion([.size, .weight, .quantity])
         }
         var inSize: [Item] = []
+        for (i, item) in items.enumerated() where header.laned && item.value >= 100 && item.value == item.value.rounded() {
+            // 右のけい線が「1」と読まれて「50」が「501」になったもの。欄の右端からはみ出している
+            guard Int(item.value) % 10 == 1, item.column.kind != .quantity, item.column.kind != .other,
+                  item.span.1 - item.column.maxX > (item.span.1 - item.span.0) * 0.15 else { continue }
+            items[i].value = (item.value / 10).rounded(.down)
+            rec.check.formUnion(item.column.kind == .weight ? [.weight] : [.size])
+        }
         for item in items {
             switch item.column.kind {
             case .name: continue
@@ -1071,7 +1134,7 @@ struct CargoSheetParser {
             text = (text as NSString).replacingCharacters(in: m.range, with: " ")
         }
         text = text.replacingOccurrences(of: "[(\\[]\\s*[)\\]]|[@¥]", with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(of: "(?<=\\s|^)[×x*、,/:;=.\\-~|_]+(?=\\s|$)", with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "(?<=\\s|^)[×x*、,/:;=.・･·•\\-~|_]+(?=\\s|$)", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return text.trimmingCharacters(in: CharacterSet(charactersIn: " 、,・:;/=-~|_"))
     }
@@ -1191,6 +1254,7 @@ struct CargoSheetParser {
         /// その高さの行で使う見出し
         func header(at y: CGFloat) -> Header {
             var h = base
+            h.laned = true
             h.columns = columns.map { c, lane in
                 var c = c
                 if let lane { (c.minX, c.maxX) = lane.span(at: y) }
@@ -1502,6 +1566,7 @@ struct CargoSheetParser {
             defer { if grid == nil { baseTable = table } }
             var guessed: [Column]?
             var r = read(row, header: table, guessed: &guessed)
+            if CommandLine.arguments.contains("--debug") { print("DBG", grid == nil ? "-" : "G", (table?.columns ?? []).map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " "), "｜", row.tokens.map { "\($0.text)@\(Int($0.box.minX))" }.joined(separator: " ")) }
             if let guessed {
                 // 2行続けて同じ場所なら確かなので、空欄のある行でも位置で決められるように見出しに加える
                 if let last = candidate, last.count == guessed.count, zip(last, guessed).allSatisfy({
