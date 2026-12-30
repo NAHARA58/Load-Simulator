@@ -632,11 +632,19 @@ struct CargoSheetParser {
     private static func column(of token: ScanToken, in header: Header) -> Column? {
         let box = token.box
         let found = column(at: (box.minX, box.maxX), in: header)
+        if found?.kind == .name, !token.text.contains(where: \.isLetter), strays((box.minX, box.maxX), in: header) { return nil }
         guard found?.kind != .name, let name = header.columns.first(where: { $0.kind == .name }),
               token.text.contains(where: \.isLetter), !token.text.hasPrefix("正"),
               let next = header.columns.map(\.minX).filter({ $0 > name.maxX }).min(),
               box.minX < next - box.width * 0.4 else { return found }
         return name
+    }
+
+    /// 長さ・幅・高さの見出しが欠けた表で、品名の見出しより右に離れた数字。欠けた欄の寸法かもしれないので、品名には入れない
+    private static func strays(_ span: (CGFloat, CGFloat), in header: Header) -> Bool {
+        guard let name = header.columns.first(where: { $0.kind == .name }),
+              (1...2).contains(header.columns.filter({ [.length, .width, .height].contains($0.kind) }).count) else { return false }
+        return span.0 > name.maxX
     }
 
     private static func column(at span: (CGFloat, CGFloat), in header: Header?) -> Column? {
@@ -890,7 +898,7 @@ struct CargoSheetParser {
         }
         // 同じ欄に重なったときは、数字の数と欄の数が合えば左から順に当てる
         let columns = header.columns.filter { $0.kind != .name }.sorted { $0.minX < $1.minX }
-        items.removeAll { $0.column.kind == .name }
+        items.removeAll { $0.column.kind == .name && !P.strays($0.span, in: header) }
         // No.の欄の真下にある数字は行番号
         if let name = header.columns.first(where: { $0.kind == .name }) {
             items.removeAll { $0.column.kind == .other && $0.column.maxX < name.minX && $0.span.0 < $0.column.maxX && $0.span.1 > $0.column.minX }
