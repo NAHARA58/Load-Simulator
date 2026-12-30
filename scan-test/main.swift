@@ -111,7 +111,7 @@ func dump(_ image: CGImage) throws {
         print("   " + (l.stacked ? "縦 " : "") + l.tokens.map { "[\($0.text)]\(Int($0.box.minX))-\(Int($0.box.maxX)),\(Int($0.box.midY))" }.joined(separator: " "))
     }
 }
-for path in CommandLine.arguments.dropFirst() {
+for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
     print("== \((path as NSString).lastPathComponent)")

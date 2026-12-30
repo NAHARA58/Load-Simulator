@@ -1174,6 +1174,7 @@ struct CargoSheetParser {
             }
             table = table.map { P.named($0, below: headerBottom, in: lines) }
             var r = read(row, header: table)
+            if CommandLine.arguments.contains("--debug") { print("DBG", (table?.columns ?? []).map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " "), "｜", row.tokens.map { "\($0.text)@\(Int($0.box.minX))" }.joined(separator: " ")) }
             if r.hasNumbers { headerOpen = false }
             // 「【1階】事務室」のような部屋や区分の見出しは、荷物にしない
             let title = !r.hasNumbers && P.sectionTitle.hits(row.text)
