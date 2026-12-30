@@ -1238,9 +1238,15 @@ struct CargoSheetParser {
     private struct Lane {
         var number: Bool
         var cells: [(box: CGRect, text: String)]
+        /// 中央ぞろえなどで書き始めがそろっていない列
+        var ragged = false
 
         /// その高さでの左右の端
         func span(at y: CGFloat) -> (CGFloat, CGFloat) {
+            if ragged {
+                let lefts = cells.map(\.box.minX).sorted(), rights = cells.map(\.box.maxX).sorted()
+                return (lefts[lefts.count / 10], rights[rights.count * 9 / 10])
+            }
             func value(_ x: (CGRect) -> CGFloat) -> CGFloat {
                 var points = cells.map { (y: $0.box.midY, x: x($0.box)) }
                 let middle = points.map(\.x).sorted()[points.count / 2]
@@ -1352,7 +1358,7 @@ struct CargoSheetParser {
                 let text = (row.text as NSString).substring(with: range)
                 guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
                 let number = Rx("^\\d+(?:\\.\\d+)?$").hits(text)
-                if !number, let last = cells.last, !last.number, t.box.minX - last.box.maxX < height {
+                if !number, let last = cells.last, !last.number, t.box.minX - last.box.maxX < height * 0.5 {
                     cells[cells.count - 1] = (last.box.union(t.box), last.text + " " + text, false)
                 } else {
                     cells.append((t.box, text, number))
@@ -1379,6 +1385,22 @@ struct CargoSheetParser {
             }
         }
         guard used >= 3 else { return [] }
+        // 中央ぞろえの列は、長い言葉と短い言葉が別の列に分かれるので、重なっていて同じ行に出てこないものをまとめる
+        var i = 0
+        while i < lanes.count {
+            var j = i + 1
+            while j < lanes.count {
+                let a = lanes[i], b = lanes[j]
+                let p = a.span(at: b.cells[0].box.midY), q = b.span(at: b.cells[0].box.midY)
+                let together = b.cells.contains { c in a.cells.contains { abs($0.box.midY - c.box.midY) < height * 0.5 } }
+                if !a.number, !b.number, !together, min(p.1, q.1) - max(p.0, q.0) > 0.6 * min(p.1 - p.0, q.1 - q.0) {
+                    lanes[i].cells = (a.cells + b.cells).sorted { $0.box.midY < $1.box.midY }
+                    lanes[i].ragged = true
+                    lanes.remove(at: j)
+                } else { j += 1 }
+            }
+            i += 1
+        }
         let need = max(2, Int((Double(used) * 0.25).rounded(.up)))
         return lanes.filter { $0.cells.count >= need }
     }
@@ -1628,7 +1650,6 @@ struct CargoSheetParser {
             defer { if grid == nil { baseTable = table } }
             var guessed: [Column]?
             var r = read(row, header: table, guessed: &guessed)
-            if CommandLine.arguments.contains("--debug") { print("DBG", grid == nil ? "-" : "G", (table?.columns ?? []).map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " "), "｜", row.tokens.map { "\($0.text)@\(Int($0.box.minX))" }.joined(separator: " ")) }
             if let guessed {
                 // 2行続けて同じ場所なら確かなので、空欄のある行でも位置で決められるように見出しに加える
                 if let last = candidate, last.count == guessed.count, zip(last, guessed).allSatisfy({
