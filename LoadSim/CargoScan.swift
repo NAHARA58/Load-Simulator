@@ -154,9 +154,15 @@ enum ScanReader {
 
     /// filling が true なら、表で抜けた数字を読み直して埋める（時間がかかるので、使う画像が決まってから行う）
     private static func page(_ readings: [Reading], in image: CGImage, filling: Bool) -> ScanPage {
-        // 読み直しは1回だけ行い、2つの結果の両方で使う（読み直した数字には必ず「要確認」が付く）
-        let added = filling ? missingLines(readings[0], in: image) : []
-        let pages = readings.map { CargoSheetParser().parse($0.lines + unseen(added, in: $0.lines)) }
+        // 読み直しは1回だけ行い、2つの結果の両方で使う（読み直した文字には必ず「要確認」が付く）
+        var readings = readings
+        var added: [ScanLine] = []
+        if filling {
+            let parts = partLines(readings[0], in: image)
+            for i in readings.indices { readings[i].lines = blend(parts, into: readings[i].lines) }
+            added = missingLines(readings[0], in: image)
+        }
+        let pages = readings.map { CargoSheetParser().parse(blend(added, into: $0.lines)) }
         var page = ScanPage.compare(pages[0], pages[1])
         let lines = readings[0].lines
         let angles = lines.map(\.angle).sorted()
@@ -166,6 +172,44 @@ enum ScanReader {
             page.angle = atan(CargoSheetParser.tilt(lines.filter { !$0.stacked }.flatMap(\.tokens).map(\.box), step: 0.005, count: 72))
         }
         return page
+    }
+
+    /// 小さな数字はページ全体では読み飛ばされやすい。抜けた項目があれば、ページを分けて大きくしてから読む
+    private static func partLines(_ reading: Reading, in image: CGImage) -> [ScanLine] {
+        let page = CargoSheetParser().parse(reading.lines)
+        guard page.records.isEmpty || page.records.contains(where: { !$0.sized || $0.quantity == nil }) else { return [] }
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let across = 2, down = w > h ? 2 : 3
+        let width = w / (CGFloat(across) - 0.15 * CGFloat(across - 1)), height = h / (CGFloat(down) - 0.15 * CGFloat(down - 1))
+        var found: [ScanLine] = []
+        for y in 0..<down {
+            for x in 0..<across {
+                let part = CGRect(x: CGFloat(x) * width * 0.85, y: CGFloat(y) * height * 0.85, width: width, height: height)
+                guard let strip = enlarged(image, part) else { continue }
+                // 切り口にかかった文字は使わない（ページの端は切り口ではない）
+                let inside = CGRect(x: x == 0 ? -1 : strip.area.minX + 4, y: y == 0 ? -1 : strip.area.minY + 4, width: 0, height: 0)
+                    .union(CGRect(x: x == across - 1 ? w + 1 : strip.area.maxX - 4, y: y == down - 1 ? h + 1 : strip.area.maxY - 4, width: 0, height: 0))
+                found += unseen(relocated(strip, reading) { inside.contains($0) }, in: found)
+            }
+        }
+        return found
+    }
+
+    /// 読み直した文字を足す。数字が「1SUU」のような並びに読まれていた場所は、読み直した数字に置き換える
+    private static func blend(_ found: [ScanLine], into lines: [ScanLine]) -> [ScanLine] {
+        let numbers = found.flatMap(\.tokens).filter { $0.text.range(of: "^\\d{2,5}$", options: .regularExpression) != nil }
+        let kept = lines.compactMap { line -> ScanLine? in
+            var line = line
+            line.tokens.removeAll { t in
+                guard t.text.count <= 5, t.text.contains(where: \.isLetter) else { return false }
+                return numbers.contains { n in
+                    let shared = n.box.intersection(t.box)
+                    return !shared.isNull && shared.width * shared.height > 0.5 * max(n.box.width * n.box.height, t.box.width * t.box.height)
+                }
+            }
+            return line.tokens.isEmpty ? nil : line
+        }
+        return kept + unseen(found, in: kept)
     }
 
     /// 表で数字が抜けた行は、その行だけを切り出して読み直す。
@@ -201,18 +245,24 @@ enum ScanReader {
     }
 
     private static func reread(_ hole: CGRect, in image: CGImage, _ reading: Reading) -> [ScanLine] {
-        guard let strip = enlarged(image, hole),
-              let found = try? lines(in: strip.image, japanese: reading.japanese, correction: reading.correction) else { return [] }
+        guard let strip = enlarged(image, hole) else { return [] }
+        // 端に写り込んだ上下の行と、切り口にかかってけたが欠けたかもしれない数字は使わない
+        return relocated(strip, reading) { box in
+            abs(box.midY - strip.area.midY) < strip.area.height * 0.3 && box.minX > strip.area.minX + 3 && box.maxX < strip.area.maxX - 3
+        }
+    }
+
+    /// 切り出した画像を読み、文字の位置をもとのページの位置に直す
+    private static func relocated(_ strip: (image: CGImage, area: CGRect, scale: CGFloat), _ reading: Reading,
+                                  where usable: (CGRect) -> Bool) -> [ScanLine] {
+        guard let found = try? lines(in: strip.image, japanese: reading.japanese, correction: reading.correction) else { return [] }
         return found.filter { !$0.stacked }.compactMap { line in
             let tokens = line.tokens.compactMap { token -> ScanToken? in
                 var t = token
                 t.reread = true
                 t.box = CGRect(x: strip.area.minX + t.box.minX / strip.scale, y: strip.area.minY + t.box.minY / strip.scale,
                                width: t.box.width / strip.scale, height: t.box.height / strip.scale)
-                // 端に写り込んだ上下の行と、切り口にかかってけたが欠けたかもしれない数字は使わない
-                guard abs(t.box.midY - strip.area.midY) < strip.area.height * 0.3,
-                      t.box.minX > strip.area.minX + 3, t.box.maxX < strip.area.maxX - 3 else { return nil }
-                return t
+                return usable(t.box) ? t : nil
             }
             return tokens.isEmpty ? nil : ScanLine(tokens: tokens, angle: line.angle)
         }
@@ -421,7 +471,7 @@ struct CargoSheetParser {
         (.height, Rx("高さ|^高|厚さ|厚み|height|^H(?![a-z])")),
         (.width, Rx("幅|巾|^横|よこ|ヨコ|width|^W(?![a-z])")),
         (.length, Rx("長さ|^長$|^縦|たて|タテ|^奥|奥行|length|^[LD](?![a-z])")),
-        (.name, Rx("品名|品目|項目|物品|備品|什器|名称|名前|荷物|商品|品番|内容|貨物|荷姿|item|name|description|cargo|goods|product")),
+        (.name, Rx("品名|品目|項目|物品|備品名?|什器|名称|名前|荷物|商品|品番|内容|貨物|荷姿|item|name|description|cargo|goods|product")),
     ]
 
     // MARK: 行へのまとめ
@@ -761,7 +811,16 @@ struct CargoSheetParser {
         if rec.weight != nil, rec.weightUnit == nil { rec.weightUnit = header?.weightUnit }
 
         rec.name = label ?? name(from: row, header: header)
-        if row.tokens.contains(where: \.reread) { rec.check.insert(.size) }
+        for t in row.tokens where t.reread {
+            guard let header else { rec.check.insert(t.text.contains(where: \.isLetter) ? .name : .size); continue }
+            switch P.column(of: t, in: header)?.kind {
+            case .other: break
+            case .name: rec.check.insert(.name)
+            case .quantity: rec.check.insert(.quantity)
+            case .weight, .totalWeight: rec.check.insert(.weight)
+            default: rec.check.insert(.size)
+            }
+        }
         return rec
     }
 
@@ -996,6 +1055,9 @@ struct CargoSheetParser {
                 }
                 h.columns.append(c)
                 addUnit(words[i], to: k)
+            } else if i + 2 < words.count, words[i...(i + 2)].allSatisfy({ $0.count == 1 }), let k = kind(words[i...(i + 2)].joined()) {
+                h.columns.append(Column(kind: k, minX: box.minX, maxX: row.tokens[i + 2].box.maxX))
+                i += 2
             } else if i + 1 < words.count, let k = kind(words[i] + words[i + 1]) {
                 // 「重 量」のように離れて書かれた見出し
                 var c = Column(kind: k, minX: box.minX, maxX: row.tokens[i + 1].box.maxX)
@@ -1021,6 +1083,21 @@ struct CargoSheetParser {
         return out
     }
 
+    /// 見出しの「品名」だけを読めなかったとき、No.と最初の数字の欄の間に並んだ文字を品名の欄とみなす
+    private static func named(_ header: Header, below y: CGFloat, in lines: [ScanLine]) -> Header {
+        guard !header.columns.contains(where: { $0.kind == .name }),
+              let right = header.columns.filter({ $0.kind != .other }).map(\.minX).min() else { return header }
+        let left = header.columns.filter { $0.kind == .other && $0.maxX < right }.map(\.maxX).max() ?? -.infinity
+        let words = lines.flatMap(\.tokens).filter {
+            $0.box.midY > y && $0.box.midX > left && $0.box.midX < right && $0.box.minX < right
+                && $0.text.contains(where: \.isLetter) && !sectionTitle.hits($0.text)
+        }
+        guard words.count >= 2 else { return header }
+        var h = header
+        h.columns.append(Column(kind: .name, minX: max(left, words.map(\.box.minX).min()!), maxX: min(right - 1, words.map(\.box.maxX).max()!)))
+        return h
+    }
+
     // MARK: ページ全体
 
     func parse(_ source: [ScanLine]) -> ScanPage {
@@ -1034,6 +1111,8 @@ struct CargoSheetParser {
         var headerOpen = false
         /// 「寸法」だけが上の段に離れている見出し
         var upperHeader: Header?
+        /// いちばん最近の見出しの下の端
+        var headerBottom: CGFloat = 0
         var pageUnit: InputUnit?
         var current: ScanRecord?
 
@@ -1054,6 +1133,7 @@ struct CargoSheetParser {
                 if row.text.trimmingCharacters(in: CharacterSet(charactersIn: " ():")).isEmpty { continue }
             }
             if let h = header(from: row) {
+                headerBottom = row.box.maxY
                 let kinds = h.columns.filter { $0.kind != .other }
                 if previousWasHeader || (headerOpen && kinds.count >= 2), let upper = table {
                     previousWasHeader = true
@@ -1086,6 +1166,7 @@ struct CargoSheetParser {
                 page.skipped.append(row.box)
                 continue
             }
+            table = table.map { P.named($0, below: headerBottom, in: lines) }
             var r = read(row, header: table)
             if r.hasNumbers { headerOpen = false }
             // 「【1階】事務室」のような部屋や区分の見出しは、荷物にしない
