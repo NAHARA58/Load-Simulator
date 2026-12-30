@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 一気に入力：表に直接打ち込んで、何種類もの荷物をまとめて作る。四角柱と円柱で表を分ける
+/// まとめて入力：表に直接打ち込んで、何種類もの荷物をまとめて作る。四角柱と円柱で表を分ける
 struct BulkEntryView: View {
     let onCreate: ([CargoType]) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -79,7 +79,7 @@ struct BulkEntryView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
-        .navigationTitle(tr("一気に入力", "Quick entry"))
+        .navigationTitle(tr("まとめて入力", "Quick entry"))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
         .interactiveDismissDisabled(!entries.isEmpty)
