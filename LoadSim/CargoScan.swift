@@ -297,16 +297,16 @@ enum ScanReader {
             return (image, readings, page(readings, in: image, filling: false))
         }
         var best = try attempt(image)
-        func improve(_ other: CGImage?) {
+        func improve(_ other: CGImage?, flattened: Bool = false) {
             guard let other, let next = try? attempt(other), !next.page.records.isEmpty,
-                  next.page.score >= best.page.score, next.page.warp < best.page.warp + 0.02 else { return }
+                  next.page.score >= best.page.score, !flattened || best.page.score == 0 || next.page.warp < best.page.warp + 0.02 else { return }
             best = next
         }
         // 文字の並びが傾いていれば水平に直す。横向きや逆さまに撮った写真もここで起こす
         if abs(best.page.angle) > 0.035 {
             improve(render(CIImage(cgImage: image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
         }
-        improve(straightened(best.image))
+        improve(straightened(best.image), flattened: true)
         return (best.image, page(best.readings, in: best.image, filling: true))
     }
 
@@ -407,6 +407,8 @@ struct CargoSheetParser {
         var saysLength = false
         /// 欄の数字がほとんど5や10の倍数
         var even = false
+        /// 見出しではなく、中身の文字の並びから分かった場所
+        var exact = false
     }
     private static let lengthWord = Rx("長さ|^長|length|^L(?![a-z])")
 
@@ -441,7 +443,7 @@ struct CargoSheetParser {
 
     private static let lengthUnit = "(?:mm|cm|ミリ|センチ|メートル|インチ|inch(?:es)?|in(?![a-z])|ft(?![a-z])|m(?![a-z0-9]))"
     private static let weightUnit = "(?:kg(?![a-wyz])|k\\s?[q9](?![a-z0-9])|キロ(?:グラム)?|トン|ポンド|グラム|lbs?(?![a-z])|oz(?![a-z])|tons?(?![a-z])|t(?![a-z])|k(?![a-z])|g(?![a-z]))"
-    private static let quantityUnit = "(?:個(?!室|人|所|別)|脚|面|コ(?![ァ-ヶー])|ケース|ケ(?![ァ-ヶー])|ヶ|箱|本|缶|袋|枚|台|体|巻|束|梱包|梱|丁|基|セット|パレット|p[ce]s?(?![a-z\\p{L}])|pieces?(?![a-z])|ctns?(?![a-z])|cartons?(?![a-z])|box(?:es)?(?![a-z])|bags?(?![a-z])|drums?(?![a-z])|sets?(?![a-z])|ea(?![a-z])|units?(?![a-z])|c/?s(?![a-z])|p/?l(?![a-z]))"
+    private static let quantityUnit = "(?:個(?!室|人|所|別)|脚|面|コ(?![ァ-ヶー])|ケース|ケ(?![ァ-ヶー])|ヶ|箱|本(?!脚)|缶|袋|枚|台|体|巻|束|梱包|梱|丁|基|セット|パレット|p[ce]s?(?![a-z\\p{L}])|pieces?(?![a-z])|ctns?(?![a-z])|cartons?(?![a-z])|box(?:es)?(?![a-z])|bags?(?![a-z])|drums?(?![a-z])|sets?(?![a-z])|ea(?![a-z])|units?(?![a-z])|c/?s(?![a-z])|p/?l(?![a-z]))"
     private static let number = "(\\d+(?:\\.\\d+)?)(?!\\d|\\.\\d)"
     /// 寸法の最後の数字が、実は重さや個数ではないことを確かめる
     private static let notOther = "(?!\\s*(?:" + weightUnit + "|" + quantityUnit + "))"
@@ -687,7 +689,7 @@ struct CargoSheetParser {
         let found = column(at: (box.minX, box.maxX), in: header)
         if found?.kind == .name, !token.text.contains(where: \.isLetter), strays((box.minX, box.maxX), in: header) { return nil }
         // 欄の場所が文字の並びから分かっている表では、ほかの欄に重なる文字や、品名より左の文字を品名にしない
-        if header.laned, let found, found.kind != .name, let name = header.columns.first(where: { $0.kind == .name }),
+        if header.laned, let found, found.kind != .name, let name = header.columns.first(where: { $0.kind == .name }), name.exact,
            (box.maxX > found.minX && box.minX < found.maxX) || box.midX < name.minX || box.minX > name.maxX + 3 * box.height { return found }
         guard found?.kind != .name, let name = header.columns.first(where: { $0.kind == .name }),
               token.text.contains(where: \.isLetter), !token.text.hasPrefix("正"),
@@ -1273,7 +1275,10 @@ struct CargoSheetParser {
             h.laned = true
             h.columns = columns.map { c, lane in
                 var c = c
-                if let lane { (c.minX, c.maxX) = lane.span(at: y) }
+                if let lane {
+                    (c.minX, c.maxX) = lane.span(at: y)
+                    c.exact = true
+                }
                 return c
             }
             return h
@@ -1283,11 +1288,16 @@ struct CargoSheetParser {
     /// 「1部長室」のように、隣の欄の数字がくっついて読まれた文字を分ける。同じ言葉が何行にも出てくるときだけ
     private static func separated(_ rows: [[ScanToken]]) -> [[ScanToken]] {
         var counts: [String: Int] = [:]
+        var alone: Set<String> = []
+        let unit = Rx("^(?:" + lengthUnit + "|" + weightUnit + "|" + quantityUnit + ")$")
         for t in rows.flatMap({ $0 }) {
-            let s = String(clean(t.text).drop { $0.isNumber })
-            if s.count >= 2, s.allSatisfy(\.isLetter) { counts[s, default: 0] += 1 }
+            let whole = clean(t.text), s = String(whole.drop { $0.isNumber })
+            guard s.count >= 2, s.allSatisfy(\.isLetter), !unit.hits(s) else { continue }
+            counts[s, default: 0] += 1
+            if s == whole { alone.insert(s) }
         }
-        let words = counts.filter { $0.value >= 3 }.keys.sorted { $0.count > $1.count }
+        // 「2階事務室」の「階事務室」のように、数字なしでは一度も出てこない言葉は分けない
+        let words = counts.filter { $0.value >= 3 && alone.contains($0.key) }.keys.sorted { $0.count > $1.count }
         guard !words.isEmpty else { return rows }
         let starts = rows.flatMap { $0 }.map(\.box.minX)
         /// 「企画第一課執務いす」のように、隣の欄の文字とくっついて読まれたもの。分かれ目に、ほかの行の書き始めがそろっていれば分ける
@@ -1435,7 +1445,7 @@ struct CargoSheetParser {
         // 品名とした列の中身が「1F」のような短い決まり文句ばかりで、ほかに中身のある列があれば、そちらを品名とする
         if let i = out.firstIndex(where: { $0?.kind == .name }) {
             func variety(_ i: Int) -> Int { Set(lanes[i].lane.cells.map(\.text)).reduce(0) { $0 + min($1.count, 8) } }
-            if let better = lanes.indices.filter({ !lanes[$0].lane.number && out[$0] == nil }).max(by: { variety($0) < variety($1) }),
+            if let better = lanes.indices.filter({ !lanes[$0].lane.number && (out[$0] == nil || out[$0]?.kind == .other) }).max(by: { variety($0) < variety($1) }),
                variety(better) > 3 * variety(i) {
                 out[better] = out[i]
                 out[i] = column(.other)
@@ -1618,6 +1628,7 @@ struct CargoSheetParser {
             defer { if grid == nil { baseTable = table } }
             var guessed: [Column]?
             var r = read(row, header: table, guessed: &guessed)
+            if CommandLine.arguments.contains("--debug") { print("DBG", grid == nil ? "-" : "G", (table?.columns ?? []).map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " "), "｜", row.tokens.map { "\($0.text)@\(Int($0.box.minX))" }.joined(separator: " ")) }
             if let guessed {
                 // 2行続けて同じ場所なら確かなので、空欄のある行でも位置で決められるように見出しに加える
                 if let last = candidate, last.count == guessed.count, zip(last, guessed).allSatisfy({

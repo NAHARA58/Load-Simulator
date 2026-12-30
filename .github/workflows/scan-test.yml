@@ -16,4 +16,4 @@ jobs:
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)"
           swiftc -O LoadSim/CargoScan.swift LoadSim/DisplayUnits.swift scan-test/main.swift -o scan
-          cd LoadSim/ScanDemo && ls ${{ matrix.part }} | grep -v "${{ matrix.part == 'i_pdf*' && 'zzz' || 'i_pdf' }}" | sed 's#^#./#' | xargs ../../scan
+          cd LoadSim/ScanDemo && ls ${{ matrix.part }} | grep -v "${{ matrix.part == 'i_pdf*' && 'zzz' || 'i_pdf' }}" | sed 's#^#./#' | xargs ../../scan --debug
