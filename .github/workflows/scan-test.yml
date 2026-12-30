@@ -11,4 +11,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)"
-          swiftc -O LoadSim/CargoScan.swift LoadSim/DisplayUnits.swift scan-test/main.swift -o scan && ./scan LoadSim/ScanDemo/i_office.jpg LoadSim/ScanDemo/pa_office.jpg
+          swiftc -O LoadSim/CargoScan.swift LoadSim/DisplayUnits.swift scan-test/main.swift -o scan && ./scan LoadSim/ScanDemo/i_yoyogi.jpg LoadSim/ScanDemo/pb_yoyogi.jpg --debug

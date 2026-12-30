@@ -1204,6 +1204,7 @@ struct CargoSheetParser {
             table = table.map { P.named($0, below: headerBottom, in: lines) }
             var guessed: [Column]?
             var r = read(row, header: table, guessed: &guessed)
+            if CommandLine.arguments.contains("--debug") { print("DBG", (table?.columns ?? []).map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " "), "｜", row.tokens.map { "\($0.text)@\(Int($0.box.minX))" }.joined(separator: " ")) }
             if let guessed {
                 // 2行続けて同じ場所なら確かなので、空欄のある行でも位置で決められるように見出しに加える
                 if let last = candidate, last.count == guessed.count, zip(last, guessed).allSatisfy({
