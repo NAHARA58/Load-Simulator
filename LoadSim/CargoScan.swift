@@ -1474,6 +1474,10 @@ struct CargoSheetParser {
             }
         }
         let nameAt = out.firstIndex { $0?.kind == .name }
+        if CommandLine.arguments.contains("--debug") {
+            print("DBL heads", heads.map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " "))
+            for i in lanes.indices { print("DBL lane", i, lanes[i].lane.number, lanes[i].span, out[i].map { "\($0.kind)" } ?? "nil", Set(lanes[i].lane.cells.map(\.text)).prefix(12)) }
+        }
         // 品名より左の数字は行番号
         if let nameAt { for i in 0..<nameAt where lanes[i].lane.number && out[i] == nil { out[i] = column(.other) } }
 
