@@ -1457,16 +1457,22 @@ struct CargoSheetParser {
         var out: [Column?] = match.map { $0.map { heads[$0] } }
         func column(_ k: Kind) -> Column { Column(kind: k, minX: 0, maxX: 0) }
 
+        /// 品名らしさ。中身の種類の多さと、言葉の長さ（数字や英字は少なめに数える）から決める
+        func variety(_ i: Int) -> Double {
+            let texts = lanes[i].lane.cells.map(\.text)
+            let lengths = texts.map { t in
+                Double(Rx("[\\p{Han}\\p{Hiragana}\\p{Katakana}ー]").all(t).count) + 0.3 * Double(Rx("[a-z]").all(t).count)
+            }.sorted()
+            return Double(Set(texts).count) * min(lengths[lengths.count / 2], 8)
+        }
         // 品名の欄。見出しがなければ、いちばん中身の違う文字の列
         if !heads.contains(where: { $0.kind == .name }) {
-            func variety(_ i: Int) -> Int { Set(lanes[i].lane.cells.map(\.text)).reduce(0) { $0 + min($1.count, 8) } }
             if let i = lanes.indices.filter({ !lanes[$0].lane.number && out[$0] == nil }).max(by: { variety($0) < variety($1) }) {
                 out[i] = column(.name)
             }
         }
         // 品名とした列の中身が「1F」のような短い決まり文句ばかりで、ほかに中身のある列があれば、そちらを品名とする
         if let i = out.firstIndex(where: { $0?.kind == .name }) {
-            func variety(_ i: Int) -> Int { Set(lanes[i].lane.cells.map(\.text)).reduce(0) { $0 + min($1.count, 8) } }
             if let better = lanes.indices.filter({ !lanes[$0].lane.number && (out[$0] == nil || out[$0]?.kind == .other) }).max(by: { variety($0) < variety($1) }),
                variety(better) > 3 * variety(i) {
                 out[better] = out[i]
@@ -1474,10 +1480,6 @@ struct CargoSheetParser {
             }
         }
         let nameAt = out.firstIndex { $0?.kind == .name }
-        if CommandLine.arguments.contains("--debug") {
-            print("DBL heads", heads.map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " "))
-            for i in lanes.indices { print("DBL lane", i, lanes[i].lane.number, lanes[i].span, out[i].map { "\($0.kind)" } ?? "nil", Set(lanes[i].lane.cells.map(\.text)).prefix(12)) }
-        }
         // 品名より左の数字は行番号
         if let nameAt { for i in 0..<nameAt where lanes[i].lane.number && out[i] == nil { out[i] = column(.other) } }
 
