@@ -101,6 +101,8 @@ check("個室F", ["品目¦数量¦幅¦奥行¦高さ¦備考", "ソファ¦1¦
 check("個室G", ["NO.¦品目¦数量¦幅¦奥行¦高さ¦備考", "40¦ソファ¦1¦1800¦800¦750¦赤"], ["ソファ|箱|1800x800x750?|-?|1"])
 check("個室H", ["NO.¦品目¦数量¦幅¦奥行¦高さ¦¦行先NO", "40¦ソファ¦1¦1800¦800¦750¦¦個室1"], ["ソファ|箱|1800x800x750?|-?|1"])
 check("見出しがHだけ読めた表", ["No.¦項目¦¦¦H¦数量¦備考", "1¦机¦37¦25¦3¦40¦室", "2¦棚¦9¦34¦33¦4¦室", "5¦モニタ¦100¦71¦¦1¦室"], ["机|箱|37x25x3?|-?|40", "棚|箱|9x34x33?|-?|4", "モニタ|箱|100x71x-?|-?|1"])
+check("備考に寸法がある表", ["移転対象物品¦数量¦移転先¦備考", "両袖机¦1¦部長室¦W160×D85×H72", "椅子¦12¦部長室¦部長椅子1・折り畳み椅子3", "扇風機¦1¦部長室¦W45×D35×H69", "合言¦14"],
+      ["両袖机|箱|160x85x72?|-?|1", "椅子|箱|-x-x-?|-?|12", "扇風機|箱|45x35x69?|-?|1"])
 check("円柱と中点の区切り", ["消火器ケース¦φ250・H600¦1", "丸テーブル¦61800・H630¦2", "丸テーブル¦φ 1800 ・ H630¦2", "机¦W1800・D900・H700¦8"],
       ["消火器ケース|円|250x-x600?|-?|1", "丸テーブル|円|1800x-x630?|-?|2", "丸テーブル|円|1800x-x630?|-?|2", "机|箱|1800x900x700?|-?|8"])
 check("見出しのない表", ["両袖机¦1¦部長室¦W160×D85×H72", "ロッカー¦2部長室¦¦W60×D45×H180", "椅子¦12¦部長室¦部長椅子1・折り畳み椅子3", "ホワイトボード¦1¦部長室¦W180×H90", "テレビ台(W70×D50×H50)¦1¦部長室¦", "書棚(790×D45×H180)¦3¦部長室¦施工含む", "時計¦1¦部長室¦"],
@@ -128,12 +130,9 @@ for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     let began = Date()
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
-    if path.contains("pdf6") || path.contains("round") { try dump(read.0) }
     print("  時間 \(Int(Date().timeIntervalSince(began) * 1000))ms")
     if photo {
-        print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height) 傾き \(try ScanReader.read(image).angle)")
-        let raw = try ScanReader.read(image)
-        for r in try ScanReader.read(image).records { print("  補正なし: \(line(r))") }
+        print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
     }
     for r in page.records { print(" → \(line(r))  要確認:\(r.check.map { "\($0)" }.sorted())") }
     print("   除外 \(page.skipped.count)行  推測単位 \(CargoSheetParser.guessUnit(page.records, imperial: false).rawValue)")

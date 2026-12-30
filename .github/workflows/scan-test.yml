@@ -7,8 +7,13 @@ permissions:
 jobs:
   all:
     runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["[a-hx]_* i_[mopry]*", "i_pdf*", "p*"]
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)"
-          swiftc -O LoadSim/CargoScan.swift LoadSim/DisplayUnits.swift scan-test/main.swift -o scan && ./scan LoadSim/ScanDemo/i_pdf*.jpg LoadSim/ScanDemo/i_o*.jpg LoadSim/ScanDemo/p9_merged.jpg LoadSim/ScanDemo/p[a-d]_*.jpg --debug
+          swiftc -O LoadSim/CargoScan.swift LoadSim/DisplayUnits.swift scan-test/main.swift -o scan
+          cd LoadSim/ScanDemo && ls ${{ matrix.part }} | grep -v "${{ matrix.part == 'i_pdf*' && 'zzz' || 'i_pdf' }}" | sed 's#^#./#' | xargs ../../scan
