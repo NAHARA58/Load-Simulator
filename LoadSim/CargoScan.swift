@@ -418,6 +418,12 @@ struct CargoSheetParser {
         var weightUnit: InputUnit?
         /// 個数を「正」の字で数えている表
         var tally = false
+
+        /// 数字の並びから補った長さ・幅・高さの欄を、次の行からの見出しとして使う
+        mutating func adopt(_ sides: [Column]) {
+            columns.removeAll { [.length, .width, .height].contains($0.kind) }
+            columns += sides
+        }
     }
 
     private static let lengthUnit = "(?:mm|cm|ミリ|センチ|メートル|インチ|inch(?:es)?|in(?![a-z])|ft(?![a-z])|m(?![a-z0-9]))"
@@ -663,7 +669,8 @@ struct CargoSheetParser {
         if same.count > 2, let v = same[2] { rec.height = v }
     }
 
-    private func read(_ source: Row, header: Header?) -> ScanRecord {
+    /// guessed には、見出しが欠けていたため数字の並びから決めた長さ・幅・高さの欄が入る
+    private func read(_ source: Row, header: Header?, guessed: inout [Column]?) -> ScanRecord {
         var row = source
         var rec = ScanRecord()
         rec.box = row.box
@@ -799,7 +806,7 @@ struct CargoSheetParser {
         // 単位も見出し語もない数字
         let rest = P.bare.all(row.text)
         if let header {
-            placeByColumn(rest, header: header, row: &row, rec: &rec, totalWeight: &totalWeight)
+            placeByColumn(rest, header: header, row: &row, rec: &rec, totalWeight: &totalWeight, guessed: &guessed)
         } else {
             placeByOrder(rest, row: &row, rec: &rec)
         }
@@ -872,7 +879,7 @@ struct CargoSheetParser {
 
     /// 表：見出しの位置に合わせて数字を割り当てる
     private func placeByColumn(_ rest: [NSTextCheckingResult], header: Header, row: inout Row,
-                               rec: inout ScanRecord, totalWeight: inout Double?) {
+                               rec: inout ScanRecord, totalWeight: inout Double?, guessed: inout [Column]?) {
         typealias P = CargoSheetParser
         struct Item { var value: Double; var unit: InputUnit?; var range: NSRange; var span: (CGFloat, CGFloat); var column: Column }
         var items = rest.compactMap { m -> Item? in
@@ -884,12 +891,21 @@ struct CargoSheetParser {
         // 同じ欄に重なったときは、数字の数と欄の数が合えば左から順に当てる
         let columns = header.columns.filter { $0.kind != .name }.sorted { $0.minX < $1.minX }
         items.removeAll { $0.column.kind == .name }
+        // No.の欄の真下にある数字は行番号
+        if let name = header.columns.first(where: { $0.kind == .name }) {
+            items.removeAll { $0.column.kind == .other && $0.column.maxX < name.minX && $0.span.0 < $0.column.maxX && $0.span.1 > $0.column.minX }
+        }
         let doubled = Dictionary(grouping: items.filter { $0.column.kind != .size }, by: { $0.column.minX })
             .values.contains { $0.count > 1 }
         // 見出しの「幅」「奥」などを読み落としていれば、数字の並びから補う
         let spans = items.map(\.span)
         if let filled = P.columnsWithMissingSides(columns, middles: spans.map { ($0.0 + $0.1) / 2 }) {
             for i in items.indices { items[i].column = filled[i] }
+            guessed = items.filter { [.length, .width, .height].contains($0.column.kind) }.map {
+                var c = $0.column
+                (c.minX, c.maxX) = $0.span
+                return c
+            }
             rec.check.formUnion(doubled ? [.size, .weight, .quantity] : [.size])
         } else if doubled {
             if items.count == columns.count, !columns.contains(where: { $0.kind == .size }) {
@@ -1114,6 +1130,8 @@ struct CargoSheetParser {
         let slope = P.tilt(of: lines)
         var page = ScanPage()
         var table: Header?
+        /// 見出しが欠けた表で、前の行から推測した寸法の欄
+        var candidate: [Column]?
         var previousWasHeader = false
         /// 見出しのあと、まだ荷物の行が出てきていない
         var headerOpen = false
@@ -1142,6 +1160,7 @@ struct CargoSheetParser {
             }
             if let h = header(from: row) {
                 headerBottom = row.box.maxY
+                candidate = nil
                 let kinds = h.columns.filter { $0.kind != .other }
                 if previousWasHeader || (headerOpen && kinds.count >= 2), let upper = table {
                     previousWasHeader = true
@@ -1175,7 +1194,15 @@ struct CargoSheetParser {
                 continue
             }
             table = table.map { P.named($0, below: headerBottom, in: lines) }
-            var r = read(row, header: table)
+            var guessed: [Column]?
+            var r = read(row, header: table, guessed: &guessed)
+            if let guessed {
+                // 2行続けて同じ場所なら確かなので、空欄のある行でも位置で決められるように見出しに加える
+                if let last = candidate, last.count == guessed.count, zip(last, guessed).allSatisfy({
+                    $0.kind == $1.kind && min(abs($0.maxX - $1.maxX), abs($0.minX - $1.minX)) < row.tokens[0].box.height
+                }) { table?.adopt(guessed) }
+                candidate = guessed
+            }
             if r.hasNumbers { headerOpen = false }
             // 「【1階】事務室」のような部屋や区分の見出しは、荷物にしない
             let title = !r.hasNumbers && P.sectionTitle.hits(row.text)
