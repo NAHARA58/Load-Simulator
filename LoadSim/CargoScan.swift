@@ -895,6 +895,7 @@ struct CargoSheetParser {
             }
             rec.check.formUnion([.size, .weight, .quantity])
         }
+        if CommandLine.arguments.contains("--debug") { print("DBI", "[\(row.text)]", rest.count, items.map { "\($0.value)→\($0.column.kind)\($0.range)" }) }
         var inSize: [Item] = []
         for item in items {
             switch item.column.kind {
