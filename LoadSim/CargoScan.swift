@@ -874,10 +874,12 @@ struct CargoSheetParser {
     private func placeByColumn(_ rest: [NSTextCheckingResult], header: Header, row: inout Row,
                                rec: inout ScanRecord, totalWeight: inout Double?) {
         typealias P = CargoSheetParser
-        struct Item { var value: Double; var unit: InputUnit?; var range: NSRange; var column: Column }
+        struct Item { var value: Double; var unit: InputUnit?; var range: NSRange; var span: (CGFloat, CGFloat); var column: Column }
         var items = rest.compactMap { m -> Item? in
-            guard let v = m.number(1, in: row.text), let c = P.column(at: row.span(m.range), in: header) else { return nil }
-            return Item(value: v, unit: P.inputUnit(m.text(2, in: row.text)), range: m.range, column: c)
+            // 位置は数字だけで決める（後ろの空白には、先に消した隣の欄の文字の場所が含まれる）
+            let span = row.span(m.range(at: 1))
+            guard let v = m.number(1, in: row.text), let c = P.column(at: span, in: header) else { return nil }
+            return Item(value: v, unit: P.inputUnit(m.text(2, in: row.text)), range: m.range, span: span, column: c)
         }
         // 同じ欄に重なったときは、数字の数と欄の数が合えば左から順に当てる
         let columns = header.columns.filter { $0.kind != .name }.sorted { $0.minX < $1.minX }
@@ -885,7 +887,7 @@ struct CargoSheetParser {
         let doubled = Dictionary(grouping: items.filter { $0.column.kind != .size }, by: { $0.column.minX })
             .values.contains { $0.count > 1 }
         // 見出しの「幅」「奥」などを読み落としていれば、数字の並びから補う
-        let spans = items.map { row.span($0.range) }
+        let spans = items.map(\.span)
         if let filled = P.columnsWithMissingSides(columns, middles: spans.map { ($0.0 + $0.1) / 2 }) {
             for i in items.indices { items[i].column = filled[i] }
             rec.check.formUnion(doubled ? [.size, .weight, .quantity] : [.size])
@@ -895,7 +897,6 @@ struct CargoSheetParser {
             }
             rec.check.formUnion([.size, .weight, .quantity])
         }
-        if CommandLine.arguments.contains("--debug") { print("DBI", "[\(row.text)]", rest.count, items.map { "\($0.value)→\($0.column.kind)\($0.range)" }) }
         var inSize: [Item] = []
         for item in items {
             switch item.column.kind {
@@ -1175,7 +1176,6 @@ struct CargoSheetParser {
             }
             table = table.map { P.named($0, below: headerBottom, in: lines) }
             var r = read(row, header: table)
-            if CommandLine.arguments.contains("--debug") { print("DBG", (table?.columns ?? []).map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " "), "｜", row.tokens.map { "\($0.text)@\(Int($0.box.minX))" }.joined(separator: " ")) }
             if r.hasNumbers { headerOpen = false }
             // 「【1階】事務室」のような部屋や区分の見出しは、荷物にしない
             let title = !r.hasNumbers && P.sectionTitle.hits(row.text)
