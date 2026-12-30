@@ -218,8 +218,8 @@ enum ScanReader {
         let parser = CargoSheetParser()
         var added: [ScanLine] = []
         var page = parser.parse(reading.lines)
-        // 広めに切り出しても抜けた寸法は、幅を狭めると読めることがある
-        for inset in [0, 0.1] as [CGFloat] {
+        // 切り出す幅を変えると読めることがある
+        for inset in [0, 0.1, -0.15] as [CGFloat] {
             let holes = (page.holes + (inset == 0 ? page.countHoles : [])).prefix(60)
             guard !holes.isEmpty else { break }
             let found = holes.flatMap { reread($0.insetBy(dx: $0.width * inset, dy: 0), in: image, reading) }
@@ -811,6 +811,12 @@ struct CargoSheetParser {
         if rec.weight != nil, rec.weightUnit == nil { rec.weightUnit = header?.weightUnit }
 
         rec.name = label ?? name(from: row, header: header)
+        // No.の欄がある表では、名前の前に離れて付いた数字は行番号
+        if let header, let c = header.columns.first(where: { $0.kind == .name }),
+           header.columns.contains(where: { $0.kind == .other && $0.maxX < c.minX }), let m = P.leadingIndex.first(rec.name) {
+            rec.name = (rec.name as NSString).substring(from: m.range.length)
+        }
+        if header != nil, rec.hasSize, !rec.sized { rec.check.insert(.size) }
         for t in row.tokens where t.reread {
             guard let header else { rec.check.insert(t.text.contains(where: \.isLetter) ? .name : .size); continue }
             switch P.column(of: t, in: header)?.kind {
@@ -1179,11 +1185,18 @@ struct CargoSheetParser {
             // 品名のますが上の行と結合されていれば、同じ品名の続き
             if let table, !headerOpen, r.hasNumbers, r.name.isEmpty, table.columns.contains(where: { $0.kind == .name }),
                let above = current?.name ?? page.records.last?.name, !above.isEmpty {
+                // 品名が数字より少し上に書かれていて、別の行に分かれたとき
+                if let c = current, c.inTable, !c.hasNumbers, r.box.midY - c.box.midY < 2 * max(c.box.height, r.box.height) {
+                    current = P.join(c, r)
+                    continue
+                }
                 r.name = above
                 r.check.insert(.name)
             }
             // 行番号だけが印刷された空の行
             if table != nil, !r.hasNumbers, Rx("^\\d{0,3}$").hits(r.name) { continue }
+            // 読みきれなかった見出しの行
+            if table != nil, Rx("^no\\.?$").hits(r.name) { continue }
             guard r.hasNumbers || !r.name.isEmpty else {
                 if row.text.contains(where: \.isLetter) || row.text.contains(where: \.isNumber) { page.skipped.append(row.box) }
                 continue
