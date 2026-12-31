@@ -122,6 +122,15 @@ struct ScanPage {
             out.records.append(alone)
         }
         out.records.sort { $0.box.midY < $1.box.midY }
+        // 片方だけにあり、すぐ隣とまったく同じ荷物は、同じ行が2つに分かれて読まれたもの
+        let all: Set<ScanField> = [.name, .size, .weight, .quantity]
+        for i in out.records.indices.dropFirst().reversed() {
+            let p = out.records[i - 1], r = out.records[i]
+            guard r.hasSize, p.check == all || r.check == all, p.name == r.name, p.sameSize(r), p.weight == r.weight,
+                  p.quantity == nil || r.quantity == nil || p.quantity == r.quantity,
+                  abs(p.box.midY - r.box.midY) < 0.5 * max(p.box.height, r.box.height) else { continue }
+            out.records.remove(at: p.check == all && r.check != all ? i - 1 : i)
+        }
         // 片方で荷物として読めた行は、除いた行から外す
         out.skipped = a.skipped.filter { s in !out.records.contains { shared($0.box, s) > 0.6 } }
         return out
@@ -1429,7 +1438,7 @@ struct CargoSheetParser {
             if alone.hits(text) { found.append((i, n, digits, false)) } else if let m = gluedNumber.first(text) { found.append((i, n, m.range.length, true)) }
         }
         let single = found.filter { !$0.glued }
-        guard single.count >= 3, single.count > found.count / 2 else { return rows }
+        guard single.count >= 3 else { return rows }
         var out = rows
         for f in found where f.glued {
             // 近くの、番号だけで読めた行と続いているか
