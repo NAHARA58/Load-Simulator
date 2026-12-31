@@ -585,11 +585,15 @@ struct LoadView: View {
                 .resizable().scaledToFit()
                 // 画面が混み合っても縮まないよう、高さを決めておく
                 .frame(maxWidth: .infinity).frame(height: 84)
+            if let missing = map.missingNote {
+                Text(missing).font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.top, 2)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(LoadMap.title)
-        .accessibilityValue(map.note)
+        .accessibilityValue([map.note, map.missingNote].compactMap { $0 }.joined(separator: "、"))
     }
 
     /// 選んでいる輸送機器が追加積込みの何番目か（1台目なら nil）

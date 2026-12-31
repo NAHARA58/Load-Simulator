@@ -10,6 +10,10 @@ struct LoadMap {
     private let container: ContainerSpec
     /// 重心の位置（奥・幅方向の 0〜1）。荷物がなければ nil
     let center: SIMD2<Double>?
+    /// 荷物は積んであるか
+    private let loaded: Bool
+    /// 重さが未入力（0kg）のため、図に入っていない荷物があるか
+    private let unweighed: Bool
 
     init(container c: ContainerSpec, placed: [Placed], types: [UUID: CargoType]) {
         container = c
@@ -51,6 +55,9 @@ struct LoadMap {
             grid = next
         }
         let peak = grid.max() ?? 0
+        let inside = placed.filter { !$0.outside }
+        loaded = !inside.isEmpty
+        unweighed = inside.contains { (types[$0.typeID]?.weightKg ?? 0) <= 0 }
         cells = peak > 0 ? grid.map { $0 / peak } : grid
         center = total > 0 && c.lengthMM > 0 && c.widthMM > 0
             ? SIMD2(momentX / total / c.lengthMM, momentY / total / c.widthMM) : nil
@@ -60,9 +67,17 @@ struct LoadMap {
 
     /// 重心が真ん中からどれだけずれているか（奥行き・幅に対する割合）
     var note: String {
-        guard let center else { return tr("荷物がありません", "No cargo") }
+        guard let center else {
+            return loaded ? tr("重さが未入力のため表示できません", "Enter cargo weights to see this map") : tr("荷物がありません", "No cargo")
+        }
         let x = Fmt.pct(abs(center.x - 0.5)), y = Fmt.pct(abs(center.y - 0.5))
         return tr("重心のずれ：前後 \(x)・左右 \(y)", "Off center: length \(x), width \(y)")
+    }
+
+    /// 一部の荷物だけ重さが未入力のときの断り書き
+    var missingNote: String? {
+        guard center != nil, unweighed else { return nil }
+        return tr("重さが未入力の荷物は含まれていません", "Cargo without a weight is not included")
     }
 
     /// 縦横の比率を保って maxSize に収まる枠と、奥・扉側の文字を含む絵の大きさ

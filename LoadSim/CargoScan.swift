@@ -513,7 +513,7 @@ struct CargoSheetParser {
         (.totalWeight, Rx("総重量|合計重量|重量計|計重量|total\\s*w")),
         // 「規格（幅×奥行×高さ）」は、規格と書いてあっても寸法の欄
         (.size, Rx("(?:幅|W).{0,4}[x*×✕✖╳⨯メ〆・/].{0,4}(?:奥|D|長|縦|高|H)")),
-        (.other, Rx("^no\\.?$|番号|連番|記号|場所|配置|設置|部屋|部署|室名|フロア|^階$|分類|判定|メーカー|型番|型式|規格|特記|移転先|移転元|所在|写真|搬入|搬出|移動先|有無|備考|メモ|remark|note|容積|体積|才数|m3|cbm|入数|金額|単価|price|届|行先|コード|code")),
+        (.other, Rx("^no\\.?$|番号|連番|記号|場所|配置|設置|部屋|部署|室名|フロア|^階$|^棟$|分類|判定|メーカー|型番|型式|規格|特記|移転先|移転元|所在|写真|搬入|搬出|移動先|有無|備考|メモ|remark|note|容積|体積|才数|m3|cbm|入数|金額|単価|price|届|行先|コード|code")),
         (.size, Rx("寸法|外寸|内寸|サイズ|大きさ|size|dimension|(?:縦|長|L|W|H|高|幅|横|D|奥).{0,4}[×x*・/].{0,4}(?:縦|長|L|W|H|高|幅|横|D|奥)")),
         (.weight, Rx("重量|重さ|単重|質量|weight|^wt|^g\\.?w|^\\(?(?:単位\\s*[:.]?\\s*)?kg\\)?$")),
         (.quantity, Rx("数量|個数|員数|本数|枚数|箱数|ケース数|qty|quantity|pcs|^数$|^count$")),
@@ -1320,6 +1320,13 @@ struct CargoSheetParser {
         var cells: [(box: CGRect, text: String)]
         /// 中央ぞろえなどで書き始めがそろっていない列
         var ragged = false
+        /// 「3」「3」「3」…と、1ではない同じ数字ばかりが並ぶ列。個数ではなく、移設先の階などのことが多い
+        var floors: Bool {
+            guard number, cells.count >= 5 else { return false }
+            let counts = Dictionary(grouping: cells, by: \.text).mapValues(\.count)
+            guard let most = counts.max(by: { $0.value < $1.value }) else { return false }
+            return most.key != "1" && most.value * 5 >= cells.count * 4
+        }
 
         /// その高さでの左右の端
         func span(at y: CGFloat) -> (CGFloat, CGFloat) {
@@ -1637,7 +1644,7 @@ struct CargoSheetParser {
         }
         // 残った数字の列が1つだけで、個数の見出しがなければ個数とみなす
         let left = numbers.filter { out[$0] == nil }
-        if left.count == 1, !heads.contains(where: { $0.kind == .quantity }), lanes[left[0]].lane.share(Rx("\\.")) == 0 {
+        if left.count == 1, !lanes[left[0]].lane.floors, !heads.contains(where: { $0.kind == .quantity }), lanes[left[0]].lane.share(Rx("\\.")) == 0 {
             out[left[0]] = column(.quantity)
         }
         var columns: [(column: Column, lane: Lane?)] = lanes.indices.map {
@@ -1660,11 +1667,12 @@ struct CargoSheetParser {
         // 寸法がきちんと並んだ列があれば、型番の「L20」などを寸法の列と間違えない
         let sized = lanes.contains { $0.share(size3) > 0.5 } ? size3 : writtenSize
         var columns: [(column: Column, lane: Lane?)] = []
-        var words = 0, numbers = 0, sizes = 0, models = 0
+        var words = 0, numbers = 0, sizes = 0, models = 0, floors = 0
         for (i, lane) in lanes.enumerated() {
             var kind = Kind.other
             if i == nameAt { kind = .name }
             else if i < nameAt { kind = .other }
+            else if lane.floors { floors += 1 }
             else if lane.number { kind = .quantity; numbers += 1 }
             else if lane.cells.filter({ sized.hits($0.text) }).count >= 2 { kind = .size; sizes += 1 }
             else if lane.share(Rx("\\d")) < 0.2 { words += 1 }
@@ -1679,7 +1687,11 @@ struct CargoSheetParser {
         if models > 0, let end = columns.firstIndex(where: { $0.column.kind == .size }) {
             for i in nameAt..<max(nameAt, end) where columns[i].column.kind == .other { columns[i].column.kind = .name }
         }
-        guard words >= 1 || sizes == 1, numbers == 1, lanes[nameAt].cells.count * 2 >= rows.filter({ $0.tokens.count >= 2 }).count else { return nil }
+        // 「1200｜700｜720」と3つの列に分かれた寸法。階の列があるときだけ、順番どおりに長さ・幅・高さとみなす
+        let counts = columns.indices.filter { columns[$0].column.kind == .quantity }
+        let split = floors > 0 && sizes == 0 && counts.count == 3 && counts[2] - counts[0] == 2
+        if split { for (i, k) in zip(counts, [Kind.length, .width, .height]) { columns[i].column.kind = k } }
+        guard words >= 1 || sizes == 1, numbers == 1 || split || (sizes == 1 && numbers == 0 && floors > 0), lanes[nameAt].cells.count * 2 >= rows.filter({ $0.tokens.count >= 2 }).count else { return nil }
         var h = Header()
         h.inferred = true
         return Grid(base: h, columns: columns)

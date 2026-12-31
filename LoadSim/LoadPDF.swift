@@ -204,7 +204,7 @@ private struct LoadDocument: FileDocument {
             }
             return LoadExcel.Unit(name: c.name, size: c.sizeText, capacity: weight.display(c.maxLoadKg),
                                   volume: volume.display(c.volumeM3), items: try items(counts),
-                                  map: try picture(map.image(maxSize: area)), mapNote: map.note,
+                                  map: try picture(map.image(maxSize: area)), mapNote: map.note, mapMissing: map.missingNote != nil,
                                   pallets: try pallets.map { try picture($0.image(maxSize: area)) })
         }
         let workbook = LoadExcel(units: details, unloaded: try items(remaining), kinds: cargo.count,
@@ -316,6 +316,7 @@ private struct LoadDocument: FileDocument {
                             line(LoadMap.title, 32, top, 90, bold: true)
                             line(map.note, 112, top + 2, 180, 9)
                             place(map.image(maxSize: area, scale: 4), 32, top + 18, area.width)
+                            if let missing = map.missingNote { fitted(missing, 32, top + 18 + mapHeight + 1, area.width, 8) }
                             line(PalletMap.title, 307, top, 90, bold: true)
                             line(PalletMap.note, 392, top + 2, 175, 9)
                             place(pallets.image(maxSize: area, scale: 4), 307, top + 18, area.width)
@@ -323,6 +324,7 @@ private struct LoadDocument: FileDocument {
                             line(LoadMap.title, 32, top, 170, bold: true)
                             line(map.note, 32, top + 19, 175, 9)
                             line(tr("色が濃いほど重い　●は重心", "Darker is heavier, dot is the center"), 32, top + 34, 175, 9)
+                            if let missing = map.missingNote { fitted(missing, 32, top + 49, 175, 9) }
                             place(map.image(maxSize: CGSize(width: 350, height: mapHeight), scale: 4), 213, top, 350)
                         }
                         y += viewsHeight
