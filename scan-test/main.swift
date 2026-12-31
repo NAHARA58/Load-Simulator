@@ -12,14 +12,14 @@ func line(_ r: ScanRecord) -> String {
 
 // 文字だけの試験。| で区切ると表のように位置をそろえる
 var failed = 0
-func check(_ title: String, _ text: [String], _ expected: [String], skipped: Int? = nil) {
+func check(_ title: String, _ text: [String], _ expected: [String], skipped: Int? = nil, ruled: Bool = false) {
     let lines: [ScanLine] = text.enumerated().flatMap { i, s -> [ScanLine] in
         let y = CGFloat(i) * 60 + 20
         if s.contains("¦") {
             return s.components(separatedBy: "¦").enumerated().compactMap { c, cell in
                 let words = cell.split(separator: " ").map(String.init)
                 guard !words.isEmpty else { return nil }
-                var x = CGFloat(c) * 300 + 20
+                var x = CGFloat(c) * 300 + 20 - (ruled && cell.hasPrefix("1") && cell.count > 1 ? 12 : 0)
                 return ScanLine(tokens: words.map { w in
                     let t = ScanToken(text: w, box: CGRect(x: x, y: y, width: CGFloat(w.count) * 20, height: 30))
                     x += CGFloat(w.count + 1) * 20
@@ -121,6 +121,13 @@ check("配置場所のある表", ["No.¦物品配置場所¦記号¦品名¦梱
 check("品名の見出しを読み落とした表", ["NO.¦¦数量¦幅¦奥行¦高さ¦備考", "1¦机¦2¦1800¦800¦700¦木製", "2¦棚¦3¦900¦450¦1800¦白"], ["机|箱|1800x800x700?|-?|2", "棚|箱|900x450x1800?|-?|3"])
 check("品名が結合された表", ["¦¦外寸(cm)", "No.¦項目¦¦¦¦数量¦備考¦行先NO", "¦¦W¦D¦H", "3¦PCディスプレイ¦40¦18¦40¦10¦¦電算室", "4¦¦38¦16¦34¦3¦¦電算室", "5¦65インチモニタ¦100¦71¦¦1¦¦控室"],
       ["PCディスプレイ|箱|40x18x40cm|-?|10", "PCディスプレイ|箱|38x16x34cm|-?|3", "65インチモニタ|箱|100x71x-cm|-?|1"])
+let makers = ["3¦窓口システム端末¦見本通¦68×47×40¦2¦東口出張所¦東口出張所", "4¦窓口プリンター¦見本通 XL-9460¦48×39×44¦1¦東口出張所¦東口出張所", "5¦窓口プリンター¦見本通 XL-9381¦46×40×55¦1¦東口出張所¦東口出張所",
+              "6¦1戸別システム端末¦見立¦60×47×40¦1¦東口出張所¦東口出張所", "7¦戸別プリンター¦SP6420¦46×40×40¦1¦東口出張所¦東口出張所", "8¦パシッド¦キューブ¦15×40×21¦1¦東口出張所¦東口出張所"]
+let makerNames = ["窓口システム端末 見本通|箱|68x47x40?|-?|2", "窓口プリンター 見本通 XL-9460|箱|48x39x44?|-?|1", "窓口プリンター 見本通 XL-9381|箱|46x40x55?|-?|1"]
+check("型番の列がある見出しのない表", makers, makerNames + ["1戸別システム端末 見立|箱|60x47x40?|-?|1", "戸別プリンター SP6420|箱|46x40x40?|-?|1", "パシッド キューブ|箱|15x40x21?|-?|1"])
+check("けい線が1と読まれた品名", makers, makerNames + ["戸別システム端末 見立|箱|60x47x40?|-?|1", "戸別プリンター SP6420|箱|46x40x40?|-?|1", "パシッド キューブ|箱|15x40x21?|-?|1"], ruled: true)
+check("続き番号は個数にしない", ["3 端末 68×47×40 2", "4 棚 48×39×44 1", "5 机 46×40×55 1", "6 1戸別端末 60×47×40 1", "7 箱 46×40×40 5"],
+      ["端末|箱|68x47x40?|-?|2", "棚|箱|48x39x44?|-?|1", "机|箱|46x40x55?|-?|1", "1戸別端末|箱|60x47x40?|-?|1", "箱|箱|46x40x40?|-?|5"])
 print("失敗 \(failed) 件\n")
 
 
