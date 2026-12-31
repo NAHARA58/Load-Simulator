@@ -263,7 +263,8 @@ enum ScanReader {
     private static func relocated(_ strip: (image: CGImage, area: CGRect, scale: CGFloat), _ reading: Reading,
                                   where usable: (CGRect) -> Bool) -> [ScanLine] {
         guard let found = try? lines(in: strip.image, japanese: reading.japanese, correction: reading.correction) else { return [] }
-        return found.filter { !$0.stacked }.compactMap { line in
+        // 縦に並んだ数字は、横倒しや上下逆さまの文字として読まれることがある（「880」が「088」になる）
+        return found.filter { !$0.stacked && abs($0.angle) < 1 }.compactMap { line in
             let tokens = line.tokens.compactMap { token -> ScanToken? in
                 var t = token
                 t.reread = true
@@ -917,7 +918,7 @@ struct CargoSheetParser {
         // 個数
         while let m = P.labelQuantity.first(row.text) ?? P.unitQuantity.all(row.text).first(where: { row.close($0.range) })
                 ?? P.timesQuantity.first(row.text) {
-            let kind = P.column(at: row.span(m.range), in: header)?.kind
+            let kind = P.column(at: row.span(m.range(at: 1)), in: header)?.kind
             // 個数の欄がある表では、備考の「4本脚」などを個数にしない
             let elsewhere = header?.laned == true && kind != .quantity && header!.columns.contains { $0.kind == .quantity }
             if kind != .other, !elsewhere {
@@ -1221,6 +1222,8 @@ struct CargoSheetParser {
         }
         text = text.replacingOccurrences(of: "[(\\[]\\s*[)\\]]|[@¥]", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "(?<=\\s|^)[×x*、,/:;=.・･·•\\-~|_]+(?=\\s|$)", with: " ", options: .regularExpression)
+        // けい線が「かっこ」に読まれたもの
+        text = text.replacingOccurrences(of: "(?<=\\s|^)[「【](?=[^」】]*$)", with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return text.trimmingCharacters(in: CharacterSet(charactersIn: " 、,・:;/=-~|_"))
     }
@@ -1787,6 +1790,8 @@ struct CargoSheetParser {
             if r.length == 0 { r.length = nil; r.check.insert(.size) }
             if r.width == 0 { r.width = nil; r.check.insert(.size) }
             if r.height == 0 { r.height = nil; r.check.insert(.size) }
+            // 「1.1」のような個数は、けい線や隣の文字の読み違い
+            if table != nil, let q = r.quantity, q != q.rounded() { r.quantity = nil; r.check.insert(.quantity) }
             if r.quantity == 0 { r.quantity = nil; r.check.insert(.quantity) }
             // 「【1階】事務室」のような部屋や区分の見出しは、荷物にしない
             let title = !r.hasNumbers && P.sectionTitle.hits(row.text)
@@ -1798,6 +1803,9 @@ struct CargoSheetParser {
             // 品名のますが上の行と結合されていれば、同じ品名の続き
             if let table, !headerOpen, r.hasNumbers, r.name.isEmpty, table.columns.contains(where: { $0.kind == .name }),
                let above = current?.name ?? page.records.last?.name, !above.isEmpty {
+                // 同じ行の寸法が、少しずれた位置でもう一度読まれたもの
+                if let c = current, c.sameSize(r), r.quantity == nil || r.quantity == c.quantity,
+                   abs(r.box.midY - c.box.midY) < 0.6 * max(c.box.height, r.box.height) { continue }
                 // 品名が数字より少し上に書かれていて、別の行に分かれたとき
                 if let c = current, c.inTable, !c.hasNumbers, r.box.midY - c.box.midY < 2 * max(c.box.height, r.box.height) {
                     current = P.join(c, r)
