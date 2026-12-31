@@ -454,7 +454,9 @@ struct CargoSheetParser {
     private static let round = Rx("(?:(?:φ|直径|(?<!直)径|diameter|dia\\.?)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?|(?<![\\d.])" + number + "\\s*(" + lengthUnit + ")?\\s*φ)"
         + "(?:[\\s×、,/]*(?:H|高さ|高|長さ|L)?\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther + ")?")
     /// 「250×H600」のように、高さの前に数字が1つだけあるもの。直径の「φ」が抜けたか、「6250」のように数字に読まれている
-    private static let lostRound = Rx("(?<![\\p{L}\\d.×])(?<!×\\s)(?:[0469]\\s)?" + number + "\\s*(" + lengthUnit + ")?\\s*×\\s*H\\s*" + number + "\\s*(" + lengthUnit + ")?")
+    private static let lostRound = Rx("(?<![\\p{L}\\d.×])(?<!×\\s)(?:[04689]\\s)?" + number + "\\s*(" + lengthUnit + ")?\\s*×\\s*H\\s*" + number + "\\s*(" + lengthUnit + ")?")
+    /// 上と同じで、区切りの点も読めなかったもの（「1800 H630」）
+    private static let lostRoundLoose = Rx("(?<![\\p{L}\\d.×])(?<!×\\s)(?:[04689]\\s)?(\\d{3,})\\s*(" + lengthUnit + ")?\\s+H\\s*" + number + "\\s*(" + lengthUnit + ")?")
     private static let labelLength = Rx("(?:長さ|長|縦|たて|タテ|奥行き?|length|(?<![a-z\\d])[LD])\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
     private static let labelWidth = Rx("(?:幅|巾|横|よこ|ヨコ|width|(?<![a-z\\d])W)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
     private static let labelHeight = Rx("(?:高さ|高|厚さ|厚み|height|(?<![a-z\\d])H)\\s*[:=]?\\s*" + number + "\\s*(" + lengthUnit + ")?" + notOther)
@@ -612,10 +614,14 @@ struct CargoSheetParser {
         for m in Rx("(?<=\\d)[lI](?=\\d)|(?<![a-z\\d])[lI](?=0)").all(s as String) { s.replaceCharacters(in: m.range, with: "1") }
         let times = Rx("\\d\\s*(?:" + lengthUnit + "|φ|[LWDH])?\\s*([x*×✕✖╳⨯✗✘хХメ〆乂+])(?=\\s*[φLWDH]?\\s*\\d)")
         for m in times.all(s as String) { s.replaceCharacters(in: m.range(at: 1), with: "×") }
-        // 「W800・D800・H700」「φ250・H600」の区切り
-        for m in Rx("(?<=\\d)\\s?([・·•･])(?=\\s?[LWDHφ]\\s?\\d)").all(s as String) { s.replaceCharacters(in: m.range(at: 1), with: "×") }
-        // 「φ250×H600」の φ は、ほかにもいろいろな字に読まれる
-        for m in Rx("(?<![\\p{L}\\d])[中$¢のゆ•●◦@QΟ〇○](?=\\s?\\d+(?:\\.\\d+)?\\s*×\\s*H\\s?\\d)").all(s as String) { s.replaceCharacters(in: m.range, with: "φ") }
+        // 「W800・D800・H700」「φ250・H600」の区切り。点は「-」「.」「'」などにも読まれるので、記号なら何でも区切りとみなす
+        for m in Rx("\\d\\s?(?:" + lengthUnit + ")?\\s{0,2}([^\\p{L}\\p{N}\\s×()])(?=\\s{0,2}[LWDHφ]\\s?\\d)").all(s as String) { s.replaceCharacters(in: m.range(at: 1), with: "×") }
+        // 「φ250・H600」の φ は「$」「◎」「•」「中」「ゆ」「め」など、写真ごとに違う字に読まれる。
+        // 字を決めつけず、高さの前の数字に付いた記号や1文字を φ とみなす
+        let roundSize = "(?=\\s?\\d+(?:\\.\\d+)?\\s?(?:" + lengthUnit + ")?\\s*×?\\s*H\\s?\\d)"
+        for m in Rx("(?<![\\p{L}\\p{N}])(?:[^\\p{L}\\p{N}\\s×.,\\-()/]|[中のゆめゅぬ日申Ο〇Qoqpbe])" + roundSize).all(s as String) where m.range.length == 1 {
+            s.replaceCharacters(in: m.range, with: "φ")
+        }
         // 手書きの「φ」は「中」や「$」と読まれることがある
         for m in Rx("[中$¢](?=\\s?\\d+(?:\\.\\d+)?\\s*×)").all(s as String) { s.replaceCharacters(in: m.range, with: "φ") }
         return s as String
@@ -688,6 +694,10 @@ struct CargoSheetParser {
         let box = token.box
         let found = column(at: (box.minX, box.maxX), in: header)
         if found?.kind == .name, !token.text.contains(where: \.isLetter), strays((box.minX, box.maxX), in: header) { return nil }
+        // 品名の列より左に離れて書かれた「一般書コーナー」などは、場所や分類の欄
+        if header.laned, let found, found.kind == .name, found.exact, box.maxX < found.minX - box.height {
+            return Column(kind: .other, minX: box.minX, maxX: box.maxX)
+        }
         // 欄の場所が文字の並びから分かっている表では、ほかの欄に重なる文字や、品名より左の文字を品名にしない
         if header.laned, let found, found.kind != .name, let name = header.columns.first(where: { $0.kind == .name }), name.exact,
            (box.maxX > found.minX && box.minX < found.maxX) || box.midX < name.minX || box.minX > name.maxX + 3 * box.height { return found }
@@ -718,7 +728,7 @@ struct CargoSheetParser {
     private static func withoutMisreadPhi(_ d: Double?, height: Double?) -> Double? {
         guard let d, let height, d >= 1000, d > height * 2, d == d.rounded() else { return d }
         let digits = String(Int(d))
-        guard "469".contains(digits.first!), let rest = Double(digits.dropFirst()), !digits.dropFirst().hasPrefix("0") else { return d }
+        guard "4689".contains(digits.first!), let rest = Double(digits.dropFirst()), !digits.dropFirst().hasPrefix("0") else { return d }
         return rest
     }
 
@@ -792,7 +802,8 @@ struct CargoSheetParser {
             let flat = (0..<3).filter { $0 != up }
             P.setSize(&rec, [values[flat[0]], values[flat[1]], values[up]], units: [units[flat[0]], units[flat[1]], units[up]])
             row.erase(m.range)
-        } else if let m = P.lostRound.first(row.text) {
+        } else if let m = P.lostRound.first(row.text)
+                    ?? (P.labelLength.hits(row.text) || P.labelWidth.hits(row.text) ? nil : P.lostRoundLoose.first(row.text)) {
             rec.cylinder = true
             rec.check.insert(.size)
             let height = m.number(3, in: row.text)
