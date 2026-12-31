@@ -21,7 +21,7 @@ func check(_ title: String, _ text: [String], _ expected: [String], skipped: Int
                 guard !words.isEmpty else { return nil }
                 var x = CGFloat(c) * pitch + 20 - (ruled && cell.hasPrefix("1") && cell.count > 1 ? 12 : 0)
                 return ScanLine(tokens: words.map { w in
-                    let glued = c == 0 && w.count > 1 && w.first!.isNumber && w.contains(where: \.isLetter)
+                    let glued = c == 0 && w.count > 1 && "0123456789".contains(w.first!) && w.contains(where: \.isLetter)
                     let t = ScanToken(text: w, box: CGRect(x: x, y: y, width: CGFloat(w.count) * 20 + (glued ? pitch : 0), height: 30))
                     x += CGFloat(w.count) * 20 + gap
                     return t
@@ -152,7 +152,8 @@ for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
     print("  時間 \(Int(Date().timeIntervalSince(began) * 1000))ms")
-        if photo {
+        if path.contains("ph_seq1") || path.contains("pf_maker0") { try dump(read.0) }
+    if photo {
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
     }
     for r in page.records { print(" → \(line(r))  要確認:\(r.check.map { "\($0)" }.sorted())") }

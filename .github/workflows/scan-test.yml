@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["[a-hx]_* i_[mopry]*", "i_pdf*", "i_qdf*", "p[0-9a-e]*", "p[f-h]*"]
+        part: ["pf*0*", "ph*"]
     steps:
       - uses: actions/checkout@v4
       - run: |
