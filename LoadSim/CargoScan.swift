@@ -408,9 +408,9 @@ struct CargoSheetParser {
         /// 欄の数字がほとんど5や10の倍数
         var even = false
         /// 見出しではなく、中身の文字の並びから分かった場所
+        var exact = false
         /// 中身が数字ばかりの列
         var numbers = false
-        var exact = false
     }
     private static let lengthWord = Rx("長さ|^長|length|^L(?![a-z])")
 
@@ -431,6 +431,8 @@ struct CargoSheetParser {
         var weightUnit: InputUnit?
         /// 個数を「正」の字で数えている表
         var tally = false
+        /// 見出しではなく、中身から寸法の欄と分かった
+        var sizeGuessed = false
         /// 見出しのない表で、文字の並びから欄を決めたもの
         var inferred = false
         /// 欄の場所を、見出しではなく中身の文字の並びから決めたもの
@@ -655,6 +657,14 @@ struct CargoSheetParser {
 
     // MARK: 1行の読み取り
 
+    /// 「90cm×45cm×」の続きが読めず、隣の個数を3つ目の寸法にしていないか
+    private static func takesQuantity(_ m: NSTextCheckingResult, _ row: Row, _ header: Header?) -> Bool {
+        guard header?.laned == true, NSIntersectionRange(m.range(at: 6), m.range(at: 10)).length == 0 else { return false }
+        let second = row.span(m.range(at: 6)), third = row.span(m.range(at: 10))
+        guard third.0 > second.0, let c = column(at: third, in: header) else { return false }
+        return c.kind == .quantity && c.minX > second.1
+    }
+
     /// 途中経過。読み取った部分は空白で消していき、残った文字を名前にする
     private struct Row {
         var tokens: [ScanToken]
@@ -709,7 +719,7 @@ struct CargoSheetParser {
         }
         // 「8パシッド」のように行番号とつながって読まれた短い品名
         if header.laned, let name = header.columns.first(where: { $0.kind == .name }), name.exact,
-           let found, found.kind == .other, found.numbers, found.maxX < name.minX, box.maxX > name.minX + box.height,
+           let found, found.kind == .other, let index = indexColumn(header), found.minX == index.minX, box.maxX > name.minX + box.height,
            token.text.contains(where: \.isLetter) { return name }
         // 欄の場所が文字の並びから分かっている表では、ほかの欄に重なる文字や、品名より左の文字を品名にしない
         if header.laned, let found, found.kind != .name, let name = header.columns.first(where: { $0.kind == .name }), name.exact,
@@ -719,6 +729,12 @@ struct CargoSheetParser {
               let next = header.columns.map(\.minX).filter({ $0 > name.maxX }).min(),
               box.minX < next - box.width * 0.4 else { return found }
         return name
+    }
+
+    /// 品名の左にある行番号の列
+    private static func indexColumn(_ header: Header) -> Column? {
+        guard header.laned, let name = header.columns.first(where: { $0.kind == .name }), name.exact else { return nil }
+        return header.columns.last { $0.kind == .other && $0.numbers && ($0.minX + $0.maxX) / 2 < name.minX }
     }
 
     /// 長さ・幅・高さの見出しが欠けた表で、品名の見出しより右に離れた数字。欠けた欄の寸法かもしれないので、品名には入れない
@@ -771,13 +787,13 @@ struct CargoSheetParser {
 
         // 行番号と品名の間のけい線が「1」と読まれて「1戸籍システム端末」になったもの。ほかの行の書き始めより左にはみ出している
         var ruled = false
-        if let header, header.laned, let name = header.columns.first(where: { $0.kind == .name }), name.exact,
-           header.columns.contains(where: { $0.kind == .other && $0.maxX < name.minX }),
+        if let header, let index = P.indexColumn(header), let name = header.columns.first(where: { $0.kind == .name }),
            let i = row.tokens.firstIndex(where: { P.column(of: $0, in: header)?.kind == .name }) {
             let text = (row.text as NSString).substring(with: row.ranges[i])
-            let out = name.minX - row.tokens[i].box.minX
-            let height = row.tokens[i].box.height
-            if let m = out > height * 0.45 ? P.gluedNumber.first(text) : out > height * 0.15 ? P.ruleAsOne.first(text) : nil {
+            let box = row.tokens[i].box
+            // 行番号の列から書き始めていれば、行番号ごとつながっている
+            let glued = box.minX < index.maxX - 0.15 * box.height
+            if let m = glued ? P.gluedNumber.first(text) : name.minX - box.minX > box.height * 0.15 ? P.ruleAsOne.first(text) : nil {
                 row.erase(NSRange(location: row.ranges[i].location, length: m.range.length))
                 ruled = true
             }
@@ -792,7 +808,7 @@ struct CargoSheetParser {
         }
         // 寸法の欄が分かれている表では、名前の中の「H180cm」「4人用」を寸法や個数として読まない
         var label: String?
-        let sizeInName = header?.inferred == true && zip(row.tokens, row.ranges).contains { token, range in
+        let sizeInName = (header?.inferred == true || header?.sizeGuessed == true) && zip(row.tokens, row.ranges).contains { token, range in
             guard P.column(of: token, in: header!)?.kind == .name else { return false }
             let text = (row.text as NSString).substring(with: range)
             return P.size3.hits(text) || Rx("\\(\\s*[LWDH]?\\d+(?:\\.\\d+)?\\s*×").hits(text)
@@ -813,7 +829,7 @@ struct CargoSheetParser {
                       units: [P.inputUnit(m.text(front ? 2 : 4, in: row.text)), nil, P.inputUnit(m.text(6, in: row.text))])
             row.erase(m.range)
         } else if let m = P.size3.first(row.text),
-                  !(header?.laned == true && P.column(at: row.span(m.range(at: 10)), in: header)?.kind == .quantity) {
+                  !P.takesQuantity(m, row, header) {
             let letters = (0..<3).map { (m.text($0 * 4 + 1, in: row.text) ?? m.text($0 * 4 + 4, in: row.text))?.uppercased() }
             var values = (0..<3).map { m.number($0 * 4 + 2, in: row.text) }
             // 「W90×D45×H180」の W が 7 と読まれて「790×D45×H180」になったもの
@@ -1507,6 +1523,7 @@ struct CargoSheetParser {
             default: i -= 1; j -= 1; match[i] = j
             }
         }
+        var base = header
         var out: [Column?] = match.map { $0.map { heads[$0] } }
         func column(_ k: Kind) -> Column { Column(kind: k, minX: 0, maxX: 0) }
 
@@ -1536,6 +1553,7 @@ struct CargoSheetParser {
         if !heads.contains(where: { [.size, .length, .width, .height, .diameter].contains($0.kind) }),
            let i = lanes.indices.first(where: { !lanes[$0].lane.number && out[$0]?.kind != .name && lanes[$0].lane.share(size3) > 0.5 }) {
             out[i] = column(.size)
+            base.sizeGuessed = true
         }
         let nameAt = out.firstIndex { $0?.kind == .name }
         // 品名より左の数字は行番号
@@ -1588,7 +1606,7 @@ struct CargoSheetParser {
             if c.kind == .size, columns.contains(where: { sides.contains($0.column.kind) }) { continue }
             columns.append((c, nil))
         }
-        return Grid(base: header, columns: columns)
+        return Grid(base: base, columns: columns)
     }
 
     /// 見出しのない表。品名・個数のほかに、部屋名のような言葉の列があるものだけを表とみなす

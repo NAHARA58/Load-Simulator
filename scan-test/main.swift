@@ -12,14 +12,14 @@ func line(_ r: ScanRecord) -> String {
 
 // 文字だけの試験。| で区切ると表のように位置をそろえる
 var failed = 0
-func check(_ title: String, _ text: [String], _ expected: [String], skipped: Int? = nil, ruled: Bool = false) {
+func check(_ title: String, _ text: [String], _ expected: [String], skipped: Int? = nil, ruled: Bool = false, pitch: CGFloat = 300) {
     let lines: [ScanLine] = text.enumerated().flatMap { i, s -> [ScanLine] in
         let y = CGFloat(i) * 60 + 20
         if s.contains("¦") {
             return s.components(separatedBy: "¦").enumerated().compactMap { c, cell in
                 let words = cell.split(separator: " ").map(String.init)
                 guard !words.isEmpty else { return nil }
-                var x = CGFloat(c) * 300 + 20 - (ruled && cell.hasPrefix("1") && cell.count > 1 ? 12 : 0)
+                var x = CGFloat(c) * pitch + 20 - (ruled && cell.hasPrefix("1") && cell.count > 1 ? 12 : 0)
                 return ScanLine(tokens: words.map { w in
                     let t = ScanToken(text: w, box: CGRect(x: x, y: y, width: CGFloat(w.count) * 20, height: 30))
                     x += CGFloat(w.count + 1) * 20
@@ -130,7 +130,7 @@ check("続き番号は個数にしない", ["3 端末 68×47×40 2", "4 棚 48×
       ["端末|箱|68x47x40?|-?|2", "棚|箱|48x39x44?|-?|1", "机|箱|46x40x55?|-?|1", "1戸別端末|箱|60x47x40?|-?|1", "箱|箱|46x40x40?|-?|5"])
 for (i, head) in ["規格(幅×奥行×高さ)", "規格(幅✕奥行✕高さ)", "規格"].enumerated() {
     check("規格の欄に寸法がある表\(i)", ["連番¦名称¦" + head + "¦数量¦備考", "5¦パソコンラック¦60cmX70cmX 135cm¦2¦", "6¦プリンタラック¦65cmX 55cmX115cm¦2¦", "7¦OA対応デスク、W1400両袖¦140cmX 70cmX70cm¦¦", "8¦収納庫3枚引違い¦90cmX45cmX80cm¦2¦", "9¦収納棚¦90cmX 45cmX¦5¦"],
-          ["パソコンラック|箱|60x70x135cm|-?|2", "プリンタラック|箱|65x55x115cm|-?|2", "OA対応デスク、W1400両袖|箱|140x70x70cm|-?|-", "収納庫3枚引違い|箱|90x45x80cm|-?|2", "収納棚|箱|90x45x-cm|-?|5"])
+          ["パソコンラック|箱|60x70x135cm|-?|2", "プリンタラック|箱|65x55x115cm|-?|2", "OA対応デスク、W1400両袖|箱|140x70x70cm|-?|-", "収納庫3枚引違い|箱|90x45x80cm|-?|2", "収納棚|箱|90x45x-cm|-?|5"], pitch: 600)
 }
 print("失敗 \(failed) 件\n")
 
