@@ -128,6 +128,10 @@ check("型番の列がある見出しのない表", makers, makerNames + ["1戸�
 check("けい線が1と読まれた品名", makers, makerNames + ["戸別システム端末 見立|箱|60x47x40?|-?|1", "戸別プリンター SP6420|箱|46x40x40?|-?|1", "パシッド キューブ|箱|15x40x21?|-?|1"], ruled: true)
 check("続き番号は個数にしない", ["3 端末 68×47×40 2", "4 棚 48×39×44 1", "5 机 46×40×55 1", "6 1戸別端末 60×47×40 1", "7 箱 46×40×40 5"],
       ["端末|箱|68x47x40?|-?|2", "棚|箱|48x39x44?|-?|1", "机|箱|46x40x55?|-?|1", "1戸別端末|箱|60x47x40?|-?|1", "箱|箱|46x40x40?|-?|5"])
+for (i, head) in ["規格(幅×奥行×高さ)", "規格(幅✕奥行✕高さ)", "規格"].enumerated() {
+    check("規格の欄に寸法がある表\(i)", ["連番¦名称¦" + head + "¦数量¦備考", "5¦パソコンラック¦60cmX70cmX 135cm¦2¦", "6¦プリンタラック¦65cmX 55cmX115cm¦2¦", "7¦OA対応デスク、W1400両袖¦140cmX 70cmX70cm¦¦", "8¦収納庫3枚引違い¦90cmX45cmX80cm¦2¦", "9¦収納棚¦90cmX 45cmX¦5¦"],
+          ["パソコンラック|箱|60x70x135cm|-?|2", "プリンタラック|箱|65x55x115cm|-?|2", "OA対応デスク、W1400両袖|箱|140x70x70cm|-?|-", "収納庫3枚引違い|箱|90x45x80cm|-?|2", "収納棚|箱|90x45x-cm|-?|5"])
+}
 print("失敗 \(failed) 件\n")
 
 
@@ -145,7 +149,7 @@ for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
     print("  時間 \(Int(Date().timeIntervalSince(began) * 1000))ms")
-    if path.contains("pg_ren.") || path.contains("ph_seq.") || path.contains("pf_maker2") { try dump(read.0) }
+    if path.contains("pg_ren.") || path.contains("ph_seq.") { try dump(read.0) }
     if photo {
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
     }
