@@ -1415,6 +1415,38 @@ struct CargoSheetParser {
         }
     }
 
+    /// 「11コピー機」「7|戸籍システム」のように行番号とつながって読まれた品名を分ける。上下の行の番号と続いているときだけ
+    private static func unglued(_ rows: [[ScanToken]]) -> [[ScanToken]] {
+        let alone = Rx("^\\d{1,3}$")
+        var found: [(row: Int, number: Int, digits: Int, glued: Bool)] = []
+        for (i, row) in rows.enumerated() where row.count >= 2 {
+            let text = clean(row[0].text)
+            let digits = text.prefix { $0.isNumber }.count
+            guard (1...3).contains(digits), let n = Int(text.prefix(digits)) else { continue }
+            if alone.hits(text) { found.append((i, n, digits, false)) } else if let m = gluedNumber.first(text) { found.append((i, n, m.range.length, true)) }
+        }
+        let single = found.filter { !$0.glued }
+        guard single.count >= 3, single.count > found.count / 2 else { return rows }
+        var out = rows
+        for f in found where f.glued {
+            // 近くの、番号だけで読めた行と続いているか
+            let near = single.sorted { abs($0.row - f.row) < abs($1.row - f.row) }.prefix(4)
+            guard near.filter({ f.number - $0.number == f.row - $0.row }).count >= 2 else { continue }
+            let t = rows[f.row][0], text = clean(t.text)
+            let starts = near.map { rows[$0.row][1].box.minX }.sorted()
+            let start = starts[starts.count / 2]
+            let inside = start > t.box.minX + t.box.height * 0.2 && start < t.box.maxX - t.box.height * 0.5
+            let cut = inside ? start : t.box.minX + t.box.width * CGFloat(f.digits) / CGFloat(2 * text.count - f.digits)
+            var a = t, b = t
+            a.text = String(f.number)
+            a.box.size.width = max(cut - t.box.minX - t.box.height * 0.1, 1)
+            b.text = String(text.dropFirst(f.digits))
+            b.box = CGRect(x: cut, y: t.box.minY, width: t.box.maxX - cut, height: t.box.height)
+            out[f.row].replaceSubrange(0...0, with: [a, b])
+        }
+        return out
+    }
+
     private static func findLanes(_ rows: [Row]) -> [Lane] {
         let heights = rows.flatMap(\.tokens).map(\.box.height).sorted()
         guard !heights.isEmpty else { return [] }
@@ -1669,7 +1701,7 @@ struct CargoSheetParser {
 
         let usesTally = lines.contains { $0.tokens.contains { $0.text.hasPrefix("正") && Rx("^正[正王玉E]*[一ー二丅TㄒF下止]?$").hits($0.text) } }
 
-        let rows = P.separated(P.rows(lines)).map { Row($0) }
+        let rows = P.separated(P.unglued(P.rows(lines))).map { Row($0) }
         /// 次の見出しまでの行
         func body(from start: Int) -> [Row] {
             var out: [Row] = []

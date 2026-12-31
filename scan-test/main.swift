@@ -12,7 +12,7 @@ func line(_ r: ScanRecord) -> String {
 
 // 文字だけの試験。| で区切ると表のように位置をそろえる
 var failed = 0
-func check(_ title: String, _ text: [String], _ expected: [String], skipped: Int? = nil, ruled: Bool = false, pitch: CGFloat = 300) {
+func check(_ title: String, _ text: [String], _ expected: [String], skipped: Int? = nil, ruled: Bool = false, pitch: CGFloat = 300, gap: CGFloat = 20) {
     let lines: [ScanLine] = text.enumerated().flatMap { i, s -> [ScanLine] in
         let y = CGFloat(i) * 60 + 20
         if s.contains("¦") {
@@ -22,7 +22,7 @@ func check(_ title: String, _ text: [String], _ expected: [String], skipped: Int
                 var x = CGFloat(c) * pitch + 20 - (ruled && cell.hasPrefix("1") && cell.count > 1 ? 12 : 0)
                 return ScanLine(tokens: words.map { w in
                     let t = ScanToken(text: w, box: CGRect(x: x, y: y, width: CGFloat(w.count) * 20, height: 30))
-                    x += CGFloat(w.count + 1) * 20
+                    x += CGFloat(w.count) * 20 + gap
                     return t
                 })
             }
@@ -130,8 +130,10 @@ check("続き番号は個数にしない", ["3 端末 68×47×40 2", "4 棚 48×
       ["端末|箱|68x47x40?|-?|2", "棚|箱|48x39x44?|-?|1", "机|箱|46x40x55?|-?|1", "1戸別端末|箱|60x47x40?|-?|1", "箱|箱|46x40x40?|-?|5"])
 for (i, head) in ["規格(幅×奥行×高さ)", "規格(幅✕奥行✕高さ)", "規格"].enumerated() {
     check("規格の欄に寸法がある表\(i)", ["連番¦名称¦" + head + "¦数量¦備考", "5¦パソコンラック¦60cmX70cmX 135cm¦2¦", "6¦プリンタラック¦65cmX 55cmX115cm¦2¦", "7¦OA対応デスク、W1400両袖¦140cmX 70cmX70cm¦¦", "8¦収納庫3枚引違い¦90cmX45cmX80cm¦2¦", "9¦収納棚¦90cmX 45cmX¦5¦"],
-          ["パソコンラック|箱|60x70x135cm|-?|2", "プリンタラック|箱|65x55x115cm|-?|2", "OA対応デスク、W1400両袖|箱|140x70x70cm|-?|-", "収納庫3枚引違い|箱|90x45x80cm|-?|2", "収納棚|箱|90x45x-cm|-?|5"], pitch: 600)
+          ["パソコンラック|箱|60x70x135cm|-?|2", "プリンタラック|箱|65x55x115cm|-?|2", "OA対応デスク、W1400両袖|箱|140x70x70cm|-?|-", "収納庫3枚引違い|箱|90x45x80cm|-?|2", "収納棚|箱|90x45x-cm|-?|5"], pitch: 600, gap: 4)
 }
+check("行番号とつながった品名", ["6¦端末A¦見立¦60×47×40¦1¦東口", "7プリンター¦¦SP6420¦46×40×40¦1¦東口", "8¦パシッド¦キューブ¦15×40×21¦1¦東口", "9¦レジスター¦FS-2055¦35×42×35¦1¦東口", "10|台¦¦チバダ¦60×56×72¦2¦東口", "11¦2段ベッド¦PR1860¦60×66×115¦1¦東口"],
+      ["端末A 見立|箱|60x47x40?|-?|1", "プリンター SP6420|箱|46x40x40?|-?|1", "パシッド キューブ|箱|15x40x21?|-?|1", "レジスター FS-2055|箱|35x42x35?|-?|1", "台 チバダ|箱|60x56x72?|-?|2", "2段ベッド PR1860|箱|60x66x115?|-?|1"])
 print("失敗 \(failed) 件\n")
 
 
@@ -149,7 +151,7 @@ for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
     print("  時間 \(Int(Date().timeIntervalSince(began) * 1000))ms")
-    if path.contains("pg_ren.") || path.contains("ph_seq.") { try dump(read.0) }
+    if path.contains("i_qdf1") || path.contains("i_pdf1.") { try dump(read.0) }
     if photo {
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
     }
