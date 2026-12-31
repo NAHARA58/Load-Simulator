@@ -145,6 +145,7 @@ for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     let read = try photo ? ScanReader.readPhoto(image) : (image, ScanReader.read(image))
     let page = read.1
     print("  時間 \(Int(Date().timeIntervalSince(began) * 1000))ms")
+    if path.contains("pg_ren.") || path.contains("ph_seq.") || path.contains("pf_maker2") { try dump(read.0) }
     if photo {
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
     }

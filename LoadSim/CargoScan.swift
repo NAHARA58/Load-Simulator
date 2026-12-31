@@ -480,6 +480,7 @@ struct CargoSheetParser {
     private static let leadingIndex = Rx("^\\s*\\d{1,3}\\s+(?=\\p{L})")
     /// 「1人用」「1段」のような言葉は除く
     private static let ruleAsOne = Rx("^1(?=[\\p{Han}\\p{Katakana}])(?![人段号階口枚連台個本面列名畳組式脚箱次])")
+    private static let gluedNumber = Rx("^\\d{1,3}[\\s/.、]*(?=[\\p{L}(])")
     private static let sectionTitle = Rx("^\\s*[【〔［\\[<〈《≪■●◆▼○◎]|^\\s*[くｸ].*[>〉》≫]\\s*$")
     /// 備考などに書かれた寸法
     private static let writtenSize = Rx("\\d\\s*×|[φ×LWDH]\\s?\\d")
@@ -700,6 +701,9 @@ struct CargoSheetParser {
         if header.laned, let found, found.kind == .name, found.exact, box.maxX < found.minX - box.height {
             return Column(kind: .other, minX: box.minX, maxX: box.maxX)
         }
+        // 「8パシッド」のように行番号とつながって読まれた短い品名
+        if header.laned, let name = header.columns.first(where: { $0.kind == .name }), name.exact,
+           let found, found.kind == .other, found.maxX < name.minX, box.maxX > name.minX + box.height, gluedNumber.hits(clean(token.text)) { return name }
         // 欄の場所が文字の並びから分かっている表では、ほかの欄に重なる文字や、品名より左の文字を品名にしない
         if header.laned, let found, found.kind != .name, let name = header.columns.first(where: { $0.kind == .name }), name.exact,
            (box.maxX > found.minX && box.minX < found.maxX) || box.midX < name.minX || box.minX > name.maxX + 3 * box.height { return found }
@@ -765,7 +769,8 @@ struct CargoSheetParser {
            let i = row.tokens.firstIndex(where: { P.column(of: $0, in: header)?.kind == .name }) {
             let text = (row.text as NSString).substring(with: row.ranges[i])
             let out = name.minX - row.tokens[i].box.minX
-            if let m = P.ruleAsOne.first(text), out > 0.15 * row.tokens[i].box.height {
+            let height = row.tokens[i].box.height
+            if let m = out > height * 0.8 ? P.gluedNumber.first(text) : out > height * 0.15 ? P.ruleAsOne.first(text) : nil {
                 row.erase(NSRange(location: row.ranges[i].location, length: m.range.length))
                 ruled = true
             }
@@ -1594,7 +1599,10 @@ struct CargoSheetParser {
             }
             columns.append((Column(kind: kind, minX: 0, maxX: 0), lane))
         }
-        guard models == 0 || (models == 1 && sizes == 1 && words >= 1) else { return nil }
+        guard models == 0 || (sizes == 1 && words >= 1) else { return nil }
+        if models > 0, let end = columns.firstIndex(where: { $0.column.kind == .size }) {
+            for i in nameAt..<max(nameAt, end) where columns[i].column.kind == .other { columns[i].column.kind = .name }
+        }
         guard words >= 1 || sizes == 1, numbers == 1, lanes[nameAt].cells.count * 2 >= rows.filter({ $0.tokens.count >= 2 }).count else { return nil }
         var h = Header()
         h.inferred = true
