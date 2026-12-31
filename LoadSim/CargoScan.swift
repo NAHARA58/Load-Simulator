@@ -1667,12 +1667,13 @@ struct CargoSheetParser {
         // 寸法がきちんと並んだ列があれば、型番の「L20」などを寸法の列と間違えない
         let sized = lanes.contains { $0.share(size3) > 0.5 } ? size3 : writtenSize
         var columns: [(column: Column, lane: Lane?)] = []
-        var words = 0, numbers = 0, sizes = 0, models = 0
+        var words = 0, numbers = 0, sizes = 0, models = 0, floors = 0
         for (i, lane) in lanes.enumerated() {
             var kind = Kind.other
             if i == nameAt { kind = .name }
             else if i < nameAt { kind = .other }
-            else if lane.number { kind = lane.floors ? .other : .quantity; numbers += 1 }
+            else if lane.floors { floors += 1 }
+            else if lane.number { kind = .quantity; numbers += 1 }
             else if lane.cells.filter({ sized.hits($0.text) }).count >= 2 { kind = .size; sizes += 1 }
             else if lane.share(Rx("\\d")) < 0.2 { words += 1 }
             else {
@@ -1686,7 +1687,11 @@ struct CargoSheetParser {
         if models > 0, let end = columns.firstIndex(where: { $0.column.kind == .size }) {
             for i in nameAt..<max(nameAt, end) where columns[i].column.kind == .other { columns[i].column.kind = .name }
         }
-        guard words >= 1 || sizes == 1, numbers == 1, lanes[nameAt].cells.count * 2 >= rows.filter({ $0.tokens.count >= 2 }).count else { return nil }
+        // 「1200｜700｜720」と3つの列に分かれた寸法。階の列があるときだけ、順番どおりに長さ・幅・高さとみなす
+        let counts = columns.indices.filter { columns[$0].column.kind == .quantity }
+        let split = floors > 0 && sizes == 0 && counts.count == 3 && counts[2] - counts[0] == 2
+        if split { for (i, k) in zip(counts, [Kind.length, .width, .height]) { columns[i].column.kind = k } }
+        guard words >= 1 || sizes == 1, numbers == 1 || split || (sizes == 1 && numbers == 0 && floors > 0), lanes[nameAt].cells.count * 2 >= rows.filter({ $0.tokens.count >= 2 }).count else { return nil }
         var h = Header()
         h.inferred = true
         return Grid(base: h, columns: columns)
