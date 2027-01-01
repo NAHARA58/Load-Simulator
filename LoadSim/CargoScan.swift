@@ -598,11 +598,19 @@ struct CargoSheetParser {
         guard lines.count >= 40, let left = boxes.map(\.minX).min(), let right = boxes.map(\.maxX).max(),
               let top = boxes.map(\.minY).min(), let bottom = boxes.map(\.maxY).max(), right > left, bottom > top else { return skew }
         skew.x0 = (left + right) / 2
-        // まず、長い文字の並びそのものの傾きから見当をつける
-        let long = lines.compactMap { l -> (y: CGFloat, slope: CGFloat)? in
+        let height = boxes.map(\.height).sorted()[boxes.count / 2]
+        // まず、長い文字の並びそのものの傾きと、右隣の文字との高さの差から見当をつける
+        var long = lines.compactMap { l -> (y: CGFloat, slope: CGFloat)? in
             let box = l.tokens.reduce(CGRect.null) { $0.union($1.box) }
             return box.width > box.height * 3 && abs(l.angle) < 0.2 && l.angle != 0 ? (box.midY, tan(l.angle)) : nil
-        }.sorted { $0.y < $1.y }
+        }
+        for a in boxes {
+            // 遠い文字ほど傾きが正確に出るが、離れすぎると隣の行と取り違える
+            let right = boxes.filter { $0.minX > a.maxX && $0.minX - a.maxX < height * 14 && abs($0.midY - a.midY) < height * 0.55 }
+            guard let b = right.min(by: { $0.minX < $1.minX }), b.midX - a.midX > height * 3 else { continue }
+            long.append(((a.midY + b.midY) / 2, (b.midY - a.midY) / (b.midX - a.midX)))
+        }
+        long.sort { $0.y < $1.y }
         guard long.count >= 8 else { return skew }
         func middle(_ part: ArraySlice<(y: CGFloat, slope: CGFloat)>) -> (y: CGFloat, slope: CGFloat) {
             (part.map(\.y).sorted()[part.count / 2], part.map(\.slope).sorted()[part.count / 2])
@@ -614,7 +622,6 @@ struct CargoSheetParser {
         let m = middle(long[...])
         let s0 = m.slope + b0 * (center - m.y)
         // 次に、文字がいちばんはっきり横の行にそろうところを、その近くで探す
-        let height = boxes.map(\.height).sorted()[boxes.count / 2]
         let bin = max(height / 4, 1)
         var best: (score: CGFloat, skew: Skew) = (-1, skew)
         func search(_ s: CGFloat, _ d: CGFloat, _ step: CGFloat, _ count: Int) {
@@ -1689,6 +1696,15 @@ struct CargoSheetParser {
         // 品名より左の数字は行番号
         if let nameAt { for i in 0..<nameAt where lanes[i].lane.number && out[i] == nil { out[i] = column(.other) } }
 
+        // 「台数｜幅｜奥行｜高さ」の台数を読めず、幅の列を台数に当てたもの。すぐ右に寸法が2つ並び、数字の大きさも寸法と同じくらいなら寸法とみなす
+        func typical(_ i: Int) -> Double {
+            let values = lanes[i].lane.cells.compactMap { Double($0.text) }.sorted()
+            return values.isEmpty ? 0 : values[values.count / 2]
+        }
+        if let i = out.firstIndex(where: { $0?.kind == .quantity }), i + 2 < out.count, lanes[i].lane.number,
+           [out[i + 1], out[i + 2]].allSatisfy({ [.length, .width, .height].contains($0?.kind) }), typical(i) >= 50, typical(i) * 8 > typical(i + 2) {
+            out[i] = nil
+        }
         // 長さ・幅・高さの見出しが欠けていれば、並んだ3つの数字の列で補う
         let sides: [Kind] = [.length, .width, .height]
         let known = out.indices.filter { out[$0].map { sides.contains($0.kind) } ?? false }
@@ -1763,10 +1779,6 @@ struct CargoSheetParser {
             }
             columns.append((Column(kind: kind, minX: 0, maxX: 0), lane))
         }
-        guard models == 0 || (sizes == 1 && words >= 1) else { return nil }
-        if models > 0, let end = columns.firstIndex(where: { $0.column.kind == .size }) {
-            for i in nameAt..<max(nameAt, end) where columns[i].column.kind == .other { columns[i].column.kind = .name }
-        }
         // 「1200｜700｜720」と3つの列に分かれた寸法。階の列があるときだけ、順番どおりに長さ・幅・高さとみなす
         let counts = columns.indices.filter { columns[$0].column.kind == .quantity }
         let split = floors > 0 && sizes == 0 && counts.count == 3 && counts[2] - counts[0] == 2
@@ -1779,6 +1791,17 @@ struct CargoSheetParser {
         if counted {
             for (i, k) in zip(counts, [Kind.length, .width, .height]) { columns[i].column.kind = k }
             if counts.count == 5 { columns[counts[4]].column.kind = .other }
+            // 個数の列がまるごと読めず、その右の「1」ばかりの列だけが見つかったとき。個数があるはずの場所をあとで読み直す
+            let at = counts.map { i in lanes[i].cells.map(\.box.midX).sorted()[lanes[i].cells.count / 2] }
+            let step = at[2] - at[1]
+            if counts.count == 4, same(counts[3]), at[3] - at[2] > 1.6 * step {
+                columns[counts[3]].column.kind = .other
+                columns.append((Column(kind: .quantity, minX: at[2] + step * 0.85, maxX: at[2] + step * 1.15), nil))
+            }
+        }
+        guard models == 0 || (sizes == 1 && words >= 1) || counted else { return nil }
+        if models > 0, let end = columns.firstIndex(where: { $0.column.kind == .size }) {
+            for i in nameAt..<max(nameAt, end) where columns[i].column.kind == .other { columns[i].column.kind = .name }
         }
         guard words >= 1 || sizes == 1, numbers == 1 || split || counted || (sizes == 1 && numbers == 0 && floors > 0), lanes[nameAt].cells.count * 2 >= rows.filter({ $0.tokens.count >= 2 }).count else { return nil }
         var h = Header()

@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["pm_lab*", "pm_fire*", "pm_lib*"]
+        part: ["pm_lab*", "pm_fire*", "pm_lib*", "pm_school*"]
     steps:
       - uses: actions/checkout@v4
       - run: |
