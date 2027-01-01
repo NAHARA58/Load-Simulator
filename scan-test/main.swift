@@ -155,7 +155,6 @@ for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     let page = read.1
     print("  時間 \(Int(Date().timeIntervalSince(began) * 1000))ms")
     if path.contains("pm_") { let k = CargoSheetParser.skew(of: try ScanReader.lines(in: read.0, japanese: true, correction: false)); print("  傾き 上\(k.slope(at: 0)) 下\(k.slope(at: CGFloat(read.0.height)))") }
-    if photo { try dump(read.0); let k = CargoSheetParser.skew(of: try ScanReader.lines(in: read.0, japanese: true, correction: false)); print("  傾きF \(k)") }
     if photo {
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
     }

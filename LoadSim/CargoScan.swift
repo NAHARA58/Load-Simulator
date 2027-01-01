@@ -309,11 +309,20 @@ enum ScanReader {
             return (image, readings, page(readings, in: image, filling: false))
         }
         var best = try attempt(image)
-        func improve(_ other: CGImage?, flattened: Bool = false) {
-            guard let other, let next = try? attempt(other) else { print("DBG improve none"); return }
-            print("DBG improve", flattened, next.page.score, best.page.score, next.page.warp, best.page.warp, CargoSheetParser.skew(of: next.readings[0].lines), CargoSheetParser.skew(of: best.readings[0].lines))
-            guard !next.page.records.isEmpty,
-                  next.page.score >= best.page.score, !flattened || best.page.score == 0 || next.page.warp < best.page.warp + 0.02 else { return }
+        /// 行の傾き。上端と下端の大きいほう
+        func slant(_ a: (image: CGImage, readings: [Reading], page: ScanPage)) -> CGFloat {
+            let skew = CargoSheetParser.skew(of: a.readings[0].lines)
+            return max(abs(skew.slope(at: 0)), abs(skew.slope(at: CGFloat(a.image.height))))
+        }
+        func improve(_ other: CGImage?, flattened: Bool = false, leveled: Bool = false) {
+            guard let other, let next = try? attempt(other), !next.page.records.isEmpty else { return }
+            if best.page.score > 0 {
+                // 紙でないものを紙と間違えて補正すると、行がかえって傾く
+                if flattened, next.page.warp >= best.page.warp + 0.02 || slant(next) > slant(best) + 0.01 { return }
+                // 行が水平になっていれば、点数が少し下がっても、読み直しや切り抜きの位置が正確になる
+                let allowance = leveled && slant(next) < 0.01 ? 0.8 : 1
+                guard Double(next.page.score) >= Double(best.page.score) * allowance else { return }
+            }
             best = next
         }
         // 文字の並びが傾いていれば水平に直す。横向きや逆さまに撮った写真もここで起こす
@@ -322,8 +331,7 @@ enum ScanReader {
         }
         improve(straightened(best.image), flattened: true)
         // 紙を見つけ損ねると、行が上と下で違う向きに傾いたまま残る。行が水平になるように直して読み直す
-        improve(leveled(best.image, CargoSheetParser.skew(of: best.readings[0].lines)))
-        print("DBG final")
+        improve(leveled(best.image, CargoSheetParser.skew(of: best.readings[0].lines)), leveled: true)
         return (best.image, page(best.readings, in: best.image, filling: true))
     }
 
@@ -1400,6 +1408,15 @@ struct CargoSheetParser {
             return most.key != "1" && most.value * 5 >= cells.count * 4
         }
 
+        /// 品名らしさ。中身の種類の多さと、言葉の長さ（数字や英字は少なめに数える）から決める
+        var variety: Double {
+            let texts = cells.map(\.text)
+            let lengths = texts.map { t in
+                Double(Rx("[\\p{Han}\\p{Hiragana}\\p{Katakana}ー]").all(t).count) + 0.3 * Double(Rx("[a-z]").all(t).count)
+            }.sorted()
+            return Double(Set(texts).count) * min(lengths[lengths.count / 2], 8)
+        }
+
         /// その高さでの左右の端
         func span(at y: CGFloat) -> (CGFloat, CGFloat) {
             if ragged {
@@ -1661,20 +1678,11 @@ struct CargoSheetParser {
             default: i -= 1; j -= 1; match[i] = j
             }
         }
-        print("DBG heads", heads.map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))\($0.weakName ? "w" : "")" })
-        for i in lanes.indices { print("DBG lane", i, lanes[i].lane.number, lanes[i].lane.cells.count, lanes[i].span, match[i].map { "\(heads[$0].kind)" } ?? "-", lanes[i].lane.cells.prefix(4).map(\.text)) }
         var base = header
         var out: [Column?] = match.map { $0.map { heads[$0] } }
         func column(_ k: Kind) -> Column { Column(kind: k, minX: 0, maxX: 0) }
 
-        /// 品名らしさ。中身の種類の多さと、言葉の長さ（数字や英字は少なめに数える）から決める
-        func variety(_ i: Int) -> Double {
-            let texts = lanes[i].lane.cells.map(\.text)
-            let lengths = texts.map { t in
-                Double(Rx("[\\p{Han}\\p{Hiragana}\\p{Katakana}ー]").all(t).count) + 0.3 * Double(Rx("[a-z]").all(t).count)
-            }.sorted()
-            return Double(Set(texts).count) * min(lengths[lengths.count / 2], 8)
-        }
+        func variety(_ i: Int) -> Double { lanes[i].lane.variety }
         // 品名の欄。見出しがなければ、いちばん中身の違う文字の列
         if !heads.contains(where: { $0.kind == .name }) {
             if let i = lanes.indices.filter({ !lanes[$0].lane.number && out[$0] == nil }).max(by: { variety($0) < variety($1) }) {
@@ -1717,8 +1725,8 @@ struct CargoSheetParser {
         let sizeAt = out.firstIndex { $0?.kind == .size }
         let numbers = lanes.indices.filter { lanes[$0].lane.number }
         var wanted = known.isEmpty ? (sizeAt.map { lanes[$0].lane.number ? [$0] : [] } ?? []) : known
-        // 「寸法」だけが読めて、その下の数字の列とつながらなかったとき。品名の右に大きな数字の列がちょうど3つ並んでいれば寸法とみなす
-        if wanted.isEmpty, heads.contains(where: { $0.kind == .size }) || lost != nil {
+        // 寸法の見出しを読めなかったとき。品名の右に大きな数字の列がちょうど3つ並んでいれば寸法とみなす
+        if wanted.isEmpty, !out.contains(where: { $0?.kind == .size }) {
             let large = numbers.filter { $0 > nameAt ?? -1 && out[$0] == nil && typical($0) >= 50 }
             if large.count == 3, large[2] - large[0] == 2 { wanted = large }
         }
@@ -1770,8 +1778,10 @@ struct CargoSheetParser {
     /// 見出しのない表。品名・個数のほかに、部屋名のような言葉の列があるものだけを表とみなす
     private static func plainGrid(_ rows: [Row]) -> Grid? {
         let lanes = findLanes(rows).sorted { $0.cells[0].box.minX < $1.cells[0].box.minX }
-        guard rows.count >= 3, let nameAt = lanes.firstIndex(where: { !$0.number }) else { return nil }
-        for (i, l) in lanes.enumerated() { print("DBG plain", i, l.number, l.cells.count, Int(l.cells[0].box.minX), l.cells.prefix(5).map(\.text)) }
+        guard rows.count >= 3, var nameAt = lanes.firstIndex(where: { !$0.number }) else { return nil }
+        // 品名の左に「書庫」「会議室」のような部屋名の列があるとき。同じ言葉のくり返しが多いので、ずっと中身の多い列を品名とする
+        if let better = lanes.indices.filter({ !lanes[$0].number && lanes[$0].share(writtenSize) < 0.3 }).max(by: { lanes[$0].variety < lanes[$1].variety }),
+           better > nameAt, lanes[better].variety > 3 * lanes[nameAt].variety { nameAt = better }
         // 寸法がきちんと並んだ列があれば、型番の「L20」などを寸法の列と間違えない
         let sized = lanes.contains { $0.share(size3) > 0.5 } ? size3 : writtenSize
         var columns: [(column: Column, lane: Lane?)] = []
@@ -1795,6 +1805,11 @@ struct CargoSheetParser {
         let counts = columns.indices.filter { columns[$0].column.kind == .quantity }
         let split = floors > 0 && sizes == 0 && counts.count == 3 && counts[2] - counts[0] == 2
         if split { for (i, k) in zip(counts, [Kind.length, .width, .height]) { columns[i].column.kind = k } }
+        // 「数量｜階」と並び、階がすべて1の表
+        if sizes == 1, counts.count == 2, counts[1] - counts[0] == 1, columns[counts[1]].lane?.share(Rx("^1$")) ?? 0 >= 0.8 {
+            columns[counts[1]].column.kind = .other
+            numbers = 1
+        }
         // 「600｜70｜900｜2｜1」のように、寸法3つのすぐ右に個数が並ぶ表。その右は、階のように同じ数字が続く列だけを認める
         func middle(_ i: Int) -> Double { columns[i].lane?.cells.compactMap { Double($0.text) }.sorted().dropFirst((columns[i].lane?.cells.count ?? 0) / 2).first ?? 0 }
         func same(_ i: Int) -> Bool { columns[i].lane?.share(Rx("^1$")) ?? 0 >= 0.8 }
