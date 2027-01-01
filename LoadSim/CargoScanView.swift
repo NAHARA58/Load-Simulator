@@ -1,6 +1,4 @@
 import SwiftUI
-import AVFoundation
-import VisionKit
 import PhotosUI
 
 // 紙の荷物リストを撮影 → 読み取り → 確認と修正 → 荷物をまとめて作成
@@ -111,15 +109,10 @@ struct ScanResult {
         for page in pages {
             autoreleasepool {
                 guard var image = upright(page) else { return }
-                let sheet: ScanPage
-                switch source {
-                case .camera:   // スキャナが紙をまっすぐに直している
-                    guard let read = try? ScanReader.read(image) else { return }
-                    sheet = read
-                case .photos:
-                    guard let read = try? ScanReader.readPhoto(image) else { return }
-                    (image, sheet) = read
-                }
+                // カメラで撮った写真は、利用者が決めた四隅でもう切り出してある
+                guard let read = try? ScanReader.readPhoto(image, findPaper: source == .photos) else { return }
+                let sheet = read.page
+                image = read.image
                 records += sheet.records.map { ($0, crop(image, $0.box)) }
                 out.skipped += sheet.skipped.compactMap { crop(image, $0) }
             }
@@ -170,37 +163,6 @@ enum ScanSource: String, Identifiable {
     var id: String { rawValue }
 }
 
-/// 紙の四隅を自動で見つけて、まっすぐに直す iPhone 標準のスキャナ。何枚でも続けて撮れる
-private struct DocumentCamera: UIViewControllerRepresentable {
-    let onFinish: ([UIImage]) -> Void
-    let onCancel: () -> Void
-    let onError: () -> Void
-
-    static var denied: Bool {
-        let status = AVCaptureDevice.authorizationStatus(for: .video)
-        return status == .denied || status == .restricted
-    }
-
-    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
-        let camera = VNDocumentCameraViewController()
-        camera.delegate = context.coordinator
-        return camera
-    }
-    func updateUIViewController(_ controller: VNDocumentCameraViewController, context: Context) {}
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
-        private let parent: DocumentCamera
-        init(_ parent: DocumentCamera) { self.parent = parent }
-
-        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
-            parent.onFinish((0..<scan.pageCount).map { scan.imageOfPage(at: $0) })
-        }
-        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { parent.onCancel() }
-        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) { parent.onError() }
-    }
-}
-
 /// 写真ライブラリから選ぶ iPhone 標準の画面。アプリに渡るのは選んだ写真だけなので、許可はいらない
 private struct PhotoLibrary: UIViewControllerRepresentable {
     let onPick: ([NSItemProvider]) -> Void
@@ -249,11 +211,10 @@ struct CargoScanView: View {
         case .pick:
             if source == .photos {
                 PhotoLibrary(onPick: open).ignoresSafeArea()
-            } else if !VNDocumentCameraViewController.isSupported || DocumentCamera.denied {
+            } else if !PaperCameraModel.available {
                 unavailable
             } else {
-                DocumentCamera(onFinish: { read($0) }, onCancel: { dismiss() }, onError: { phase = .unavailable })
-                    .ignoresSafeArea()
+                PaperCameraView(onFinish: { read($0) }, onCancel: { dismiss() }, onError: { phase = .unavailable })
             }
         case .reading:
             VStack(spacing: 14) {
