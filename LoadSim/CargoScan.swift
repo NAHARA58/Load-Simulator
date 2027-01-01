@@ -473,6 +473,8 @@ struct CargoSheetParser {
         var weightUnit: InputUnit?
         /// 個数を「正」の字で数えている表
         var tally = false
+        /// 表の数字1文字の幅。分からなければ0
+        var digit: CGFloat = 0
         /// 見出しではなく、中身から寸法の欄と分かった
         var sizeGuessed = false
         /// 見出しのない表で、文字の並びから欄を決めたもの
@@ -1168,6 +1170,15 @@ struct CargoSheetParser {
             }
             rec.check.formUnion([.size, .weight, .quantity])
         }
+        // 右ぞろえの列で、数字のすぐ右の枠線が「1」と読まれて「2」が「21」になったもの。
+        // 本物の「21」なら2文字分左から始まるが、枠線なら1文字分しか左にない
+        for (i, item) in items.enumerated() where header.digit > 0 && item.column.exact && item.column.numbers && item.column.kind != .other {
+            guard item.value >= 11, item.value == item.value.rounded(), Int(item.value) % 10 == 1 else { continue }
+            let count = CGFloat(String(Int(item.value)).count)
+            guard item.column.maxX - item.span.0 < (count - 0.75) * header.digit else { continue }
+            items[i].value = (item.value / 10).rounded(.down)
+            rec.check.formUnion(item.column.kind == .quantity ? [.quantity] : item.column.kind == .weight ? [.weight] : [.size])
+        }
         var inSize: [Item] = []
         for (i, item) in items.enumerated() where header.laned && item.value >= 100 && item.value == item.value.rounded() {
             // 右のけい線が「1」と読まれて「50」が「501」になったもの。ほかの行が5や10の倍数ばかりなら読み違い
@@ -1450,11 +1461,23 @@ struct CargoSheetParser {
     private struct Grid {
         var base: Header
         var columns: [(column: Column, lane: Lane?)]
+        /// 数字1文字の幅。枠線の混ざりにくい、3桁以上の数字から求める
+        let digit: CGFloat
+
+        init(base: Header, columns: [(column: Column, lane: Lane?)]) {
+            self.base = base
+            self.columns = columns
+            let widths = columns.compactMap(\.lane).filter(\.number).flatMap(\.cells)
+                .filter { $0.text.count >= 3 && $0.text.allSatisfy(\.isNumber) }
+                .map { $0.box.width / CGFloat($0.text.count) }.sorted()
+            digit = widths.count >= 4 ? widths[widths.count / 2] : 0
+        }
 
         /// その高さの行で使う見出し
         func header(at y: CGFloat) -> Header {
             var h = base
             h.laned = true
+            h.digit = digit
             h.columns = columns.map { c, lane in
                 var c = c
                 if let lane {
