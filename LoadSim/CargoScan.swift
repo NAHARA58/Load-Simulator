@@ -599,59 +599,47 @@ struct CargoSheetParser {
               let top = boxes.map(\.minY).min(), let bottom = boxes.map(\.maxY).max(), right > left, bottom > top else { return skew }
         skew.x0 = (left + right) / 2
         let height = boxes.map(\.height).sorted()[boxes.count / 2]
-        // まず、長い文字の並びそのものの傾きと、右隣の文字との高さの差から見当をつける
-        var long = lines.compactMap { l -> (y: CGFloat, slope: CGFloat)? in
-            let box = l.tokens.reduce(CGRect.null) { $0.union($1.box) }
-            return box.width > box.height * 3 && abs(l.angle) < 0.2 && l.angle != 0 ? (box.midY, tan(l.angle)) : nil
-        }
+        let span = bottom - top, center = (top + bottom) / 2, bin = max(height / 4, 1)
+        // 近くの文字どうしの高さの差。遠くだけを見ると、1行ずれた並びもそろって見えてしまう
+        var pairs: [(y: CGFloat, dx: CGFloat, dy: CGFloat, weight: CGFloat)] = []
         for a in boxes {
-            // 遠い文字ほど傾きが正確に出るが、離れすぎると隣の行と取り違える
-            let right = boxes.filter { $0.minX > a.maxX && $0.minX - a.maxX < height * 14 && abs($0.midY - a.midY) < height * 0.55 }
-            guard let b = right.min(by: { $0.minX < $1.minX }), b.midX - a.midX > height * 3 else { continue }
-            long.append(((a.midY + b.midY) / 2, (b.midY - a.midY) / (b.midX - a.midX)))
+            for b in boxes where b.minX > a.maxX && b.minX - a.maxX < height * 16 && abs(b.midY - a.midY) < height * 2.5 {
+                let dx = b.midX - a.midX
+                pairs.append((a.midY, dx, b.midY - a.midY, 1 / (1 + dx / (8 * height))))
+            }
         }
-        long.sort { $0.y < $1.y }
-        guard long.count >= 8 else { return skew }
-        func middle(_ part: ArraySlice<(y: CGFloat, slope: CGFloat)>) -> (y: CGFloat, slope: CGFloat) {
-            (part.map(\.y).sorted()[part.count / 2], part.map(\.slope).sorted()[part.count / 2])
-        }
-        let third = long.count / 3
-        let p = middle(long.prefix(third)), q = middle(long.suffix(third))
-        let span = bottom - top, center = (top + bottom) / 2
-        let b0 = q.y - p.y > span * 0.25 ? (q.slope - p.slope) / (q.y - p.y) : 0
-        let m = middle(long[...])
-        let s0 = m.slope + b0 * (center - m.y)
-        // 次に、文字がいちばんはっきり横の行にそろうところを、その近くで探す
-        let bin = max(height / 4, 1)
-        var best: (score: CGFloat, skew: Skew) = (-1, skew)
-        func search(_ s: CGFloat, _ d: CGFloat, _ step: CGFloat, _ count: Int) {
-            for i in -count...count {
-                for k in -count...count {
-                    // center での傾きと、上端と下端での傾きの差の半分
-                    let middle = s + CGFloat(i) * step, half = d + CGFloat(k) * step
-                    let b = half / (span / 2)
-                    let t = Skew(x0: skew.x0, a: middle - b * center, b: b)
-                    var counts = [CGFloat](repeating: 0, count: Int(span * 1.6 / bin) + 4)
+        guard pairs.count >= 20 else { return skew }
+        var best: (score: CGFloat, middle: CGFloat, half: CGFloat) = (0, whole, 0)
+        /// 表のまん中での傾き middle と、下端とまん中での傾きの差 half を変えながら、文字がいちばんはっきり横の行にそろうところを探す
+        func search(_ m: CGFloat, _ h: CGFloat, _ steps: (CGFloat, CGFloat), _ counts: (Int, Int)) {
+            var sums = [CGFloat](repeating: 0, count: Int(span * 1.6 / bin) + 4)
+            for i in -counts.0...counts.0 {
+                for k in -counts.1...counts.1 {
+                    let middle = m + CGFloat(i) * steps.0, half = h + CGFloat(k) * steps.1
+                    let b = half / (span / 2), t = Skew(x0: skew.x0, a: middle - b * center, b: b)
+                    var near: CGFloat = 0
+                    for p in pairs { near += max(0, 0.4 - abs(p.dy - (t.a + b * p.y) * p.dx) / height) * p.weight }
+                    guard near > 0 else { continue }
+                    for n in sums.indices { sums[n] = 0 }
                     for box in boxes {
                         let at = (t.level(box) - top + span * 0.3) / bin
-                        guard at > 0, Int(at) + 1 < counts.count else { continue }
+                        guard at > 0, Int(at) + 1 < sums.count else { continue }
                         let f = at - at.rounded(.down)
-                        counts[Int(at)] += 1 - f
-                        counts[Int(at) + 1] += f
+                        sums[Int(at)] += 1 - f
+                        sums[Int(at) + 1] += f
                     }
                     var score: CGFloat = 0
-                    for n in 1..<counts.count { score += counts[n] * counts[n] + counts[n] * counts[n - 1] }
-                    // 1行ずれた並びもそろって見えるので、文字そのものの傾きから離れるほど低く見る
-                    let off = (pow(middle - s0, 2) + pow(half - b0 * span / 2, 2)) / (0.015 * 0.015)
-                    score /= 1 + off
-                    if score > best.score { best = (score, t) }
+                    for n in 1..<sums.count { score += sums[n] * (sums[n] + sums[n - 1]) }
+                    if score * near > best.score { best = (score * near, middle, half) }
                 }
             }
         }
-        search(s0, b0 * span / 2, 0.0025, 10)
-        let near = best.skew
-        search(near.slope(at: center), near.b * span / 2, 0.0006, 4)
-        return best.skew
+        search(0, 0, (0.0025, 0.005), (32, 10))
+        guard best.score > 0 else { return skew }
+        search(best.middle, best.half, (0.0006, 0.0012), (4, 4))
+        skew.b = best.half / (span / 2)
+        skew.a = best.middle - skew.b * center
+        return skew
     }
 
     private static func tilt(of lines: [ScanLine]) -> CGFloat {
@@ -1701,8 +1689,10 @@ struct CargoSheetParser {
             let values = lanes[i].lane.cells.compactMap { Double($0.text) }.sorted()
             return values.isEmpty ? 0 : values[values.count / 2]
         }
+        var lost: Column?
         if let i = out.firstIndex(where: { $0?.kind == .quantity }), i + 2 < out.count, lanes[i].lane.number,
            [out[i + 1], out[i + 2]].allSatisfy({ [.length, .width, .height].contains($0?.kind) }), typical(i) >= 50, typical(i) * 8 > typical(i + 2) {
+            lost = out[i]
             out[i] = nil
         }
         // 長さ・幅・高さの見出しが欠けていれば、並んだ3つの数字の列で補う
@@ -1752,6 +1742,7 @@ struct CargoSheetParser {
             if c.kind == .size, columns.contains(where: { sides.contains($0.column.kind) }) { continue }
             columns.append((c, nil))
         }
+        if let lost, !columns.contains(where: { $0.column.kind == .quantity }) { columns.append((lost, nil)) }
         return Grid(base: base, columns: columns)
     }
 
@@ -1786,16 +1777,18 @@ struct CargoSheetParser {
         // 「600｜70｜900｜2｜1」のように、寸法3つのすぐ右に個数が並ぶ表。その右は、階のように同じ数字が続く列だけを認める
         func middle(_ i: Int) -> Double { columns[i].lane?.cells.compactMap { Double($0.text) }.sorted().dropFirst((columns[i].lane?.cells.count ?? 0) / 2).first ?? 0 }
         func same(_ i: Int) -> Bool { columns[i].lane?.share(Rx("^1$")) ?? 0 >= 0.8 }
-        let counted = !split && sizes == 0 && words >= 1 && (4...5).contains(counts.count) && counts[3] - counts[0] == 3
-            && counts[0..<3].allSatisfy { middle($0) >= 20 } && middle(counts[3]) < 20 && (counts.count == 4 || same(counts[4]))
+        let counted = !split && sizes == 0 && words >= 1 && (3...5).contains(counts.count) && counts[2] - counts[0] == 2 && counts[0..<3].allSatisfy { middle($0) >= 20 }
+            && (counts.count == 3 || (counts[3] - counts[2] == 1 && middle(counts[3]) < 20)) && (counts.count < 5 || same(counts[4]))
         if counted {
             for (i, k) in zip(counts, [Kind.length, .width, .height]) { columns[i].column.kind = k }
             if counts.count == 5 { columns[counts[4]].column.kind = .other }
-            // 個数の列がまるごと読めず、その右の「1」ばかりの列だけが見つかったとき。個数があるはずの場所をあとで読み直す
-            let at = counts.map { i in lanes[i].cells.map(\.box.midX).sorted()[lanes[i].cells.count / 2] }
+            // 個数の列がまるごと読めず、その右の列だけが見つかったとき。個数があるはずの場所をあとで読み直す
+            func center(_ i: Int) -> CGFloat { lanes[i].cells.map(\.box.midX).sorted()[lanes[i].cells.count / 2] }
+            let at = counts.map(center)
             let step = at[2] - at[1]
-            if counts.count == 4, same(counts[3]), at[3] - at[2] > 1.6 * step {
-                columns[counts[3]].column.kind = .other
+            let next = counts[2] + 1 < lanes.count ? center(counts[2] + 1) : .infinity
+            if counts.count == 3 ? next - at[2] > 1.6 * step : counts.count == 4 && same(counts[3]) && at[3] - at[2] > 1.6 * step {
+                if counts.count == 4 { columns[counts[3]].column.kind = .other }
                 columns.append((Column(kind: .quantity, minX: at[2] + step * 0.85, maxX: at[2] + step * 1.15), nil))
             }
         }
