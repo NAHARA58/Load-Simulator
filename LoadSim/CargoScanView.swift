@@ -328,6 +328,8 @@ struct ScanReviewView: View {
     @State private var leaving: Leaving?
     /// まとめて削除する（「荷物の入力」画面の編集と同じ）
     @State private var editing = false
+    /// キーボードが出ている
+    @State private var typing = false
 
     private enum Leaving { case close, retake }
 
@@ -369,7 +371,8 @@ struct ScanReviewView: View {
                     Button(retakeTitle) { if drafts.isEmpty { onRetake() } else { leaving = .retake } }
                 }
             }
-            .keyboardDone()
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
             .alert(tr("読み取った内容を破棄しますか？", "Discard these results?"),
                    isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), presenting: leaving) { next in
                 Button(tr("破棄する", "Discard"), role: .destructive) {
@@ -488,7 +491,32 @@ struct ScanReviewView: View {
         }
         .themedList()
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) { importBar }
+        .safeAreaInset(edge: .bottom) {
+            // 入力中は「荷物を作成」を隠し、キーボードを閉じるボタンだけを出す
+            if typing { doneButton } else { importBar }
+        }
+    }
+
+    /// 標準のキーボード用ボタンは、下に固定したボタンがあるこの画面では出ないので、同じ見た目で置く
+    private var doneButton: some View {
+        HStack {
+            Spacer()
+            Button {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            } label: {
+                Text(tr("完了", "Done"))
+                    .font(.body.weight(.semibold))
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 44)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.75))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.accent)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 6)
     }
 
     private var importBar: some View {
