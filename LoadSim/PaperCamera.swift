@@ -1,5 +1,5 @@
 import SwiftUI
-import AVFoundation
+@preconcurrency import AVFoundation
 import Vision
 import CoreImage
 
@@ -115,7 +115,7 @@ struct PaperShot: Identifiable {
 
 // MARK: - カメラ
 
-final class PaperCameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
+final class PaperCameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
     let session = AVCaptureSession()
     private let output = AVCapturePhotoOutput()
     private let queue = DispatchQueue(label: "paper-camera")
