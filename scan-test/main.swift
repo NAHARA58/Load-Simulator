@@ -190,6 +190,10 @@ for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     if photo {
         print("  補正後 \(read.0.width)x\(read.0.height) 元 \(image.width)x\(image.height)")
     }
+    if CommandLine.arguments.contains("--dump") {
+        try dump(read.0)
+        print("  分割 \(CargoSheetParser().findSplits(in: try ScanReader.lines(in: read.0, japanese: true, correction: false)).map { "\($0.top) \($0.bottom) \($0.cuts)" })")
+    }
     for r in page.records { print(" → \(line(r))  要確認:\(r.check.map { "\($0)" }.sorted())") }
     print("   除外 \(page.skipped.count)行  推測単位 \(CargoSheetParser.guessUnit(page.records, imperial: false).rawValue)")
 }
