@@ -461,6 +461,8 @@ struct CargoSheetParser {
         var numbers = false
         /// 「物品 No.」の「物品」のような、品名とは言いきれない見出し
         var weakName = false
+        /// 「No.」「番号」のような行番号の見出し
+        var index = false
     }
     private static let strongName = Rx("品名|名称|品目|名前|item|name|description")
     private static let lengthWord = Rx("長さ|^長|length|^L(?![a-z])")
@@ -565,6 +567,8 @@ struct CargoSheetParser {
         (.width, Rx("幅|巾|^横|よこ|ヨコ|width|^W(?![a-z])")),
         (.length, Rx("長さ|^長$|^縦|たて|タテ|^奥|奥行|length|^[LD](?![a-z])")),
         (.name, Rx("品名|品目|項目|物品(?!リスト|一覧)|備品名?|什器|名称|名前|荷物|商品|品番|内容|貨物|荷姿|item|name|description|cargo|goods|product")),
+        // 「品名」が「品夂」「品各」などと読まれたもの
+        (.name, Rx("^品[\\p{Han}\\p{Katakana}]$")),
     ]
 
     // MARK: 行へのまとめ
@@ -1363,6 +1367,7 @@ struct CargoSheetParser {
                 var c = Column(kind: k, minX: box.minX, maxX: box.maxX)
                 c.saysLength = k == .length && P.lengthWord.hits(words[i])
                 c.weakName = k == .name && !P.strongName.hits(words[i])
+                c.index = k == .other && Rx("^no\\.?$|番号|連番|項番").hits(words[i])
                 if k == .size, let up = Rx("H|高").first(words[i])?.range.location {
                     let others = Rx("[LWD]|縦|長|幅|横|奥").all(words[i]).filter { $0.range.location < up }.count
                     c.heightIndex = min(others, 2)
@@ -1611,6 +1616,9 @@ struct CargoSheetParser {
     /// 「700（1,280）」のように、かっこの中に扉などを開いたときの寸法が書かれたもの。かっこの前の数字だけを使う
     private static func closed(_ rows: [[ScanToken]]) -> [[ScanToken]] {
         let whole = Rx("^(\\d{2,5})\\s*\\([\\d.,]*(\\)?)$"), inside = Rx("^\\(\\d[\\d.,]*(\\)?)$"), tail = Rx("^[\\d.,]+\\)$")
+        // かっこの前の数字が「bOU」のような英字に読まれたもの。かっこの中を寸法にしないよう、外しておく
+        let lost = Rx("^(?![LWDH]\\d)(?=\\d*[a-z])([a-z\\d]{2,5})\\s*\\([\\d.,]{3,}\\)?$")
+        let usual = rows.joined().filter { whole.hits(clean($0.text)) || inside.hits(clean($0.text)) }.count >= 2
         return rows.map { row in
             var open = false
             return row.reduce(into: [ScanToken]()) { out, t in
@@ -1623,6 +1631,11 @@ struct CargoSheetParser {
                     var t = t
                     t.text = m.text(1, in: text) ?? text
                     open = m.text(2, in: text) == nil
+                    out.append(t)
+                } else if usual, let m = lost.first(text) {
+                    var t = t
+                    t.text = m.text(1, in: text) ?? text
+                    open = false
                     out.append(t)
                 } else if close, let m = inside.first(text), let last = out.last, Rx("^\\d{2,5}$").hits(clean(last.text)) {
                     out[out.count - 1].box = last.box.union(t.box)
@@ -1957,7 +1970,8 @@ struct CargoSheetParser {
                 if c.kind == .name, now.contains(where: { $0.kind == .name }) || known.count >= 2 {
                     // 品名の左にNo.などがある表では、そこから次の表が始まる
                     let lead = columns.prefix { $0.kind != .name }.map(\.kind)
-                    let from = lead.count < j - first && Array(columns[(j - lead.count)..<j].map(\.kind)) == lead ? j - lead.count : j
+                    var from = lead.count < j - first && Array(columns[(j - lead.count)..<j].map(\.kind)) == lead ? j - lead.count : j
+                    while from - 1 > first, columns[from - 1].index { from -= 1 }
                     starts.append((from, columns[from].minX))
                     first = j
                 } else if sides.contains(c.kind), known.count >= 2, known.contains(c.kind), columns[j - 1].kind != .other, columns[j - 1].kind != .name {
@@ -1980,14 +1994,13 @@ struct CargoSheetParser {
             let heights = cells.map(\.box.height).sorted()
             guard !heights.isEmpty else { continue }
             let height = heights[heights.count / 2], y = rows[last].box.midY
-            let cuts = starts.compactMap { start -> Split.Cut? in
-                let from = columns[start.index - 1].maxX
-                guard start.left > from else { return nil }
+            func cut(from: CGFloat, to: CGFloat) -> Split.Cut? {
+                guard to > from else { return nil }
                 // 見出しの間を通り、文字をいちばん横切らない線
                 var best: (score: CGFloat, cut: Split.Cut)?
                 for a in 0...12 {
                     for b in -16...16 {
-                        let cut = Split.Cut(x: from + (start.left - from) * CGFloat(a) / 12, y: y, slope: CGFloat(b) * 0.01)
+                        let cut = Split.Cut(x: from + (to - from) * CGFloat(a) / 12, y: y, slope: CGFloat(b) * 0.01)
                         var crossed: CGFloat = 0, room = height * 3
                         for box in cells.map(\.box) {
                             let x = cut.at(box.midY)
@@ -1999,6 +2012,19 @@ struct CargoSheetParser {
                     }
                 }
                 return best?.cut
+            }
+            let cuts = starts.compactMap { start -> Split.Cut? in
+                let from = columns[start.index - 1].maxX
+                guard let found = cut(from: from, to: start.left) else { return nil }
+                // 右の表の「No.」の見出しを読めなかったとき。境目のすぐ左に 14、15、16…と続く数字が並んでいれば、右の表の行番号
+                let edge = body.enumerated().compactMap { k, row -> (row: Int, number: Int, left: CGFloat)? in
+                    guard let t = row.tokens.filter({ $0.box.midX < found.at($0.box.midY) && $0.box.minX > from }).max(by: { $0.box.maxX < $1.box.maxX }),
+                          let n = Int(P.clean(t.text)), n < 1000 else { return nil }
+                    return (k, n, t.box.minX)
+                }
+                let chained = zip(edge, edge.dropFirst()).filter { $1.number - $0.number == $1.row - $0.row }.count
+                guard chained >= 3, chained * 2 >= edge.count, let left = edge.map(\.left).min() else { return found }
+                return cut(from: from, to: left) ?? found
             }
             guard cuts.count == starts.count else { continue }
             out.append(Split(skew: skew, top: edge(i), bottom: end < rows.count ? edge(end) : .infinity, cuts: cuts))
@@ -2050,9 +2076,11 @@ struct CargoSheetParser {
         let strict = Rx("\\s*[・･·•.．、,:]" + end), loose = Rx("[\\s・･·•.、,:\\-]*(?<![\\dlI])" + end)
         let open = records.indices.filter { records[$0].inTable && records[$0].quantity == nil }
         guard open.filter({ strict.hits(records[$0].name) }).count >= 2 else { return }
+        // 「・14台」が「・14日」などと読まれたもの
+        let misread = Rx("\\s*[・･·•]\\s*([\\dlI]{1,4})\\s*[\\p{Han}](?=$|\\()")
         for i in open {
             let name = records[i].name
-            guard let m = strict.first(name) ?? loose.first(name), m.range.location > 0, let digits = m.text(1, in: name) else { continue }
+            guard let m = strict.first(name) ?? loose.first(name) ?? misread.first(name), m.range.location > 0, let digits = m.text(1, in: name) else { continue }
             let plain = digits.replacingOccurrences(of: "[lI]", with: "1", options: .regularExpression)
             guard let n = Double(plain), n > 0 else { continue }
             let left = (name as NSString).replacingCharacters(in: m.range, with: " ").trimmingCharacters(in: .whitespaces)
