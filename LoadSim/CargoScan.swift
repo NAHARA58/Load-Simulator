@@ -310,9 +310,7 @@ enum ScanReader {
         }
         var best = try attempt(image)
         func improve(_ other: CGImage?, flattened: Bool = false) {
-            guard let other, let next = try? attempt(other) else { print("DBG improve none"); return }
-            print("DBG improve", flattened, next.page.score, best.page.score, next.page.warp, best.page.warp, CargoSheetParser.skew(of: next.readings[0].lines), CargoSheetParser.skew(of: best.readings[0].lines))
-            guard !next.page.records.isEmpty,
+            guard let other, let next = try? attempt(other), !next.page.records.isEmpty,
                   next.page.score >= best.page.score, !flattened || best.page.score == 0 || next.page.warp < best.page.warp + 0.02 else { return }
             best = next
         }
@@ -323,7 +321,6 @@ enum ScanReader {
         improve(straightened(best.image), flattened: true)
         // 紙を見つけ損ねると、行が上と下で違う向きに傾いたまま残る。行が水平になるように直して読み直す
         improve(leveled(best.image, CargoSheetParser.skew(of: best.readings[0].lines)))
-        print("DBG final")
         return (best.image, page(best.readings, in: best.image, filling: true))
     }
 
@@ -1538,6 +1535,21 @@ struct CargoSheetParser {
         return out
     }
 
+    /// 「215.5」の小数点を読み落とし、「215」と「5」に分かれたもの。小数のある紙で、数字がくっついているときだけつなげる
+    private static func decimals(_ rows: [[ScanToken]]) -> [[ScanToken]] {
+        let number = Rx("^\\d{2,3}$"), digit = Rx("^\\d$")
+        guard rows.joined().filter({ Rx("^\\d{1,3}\\.\\d$").hits($0.text) }).count >= 3 else { return rows }
+        return rows.map { row in
+            row.reduce(into: [ScanToken]()) { out, t in
+                if let last = out.last, number.hits(last.text), digit.hits(t.text), t.box.minX - last.box.maxX < t.box.height * 0.15 {
+                    out[out.count - 1].text = last.text + "." + t.text
+                    out[out.count - 1].box = last.box.union(t.box)
+                    out[out.count - 1].reread = true
+                } else { out.append(t) }
+            }
+        }
+    }
+
     private static func findLanes(_ rows: [Row]) -> [Lane] {
         let heights = rows.flatMap(\.tokens).map(\.box.height).sorted()
         guard !heights.isEmpty else { return [] }
@@ -1646,8 +1658,6 @@ struct CargoSheetParser {
             default: i -= 1; j -= 1; match[i] = j
             }
         }
-        print("DBG heads", heads.map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))\($0.weakName ? "w" : "")" })
-        for i in lanes.indices { print("DBG lane", i, lanes[i].lane.number, lanes[i].lane.cells.count, lanes[i].span, match[i].map { "\(heads[$0].kind)" } ?? "-", lanes[i].lane.cells.prefix(4).map(\.text)) }
         var base = header
         var out: [Column?] = match.map { $0.map { heads[$0] } }
         func column(_ k: Kind) -> Column { Column(kind: k, minX: 0, maxX: 0) }
@@ -1691,7 +1701,8 @@ struct CargoSheetParser {
         }
         var lost: Column?
         if let i = out.firstIndex(where: { $0?.kind == .quantity }), i + 2 < out.count, lanes[i].lane.number,
-           [out[i + 1], out[i + 2]].allSatisfy({ [.length, .width, .height].contains($0?.kind) }), typical(i) >= 50, typical(i) * 8 > typical(i + 2) {
+           [i + 1, i + 2].allSatisfy({ k in lanes[k].lane.number && (out[k].map { [.length, .width, .height, .size].contains($0.kind) } ?? true) }),
+           typical(i) >= 50, typical(i + 1) >= 50, typical(i) * 8 > typical(i + 2) {
             lost = out[i]
             out[i] = nil
         }
@@ -1700,7 +1711,12 @@ struct CargoSheetParser {
         let known = out.indices.filter { out[$0].map { sides.contains($0.kind) } ?? false }
         let sizeAt = out.firstIndex { $0?.kind == .size }
         let numbers = lanes.indices.filter { lanes[$0].lane.number }
-        let wanted = known.isEmpty ? (sizeAt.map { lanes[$0].lane.number ? [$0] : [] } ?? []) : known
+        var wanted = known.isEmpty ? (sizeAt.map { lanes[$0].lane.number ? [$0] : [] } ?? []) : known
+        // 「寸法」だけが読めて、その下の数字の列とつながらなかったとき。品名の右に大きな数字の列がちょうど3つ並んでいれば寸法とみなす
+        if wanted.isEmpty, heads.contains(where: { $0.kind == .size }) || lost != nil {
+            let large = numbers.filter { $0 > nameAt ?? -1 && out[$0] == nil && typical($0) >= 50 }
+            if large.count == 3, large[2] - large[0] == 2 { wanted = large }
+        }
         if known.count < 3, !wanted.isEmpty, numbers.count >= 3 {
             var choice: (cost: CGFloat, window: [Int])?
             for start in 0...(numbers.count - 3) {
@@ -1750,7 +1766,6 @@ struct CargoSheetParser {
     private static func plainGrid(_ rows: [Row]) -> Grid? {
         let lanes = findLanes(rows).sorted { $0.cells[0].box.minX < $1.cells[0].box.minX }
         guard rows.count >= 3, let nameAt = lanes.firstIndex(where: { !$0.number }) else { return nil }
-        for (i, l) in lanes.enumerated() { print("DBG plain", i, l.number, l.cells.count, Int(l.cells[0].box.minX), l.cells.prefix(5).map(\.text)) }
         // 寸法がきちんと並んだ列があれば、型番の「L20」などを寸法の列と間違えない
         let sized = lanes.contains { $0.share(size3) > 0.5 } ? size3 : writtenSize
         var columns: [(column: Column, lane: Lane?)] = []
@@ -1830,7 +1845,7 @@ struct CargoSheetParser {
 
         let usesTally = lines.contains { $0.tokens.contains { $0.text.hasPrefix("正") && Rx("^正[正王玉E]*[一ー二丅TㄒF下止]?$").hits($0.text) } }
 
-        let rows = P.separated(P.unglued(P.rows(lines))).map { Row($0) }
+        let rows = P.separated(P.unglued(P.decimals(P.rows(lines)))).map { Row($0) }
         /// 次の見出しまでの行
         func body(from start: Int) -> [Row] {
             var out: [Row] = []
