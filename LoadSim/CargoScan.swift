@@ -303,7 +303,7 @@ enum ScanReader {
 
     /// 写真から読むとき。紙の写り方がまちまちなので、向きを直しながら読み、いちばんよく読めたものを使う。
     /// 返す画像は、読み取った位置を切り抜くためのもの
-    static func readPhoto(_ image: CGImage) throws -> PhotoPage {
+    static func readPhoto(_ image: CGImage, findPaper: Bool = true) throws -> PhotoPage {
         func attempt(_ image: CGImage) throws -> (image: CGImage, readings: [Reading], page: ScanPage) {
             let readings = try recognize(image)
             return (image, readings, page(readings, in: image, filling: false))
@@ -329,7 +329,7 @@ enum ScanReader {
         if abs(best.page.angle) > 0.035 {
             improve(render(CIImage(cgImage: image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
         }
-        improve(straightened(best.image), flattened: true)
+        if findPaper { improve(straightened(best.image), flattened: true) }
         // 紙を見つけ損ねると、行が上と下で違う向きに傾いたまま残る。行が水平になるように直して読み直す
         improve(leveled(best.image, CargoSheetParser.skew(of: best.readings[0].lines)), leveled: true)
         return (best.image, page(best.readings, in: best.image, filling: true))

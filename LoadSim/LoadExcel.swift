@@ -23,6 +23,8 @@ struct LoadExcel {
         let items: [Item]
         let map: Picture
         let mapNote: String
+        /// 重さが未入力で、荷重分布図に入っていない荷物があるか
+        let mapMissing: Bool
         /// パレット配置図（登録済みパレットがないときは nil）
         let pallets: Picture?
     }
@@ -278,6 +280,7 @@ struct LoadExcel {
             // 荷重分布図と、パレットがあるときは右にパレット配置図
             let split = UInt16(Self.leftColumns)
             let mapTitle = LoadMap.title + "　" + unit.mapNote
+                + (unit.mapMissing ? tr("（重さが未入力の荷物を除く）", " (excl. cargo without weight)") : "")
             if let pallets = unit.pallets {
                 try check(worksheet_merge_range(s, 3, 0, 3, split - 1, mapTitle, header))
                 try check(worksheet_merge_range(s, 3, split, 3, volumeCol, PalletMap.title + "　" + PalletMap.note, header))

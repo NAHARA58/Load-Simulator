@@ -204,7 +204,7 @@ private struct LoadDocument: FileDocument {
             }
             return LoadExcel.Unit(name: c.name, size: c.sizeText, capacity: weight.display(c.maxLoadKg),
                                   volume: volume.display(c.volumeM3), items: try items(counts),
-                                  map: try picture(map.image(maxSize: area)), mapNote: map.note,
+                                  map: try picture(map.image(maxSize: area)), mapNote: map.note, mapMissing: map.missingNote != nil,
                                   pallets: try pallets.map { try picture($0.image(maxSize: area)) })
         }
         let workbook = LoadExcel(units: details, unloaded: try items(remaining), kinds: cargo.count,
@@ -316,6 +316,7 @@ private struct LoadDocument: FileDocument {
                             line(LoadMap.title, 32, top, 90, bold: true)
                             line(map.note, 112, top + 2, 180, 9)
                             place(map.image(maxSize: area, scale: 4), 32, top + 18, area.width)
+                            if let missing = map.missingNote { fitted(missing, 32, top + 18 + mapHeight + 1, area.width, 8) }
                             line(PalletMap.title, 307, top, 90, bold: true)
                             line(PalletMap.note, 392, top + 2, 175, 9)
                             place(pallets.image(maxSize: area, scale: 4), 307, top + 18, area.width)
@@ -323,6 +324,7 @@ private struct LoadDocument: FileDocument {
                             line(LoadMap.title, 32, top, 170, bold: true)
                             line(map.note, 32, top + 19, 175, 9)
                             line(tr("色が濃いほど重い　●は重心", "Darker is heavier, dot is the center"), 32, top + 34, 175, 9)
+                            if let missing = map.missingNote { fitted(missing, 32, top + 49, 175, 9) }
                             place(map.image(maxSize: CGSize(width: 350, height: mapHeight), scale: 4), 213, top, 350)
                         }
                         y += viewsHeight
@@ -418,33 +420,6 @@ private struct LoadDocument: FileDocument {
             if !remaining.isEmpty {
                 table(tr("未積載", "Unloaded"), tr("外に出した荷物を含む", "Includes items moved outside"), remaining)
             }
-        }
-    }
-}
-
-struct ExportDemo: View {
-    @State private var text = "…"
-    var body: some View {
-        Text(text).task {
-            let d = UserDefaults.standard
-            let store = PlanStore()
-            func c(_ n: String, _ l: Double, _ w: Double, _ h: Double, _ kg: Double, _ q: Int, _ s: CargoShape = .box, _ hue: Double) -> CargoType {
-                CargoType(name: n, shape: s, lengthMM: l, widthMM: w, heightMM: h, weightKg: kg, quantity: q, hue: hue, custom: true, nameEdited: true)
-            }
-            var cargo = [c("つくえ", 580, 250, 500, 5, 50, .box, 0.8), c("ラック (W180×H180cm)", 500, 1800, 1800, 0, 1, .box, 0.3),
-                         c("ドラム缶", 585, 585, 880, 200, 6, .cylinder, 0.55), c("小箱", 100, 100, 50, 0.5, 30, .box, 0.1),
-                         c("とても長い名前の荷物で欄に収まらないもの", 2400, 1100, 1250.0, 1234.5, 2, .box, 0.15), c("巨大な機械", 12000, 2300, 2300, 12500, 1, .box, 0.0)]
-            if d.bool(forKey: "exportPattern") { cargo[0].pattern = CargoPattern.allCases.first }
-            store.cargo = cargo
-            store.container = Catalog.containers.first { $0.id == "truck-4t-wing" } ?? Catalog.containers[0]
-            store.extras = []
-            store.placed = Packer(container: store.container, types: Dictionary(uniqueKeysWithValues: cargo.map { ($0.id, $0) }), mode: .saved).pack(cargo).placed
-            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0], name = d.string(forKey: "exportDemo")!
-            do {
-                try LoadDocument(store: store).data.write(to: dir.appendingPathComponent(name + ".pdf"))
-                try await LoadDocument.excel(store: store).data.write(to: dir.appendingPathComponent(name + ".xlsx"))
-                text = "DONE"
-            } catch { text = "\(error)" }
         }
     }
 }

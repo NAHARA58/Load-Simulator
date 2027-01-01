@@ -7,59 +7,48 @@ final class PickTests: XCTestCase {
     func button(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
-    func testBlank() {
-        continueAfterFailure = false
+    func launch(_ lang: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-lang", "ja", "-blankDemo", "YES"]
+        app.launchArguments = ["-lang", lang, "-paperDemo", "YES"]
         app.launch()
-        XCTAssertTrue(button(app, "5種類の荷物を作成").waitForExistence(timeout: 60)); shot("b1_review")
-        app.buttons["編集"].firstMatch.tap(); sleep(2); shot("b1a_edit")
-        app.cells.element(boundBy: 4).coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap(); sleep(2); shot("b1b_delete")
-        let delete = app.buttons.matching(NSPredicate(format: "label IN {'Delete','削除'}")).firstMatch
-        XCTAssertTrue(delete.waitForExistence(timeout: 5)); delete.tap(); sleep(2)
-        app.buttons["完了"].firstMatch.tap()
-        let make = button(app, "4種類の荷物を作成")
-        XCTAssertTrue(make.waitForExistence(timeout: 20))
-        make.tap(); sleep(2)
-        app.buttons["今の荷物と入れ替える"].firstMatch.tap()
-        sleep(20); shot("b2_list")
-        XCTAssertTrue(button(app, "積める輸送機器を提案").waitForExistence(timeout: 30))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'サイズが未入力の荷物が2種類'")).firstMatch.exists)
-        button(app, "ロッカー,").tap(); sleep(3); shot("b3_editor")
-        let height = app.textFields.matching(NSPredicate(format: "placeholderValue == '未入力'")).firstMatch
-        height.tap(); sleep(1); height.typeText("1800")
-        button(app, "完了").tap(); sleep(2)
-        if app.navigationBars.buttons["完了"].exists { app.navigationBars.buttons["完了"].tap() }
-        sleep(3); shot("b4_filled")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'サイズが未入力の荷物が1種類'")).firstMatch.exists)
-        button(app, "積める輸送機器を提案").tap(); sleep(30); shot("b5_proposal")
-        app.staticTexts["2t 平ボディ（標準）"].firstMatch.tap(); sleep(25); shot("b6_load")
-        print("LOAD24", app.debugDescription.contains("24 / 24"))
+        return app
     }
-
-    func testBulk() {
+    func testPaper() {
         continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-lang", "ja", "-blankDemo", "YES"]
-        app.launch()
-        XCTAssertTrue(button(app, "5種類の荷物を作成").waitForExistence(timeout: 60))
-        button(app, "5種類の荷物を作成").tap(); sleep(2)
-        app.buttons["今の荷物と入れ替える"].firstMatch.tap(); sleep(15)
-        button(app, "荷物を追加").tap(); sleep(4); shot("c1_picker")
-        button(app, "一気に入力").tap(); sleep(3); shot("c2_empty")
-        app.textFields["品名"].firstMatch.tap(); sleep(1); app.typeText("Desk")
-        for n in ["120", "70", "72.5", "35", "4"] { app.buttons["次へ"].firstMatch.tap(); app.typeText(n) }
-        app.buttons["次へ"].firstMatch.tap(); app.typeText("Safe"); sleep(1); shot("c3_typing")
-        app.buttons["完了"].firstMatch.tap(); sleep(1)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '円柱'")).firstMatch.tap(); sleep(2)
-        app.textFields["直径"].firstMatch.tap(); app.typeText("58.5")
-        app.buttons["次へ"].firstMatch.tap(); app.typeText("88")
-        app.buttons["完了"].firstMatch.tap(); sleep(2); shot("c4_cylinder")
-        app.swipeUp(); sleep(1); button(app, "行を追加").tap(); sleep(2); shot("c5_added")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '四角柱'")).firstMatch.exists ? () : app.swipeDown()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '四角柱'")).firstMatch.tap(); sleep(2); shot("c6_box")
-        XCTAssertTrue(button(app, "3種類の荷物を作成").exists)
-        button(app, "3種類の荷物を作成").tap(); sleep(4); app.swipeUp(); sleep(1); shot("c7_list")
-        XCTAssertTrue(button(app, "Desk").exists)
+        let app = launch("ja")
+        XCTAssertTrue(app.buttons["決定"].waitForExistence(timeout: 90)); sleep(3); shot("d1_adjust")
+        let corner = app.descendants(matching: .any)["左上の角"].firstMatch
+        XCTAssertTrue(corner.exists)
+        let from = corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let before = corner.frame
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { self.shot("d2_loupe") }
+        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 40, dy: 50)), withVelocity: .slow, thenHoldForDuration: 6)
+        sleep(1); shot("d3_moved")
+        print("MOVE", before, corner.frame)
+        from.withOffset(CGVector(dx: 40, dy: 50)).press(forDuration: 0.2, thenDragTo: from); sleep(1)
+        print("BACK", corner.frame)
+        app.buttons["回転"].firstMatch.tap(); sleep(2); shot("d4_rotated")
+        for _ in 0..<3 { app.buttons["回転"].firstMatch.tap(); sleep(1) }
+        shot("d5_upright")
+        app.buttons["もう1枚撮る"].firstMatch.tap(); sleep(2); shot("d6_camera")
+        app.buttons["戻る"].firstMatch.tap(); sleep(2)
+        app.buttons["撮り直す"].firstMatch.tap(); sleep(2); app.buttons["戻る"].firstMatch.tap(); sleep(2)
+        app.buttons["決定"].firstMatch.tap(); sleep(1); shot("d7_reading")
+        XCTAssertTrue(button(app, "種類の荷物を作成").waitForExistence(timeout: 400)); sleep(2); shot("e1_result")
+        print("MAKE", button(app, "種類の荷物を作成").label)
+        app.swipeUp(velocity: .slow); sleep(2)
+        let field = app.textFields.matching(NSPredicate(format: "label CONTAINS '個数'")).firstMatch
+        (field.exists ? field : app.textFields.element(boundBy: 3)).tap(); sleep(3); shot("e2_typing")
+        print("HIDDEN", !button(app, "種類の荷物を作成").exists, app.buttons.matching(NSPredicate(format: "label == '完了'")).count)
+        app.buttons["完了"].firstMatch.tap(); sleep(2); shot("e3_done")
+        XCTAssertTrue(button(app, "種類の荷物を作成").exists)
+        XCTAssertEqual(app.keyboards.count, 0)
+    }
+    func testEnglishLandscape() {
+        let app = launch("en")
+        XCTAssertTrue(app.buttons["Use"].waitForExistence(timeout: 90)); sleep(2); shot("f1_en")
+        XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("f2_land")
+        app.buttons["Add a page"].firstMatch.tap(); sleep(2); shot("f3_land_camera")
+        XCUIDevice.shared.orientation = .portrait
     }
 }

@@ -11,9 +11,6 @@ struct LoadSimApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if UserDefaults.standard.string(forKey: "exportDemo") != nil { ExportDemo() } else if UserDefaults.standard.bool(forKey: "blankDemo") {
-                CargoBlankDemo().tint(Theme.accent).preferredColorScheme(.light)
-            } else {
             HomeView()
                 .environmentObject(store)
                 .environmentObject(pro)
@@ -23,37 +20,10 @@ struct LoadSimApp: App {
                 .id(lang)  // 言語を変えたら画面を作り直す
                 .tint(Theme.accent)
                 .preferredColorScheme(.light)
-            }
+                .fullScreenCover(isPresented: .constant(UserDefaults.standard.bool(forKey: "paperDemo"))) {
+                    CargoScanView(source: .camera, hasCargo: true) { _, _ in }.tint(Theme.accent)
+                }
         }
-    }
-}
-
-/// 空欄のある読み取り結果 → 作成 → 荷物の入力
-struct CargoBlankDemo: View {
-    @StateObject private var store = PlanStore()
-    @StateObject private var pro = ProStore()
-    @State private var made = false
-    var body: some View {
-        if made { HomeView().environmentObject(store).environmentObject(pro) } else {
-            ScanReviewView(result: result, source: .photos, hasCargo: true, onRetake: {}) { cargo, _ in
-                store.cargo = cargo
-                store.placed = []
-                store.extras = []
-                made = true
-            }
-        }
-    }
-    private var result: ScanResult {
-        func rec(_ n: String, _ l: Double?, _ w: Double?, _ h: Double?, _ kg: Double?, _ q: Double?) -> ScanDraft {
-            var r = ScanRecord()
-            r.name = n; r.length = l; r.width = w; r.height = h; r.weight = kg; r.quantity = q; r.lengthUnit = .cm
-            return ScanDraft(record: r, guessed: .cm, strip: nil)
-        }
-        var out = ScanResult()
-        out.guessed = .cm
-        out.drafts = [rec("スチール机", 70, 140, 70, nil, nil), rec("ロッカー", 45, 90, nil, nil, 3), rec("金庫", nil, nil, nil, nil, nil),
-                      rec("段ボール", 40, 30, 30, 10, 20), rec("消す荷物", 10, 10, 10, nil, 1)]
-        return out
     }
 }
 
@@ -65,7 +35,7 @@ struct HomeView: View {
     @AppStorage("lang") private var lang = "auto"
     @AppStorage(DisplayUnits.key) private var imperial = false
     @State private var page: TransportGroup = .truck
-    @State private var path: [Route] = UserDefaults.standard.bool(forKey: "blankDemo") ? [.cargo(.cargoFirst)] : []
+    @State private var path: [Route] = []
     @State private var history = ForwardHistory()
     @State private var showSavedPlans = false
     @State private var showPro = false
