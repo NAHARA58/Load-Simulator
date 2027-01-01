@@ -310,7 +310,9 @@ enum ScanReader {
         }
         var best = try attempt(image)
         func improve(_ other: CGImage?, flattened: Bool = false) {
-            guard let other, let next = try? attempt(other), !next.page.records.isEmpty,
+            guard let other, let next = try? attempt(other) else { print("DBG improve none"); return }
+            print("DBG improve", flattened, next.page.score, best.page.score, next.page.warp, best.page.warp, CargoSheetParser.skew(of: next.readings[0].lines), CargoSheetParser.skew(of: best.readings[0].lines))
+            guard !next.page.records.isEmpty,
                   next.page.score >= best.page.score, !flattened || best.page.score == 0 || next.page.warp < best.page.warp + 0.02 else { return }
             best = next
         }
@@ -321,6 +323,7 @@ enum ScanReader {
         improve(straightened(best.image), flattened: true)
         // 紙を見つけ損ねると、行が上と下で違う向きに傾いたまま残る。行が水平になるように直して読み直す
         improve(leveled(best.image, CargoSheetParser.skew(of: best.readings[0].lines)))
+        print("DBG final")
         return (best.image, page(best.readings, in: best.image, filling: true))
     }
 
@@ -1648,6 +1651,8 @@ struct CargoSheetParser {
             default: i -= 1; j -= 1; match[i] = j
             }
         }
+        print("DBG heads", heads.map { "\($0.kind)@\(Int($0.minX))-\(Int($0.maxX))\($0.weakName ? "w" : "")" })
+        for i in lanes.indices { print("DBG lane", i, lanes[i].lane.number, lanes[i].lane.cells.count, lanes[i].span, match[i].map { "\(heads[$0].kind)" } ?? "-", lanes[i].lane.cells.prefix(4).map(\.text)) }
         var base = header
         var out: [Column?] = match.map { $0.map { heads[$0] } }
         func column(_ k: Kind) -> Column { Column(kind: k, minX: 0, maxX: 0) }
@@ -1738,6 +1743,7 @@ struct CargoSheetParser {
     private static func plainGrid(_ rows: [Row]) -> Grid? {
         let lanes = findLanes(rows).sorted { $0.cells[0].box.minX < $1.cells[0].box.minX }
         guard rows.count >= 3, let nameAt = lanes.firstIndex(where: { !$0.number }) else { return nil }
+        for (i, l) in lanes.enumerated() { print("DBG plain", i, l.number, l.cells.count, Int(l.cells[0].box.minX), l.cells.prefix(5).map(\.text)) }
         // 寸法がきちんと並んだ列があれば、型番の「L20」などを寸法の列と間違えない
         let sized = lanes.contains { $0.share(size3) > 0.5 } ? size3 : writtenSize
         var columns: [(column: Column, lane: Lane?)] = []
