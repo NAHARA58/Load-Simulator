@@ -15,7 +15,7 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];c=[x for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'] in ('iPhone 16','iPhone 17','iPhone 15')];print(c[-1]['udid'])")
           xcrun simctl boot $UDID || true
           set -o pipefail
-          xcodebuild -project LoadSim.xcodeproj -scheme LoadSim -configuration Debug -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO build-for-testing > build.log 2>&1 || { grep -E "error:" build.log | sort -u; tail -5 build.log; exit 1; }
+          xcodebuild -project LoadSim.xcodeproj -scheme LoadSim -configuration Debug -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO SWIFT_OPTIMIZATION_LEVEL=-O build-for-testing > build.log 2>&1 || { grep -E "error:" build.log | sort -u; tail -5 build.log; exit 1; }
           grep -E "warning:" build.log | grep -E "PaperCamera|CargoScanView" | sort -u || true
           xcrun simctl bootstatus $UDID -b > /dev/null || true; xcrun simctl install $UDID build/Build/Products/Debug-iphonesimulator/LoadSim.app; xcrun simctl launch $UDID com.nahara.loadsim -lang ja; sleep 60; xcrun simctl terminate $UDID com.nahara.loadsim
           rm -rf shots; mkdir -p shots

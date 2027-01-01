@@ -468,7 +468,7 @@ private struct PaperCornerEditor: View {
             let size = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
             ZStack(alignment: .topLeading) {
                 Image(uiImage: image).resizable().frame(width: size.width, height: size.height)
-                outline(size).fill(Theme.accent.opacity(0.12))
+                outline(size).fill(Theme.accent.opacity(0.05))
                 outline(size).stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
                 ForEach(PaperQuad.Corner.allCases, id: \.self) { corner in
                     handle(corner, size)

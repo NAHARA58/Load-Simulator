@@ -21,11 +21,12 @@ final class PickTests: XCTestCase {
         XCTAssertTrue(corner.exists)
         let from = corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let before = corner.frame
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { self.shot("d2_loupe") }
-        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 40, dy: 50)), withVelocity: .slow, thenHoldForDuration: 6)
+        for t in 3...8 { DispatchQueue.global().asyncAfter(deadline: .now() + Double(t)) { self.shot("d2_loupe\(t)") } }
+        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 40, dy: 50)), withVelocity: .slow, thenHoldForDuration: 8)
         sleep(1); shot("d3_moved")
         print("MOVE", before, corner.frame)
-        from.withOffset(CGVector(dx: 40, dy: 50)).press(forDuration: 0.2, thenDragTo: from); sleep(1)
+        let now = corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        now.press(forDuration: 0.2, thenDragTo: now.withOffset(CGVector(dx: -80, dy: -80))); sleep(1)
         print("BACK", corner.frame)
         app.buttons["回転"].firstMatch.tap(); sleep(2); shot("d4_rotated")
         for _ in 0..<3 { app.buttons["回転"].firstMatch.tap(); sleep(1) }
