@@ -1893,7 +1893,14 @@ struct CargoSheetParser {
     /// 見出しをいくつか読み落としていても、列の順番から補える
     private static func grid(_ header: Header, bottom y: CGFloat, rows: [Row]) -> Grid? {
         let g = grid0(header, bottom: y, rows: rows)
-        print("  D見 " + header.columns.map { "\($0.kind)\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " ") + " → " + (g?.columns.map { c, l in "\(c.kind)\(l.map { "\(Int($0.span(at: y).0))-\(Int($0.span(at: y).1)):\($0.cells.count)" } ?? "なし")" }.joined(separator: " ") ?? "なし"))
+        var out = "  D見 "
+        for c in header.columns { out += "\(c.kind)\(Int(c.minX))-\(Int(c.maxX)) " }
+        out += "→ "
+        for pair in g?.columns ?? [] {
+            out += "\(pair.column.kind)"
+            if let l = pair.lane { let e = l.span(at: y); out += "\(Int(e.0))-\(Int(e.1)):\(l.cells.count) " } else { out += "なし " }
+        }
+        print(out)
         return g
     }
     private static func grid0(_ header: Header, bottom y: CGFloat, rows: [Row]) -> Grid? {
