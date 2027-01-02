@@ -193,6 +193,7 @@ enum ScanReader {
         if filling {
             let parts = partLines(readings[0], in: image, parser)
             for i in readings.indices { readings[i].lines = blend(parts, into: readings[i].lines) }
+            shareHeading(&readings, parser)
             added = missingLines(readings[0], in: image, parser)
             added += missingCounts(readings, added, in: image, parser)
             added += missingNames(readings, added, in: image, parser)
