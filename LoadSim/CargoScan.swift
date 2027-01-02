@@ -1669,14 +1669,17 @@ struct CargoSheetParser {
         func split(_ t: ScanToken) -> [ScanToken] {
             let chars = Array(t.text)
             guard chars.count >= 2, t.box.width > height * 0.9, chars.contains(where: \.isLetter) else { return [t] }
-            func near(_ b: CGRect) -> Bool { abs(b.midY - t.box.midY) < height * 25 }
-            let texts = starts.filter { near($0) && $0.minX > t.box.minX + height * 0.3 && $0.minX < t.box.maxX - height * 0.4 }.map(\.minX)
-            let numbers = ends.filter(near).map(\.maxX)
             var best: (count: Int, x: CGFloat)?
-            for x in texts {
-                let same = texts.filter { abs($0 - x) < height * 0.3 }.sorted()
-                let left = numbers.filter { $0 > x - height * 0.7 && $0 < x + height * 0.25 }.count
-                if same.count >= 2, left >= 2, same.count > best?.count ?? 0 { best = (same.count, same[same.count / 2]) }
+            // 斜めの写真では列が少しずつ横へずれるので、近くの行から見ていく
+            for reach in [8, 25] as [CGFloat] where best == nil {
+                func near(_ b: CGRect) -> Bool { abs(b.midY - t.box.midY) < height * reach }
+                let texts = starts.filter { near($0) && $0.minX > t.box.minX + height * 0.3 && $0.minX < t.box.maxX - height * 0.4 }.map(\.minX)
+                let numbers = ends.filter(near).map(\.maxX)
+                for x in texts {
+                    let same = texts.filter { abs($0 - x) < height * 0.3 }.sorted()
+                    let left = numbers.filter { $0 > x - height * 0.7 && $0 < x + height * 0.25 }.count
+                    if same.count >= 2, left >= 2, same.count > best?.count ?? 0 { best = (same.count, same[same.count / 2]) }
+                }
             }
             guard let x = best?.x else { return [t] }
             // 漢字やかなは、数字の約2倍の幅
@@ -1686,8 +1689,12 @@ struct CargoSheetParser {
             let digits = chars.prefix { $0.isNumber || $0 == "," }.count
             var cut: Int?
             if digits >= 1, digits < chars.count, abs(place(digits) - x) < height * 0.9 { cut = digits }
-            else if x - t.box.minX > height * 0.6, let k = (1...min(4, chars.count - 1)).min(by: { abs(place($0) - x) < abs(place($1) - x) }),
-                    abs(place(k) - x) < height * 0.5 { cut = k }
+            else if x - t.box.minX > height * 1.3 {
+                // 「追加飾り台」のように、番号の代わりに言葉が入ったもの。同じ言葉で始まる行がほかにもあれば、そこで分ける
+                let places = (1...min(4, chars.count - 1)).sorted { abs(place($0) - x) < abs(place($1) - x) }
+                if let k = places.first(where: { k in k >= 2 && abs(place(k) - x) < height && all.filter { $0.text.hasPrefix(String(chars[..<k])) }.count >= 2 }) { cut = k }
+                else if abs(place(places[0]) - x) < height * 0.35 { cut = places[0] }
+            }
             guard let cut else { return [t] }
             let tail = String(chars[cut...].drop { "|｜／/.．・、, 　".contains($0) })
             guard tail.contains(where: \.isLetter) else { return [t] }
@@ -2209,6 +2216,12 @@ struct CargoSheetParser {
     private static func takeCounts(_ records: inout [ScanRecord]) {
         let end = "\\s*([\\dlI]{1,4})\\s*" + quantityUnit + "\\s*(?=$|\\()"
         let strict = Rx("\\s*[・･·•.．、,:]" + end), loose = Rx("[\\s・･·•.、,:\\-]*(?<![\\dlI])" + end)
+        // 「テーブル×2」の個数の欄が読めなかったとき
+        for i in records.indices where records[i].inTable && records[i].quantity == nil && records[i].inherited == nil {
+            guard let m = Rx("\\p{L}[)]?\\s*×\\s*(\\d{1,3})$").first(records[i].name), let n = m.number(1, in: records[i].name), n > 0 else { continue }
+            records[i].quantity = n
+            records[i].check.insert(.quantity)
+        }
         let open = records.indices.filter { records[$0].inTable && records[$0].quantity == nil }
         guard open.filter({ strict.hits(records[$0].name) }).count >= 2 else { return }
         // 「・14台」が「・14日」などと読まれたもの
