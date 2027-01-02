@@ -76,8 +76,8 @@ struct ScanPage {
     fileprivate var countHoles: [CGRect] = []
     /// 表の中で、品名だけが抜けている場所
     fileprivate var nameHoles: [CGRect] = []
-    /// 表の見出しが見つかった
-    fileprivate var headed = false
+    /// 表の見出しの場所
+    fileprivate var heading: CGRect = .null
     /// 読み取りの良さ。寸法がそろった荷物を重く数え、ばらばらになった行の多さでは勝てないようにする
     fileprivate var score: Int {
         records.reduce(0) { sum, r in
@@ -193,11 +193,13 @@ enum ScanReader {
         }
         let pages = readings.map { parser.parse(blend(added, into: $0.lines)) }
         var page = ScanPage.compare(pages[0], pages[1])
-        page.headed = pages.contains(where: \.headed)
+        page.heading = pages[0].heading.isNull ? pages[1].heading : pages[0].heading
         if filling {
             // 品名のますに文字があるのに読めなかったものは、上の行と結合されたますではない。違う品名を入れず、空欄にする
+            let known = (readings.flatMap(\.lines) + added).filter { !$0.stacked }.flatMap(\.tokens).map(\.box)
             for i in page.records.indices {
-                guard let cell = page.records[i].inherited, writing(in: cell, image) != nil else { continue }
+                guard let cell = page.records[i].inherited, let ink = writing(in: cell, image),
+                      !known.contains(where: { $0.midY > ink.minY && $0.midY < ink.maxY && $0.maxX > ink.minX && $0.minX < ink.maxX }) else { continue }
                 page.records[i].name = ""
                 page.records[i].check.insert(.name)
             }
@@ -411,8 +413,6 @@ enum ScanReader {
         func improve(_ other: CGImage?, flattened: Bool = false, leveled: Bool = false) {
             guard let other, let next = try? attempt(other), !next.page.records.isEmpty else { return }
             if best.page.score > 0 {
-                // 黒い見出しの下の白い部分だけを紙と間違えると、見出しが切り落とされる
-                if flattened, best.page.headed, !next.page.headed { return }
                 // 紙でないものを紙と間違えて補正すると、行がかえって傾く
                 if flattened, next.page.warp >= best.page.warp + 0.02 || slant(next) > slant(best) + 0.01 { return }
                 // 行が水平になっていれば、点数が少し下がっても、読み直しや切り抜きの位置が正確になる
@@ -425,7 +425,7 @@ enum ScanReader {
         if abs(best.page.angle) > 0.035 {
             improve(render(CIImage(cgImage: image).transformed(by: CGAffineTransform(rotationAngle: best.page.angle))))
         }
-        if findPaper { improve(straightened(best.image), flattened: true) }
+        if findPaper { improve(straightened(best.image, heading: best.page.heading), flattened: true) }
         // 紙を見つけ損ねると、行が上と下で違う向きに傾いたまま残る。行が水平になるように直して読み直す
         improve(leveled(best.image, CargoSheetParser.skew(of: best.readings[0].lines)), leveled: true)
         return (best.image, page(best.readings, in: best.image, filling: true))
@@ -453,12 +453,18 @@ enum ScanReader {
     }
 
     /// 写真の中から紙を見つけて、正面から見た形に直す。紙が見つからなければ nil
-    private static func straightened(_ image: CGImage) -> CGImage? {
+    private static func straightened(_ image: CGImage, heading: CGRect) -> CGImage? {
         let request = VNDetectDocumentSegmentationRequest()
         try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         guard let paper = request.results?.first, paper.confidence > 0.7,
               paper.boundingBox.width * paper.boundingBox.height > 0.15 else { return nil }
         let w = CGFloat(image.width), h = CGFloat(image.height)
+        // 黒い見出しの下の白い部分だけを紙と間違えたもの。そのまま使うと見出しが切り落とされる
+        if !heading.isNull {
+            let top = [paper.topLeft, paper.topRight].map { CGPoint(x: $0.x * w, y: (1 - $0.y) * h) }
+            let along = (heading.midX - top[0].x) / max(top[1].x - top[0].x, 1)
+            if heading.midY < top[0].y + (top[1].y - top[0].y) * along { return nil }
+        }
         func corner(_ p: CGPoint) -> CIVector { CIVector(x: p.x * w, y: p.y * h) }
         let flat = CIImage(cgImage: image).applyingFilter("CIPerspectiveCorrection", parameters: [
             "inputTopLeft": corner(paper.topLeft), "inputTopRight": corner(paper.topRight),
@@ -1689,14 +1695,15 @@ struct CargoSheetParser {
             let digits = chars.prefix { $0.isNumber || $0 == "," }.count
             var cut: Int?
             if digits >= 1, digits < chars.count, abs(place(digits) - x) < height * 0.9 { cut = digits }
-            else if x - t.box.minX > height * 1.3 {
+            else if x - t.box.minX > height * 1.3, !Rx("^\\d").hits(t.text),
+                    starts.filter({ abs($0.minX - t.box.minX) < height * 0.5 && abs($0.midY - t.box.midY) < height * 25 }).count * 2 < best!.count {
                 // 「追加飾り台」のように、番号の代わりに言葉が入ったもの。同じ言葉で始まる行がほかにもあれば、そこで分ける
                 let places = (1...min(4, chars.count - 1)).sorted { abs(place($0) - x) < abs(place($1) - x) }
-                if let k = places.first(where: { k in k >= 2 && abs(place(k) - x) < height && all.filter { $0.text.hasPrefix(String(chars[..<k])) }.count >= 2 }) { cut = k }
-                else if abs(place(places[0]) - x) < height * 0.35 { cut = places[0] }
+                cut = places.first { k in k >= 2 && abs(place(k) - x) < height && all.filter { $0.text.hasPrefix(String(chars[..<k])) }.count >= 2 }
             }
             guard let cut else { return [t] }
             let tail = String(chars[cut...].drop { "|｜／/.．・、, 　".contains($0) })
+                .replacingOccurrences(of: "^[Il](?=[\\p{Han}\\p{Hiragana}\\p{Katakana}])", with: "", options: .regularExpression)
             guard tail.contains(where: \.isLetter) else { return [t] }
             var a = t, b = t
             a.text = String(chars[..<cut])
@@ -1905,7 +1912,11 @@ struct CargoSheetParser {
         func variety(_ i: Int) -> Double { lanes[i].lane.variety }
         // 品名の欄。見出しがなければ、いちばん中身の違う文字の列
         if !heads.contains(where: { $0.kind == .name }) {
-            if let i = lanes.indices.filter({ !lanes[$0].lane.number && out[$0] == nil }).max(by: { variety($0) < variety($1) }) {
+            let words = lanes.indices.filter { !lanes[$0].lane.number && (out[$0] == nil || out[$0]?.kind == .other) }
+            let free = words.filter { out[$0] == nil }.max { variety($0) < variety($1) }
+            let rich = words.max { variety($0) < variety($1) }
+            // 隣の「移設先」などの見出しが品名の列に当たってしまったときは、中身のずっと多い列を品名とする
+            if let i = free.flatMap({ f in rich.map { variety($0) > 3 * variety(f) ? $0 : f } }) ?? rich {
                 out[i] = column(.name)
             }
         }
@@ -2263,7 +2274,7 @@ struct CargoSheetParser {
                 page.holes += one.holes
                 page.countHoles += one.countHoles
                 page.nameHoles += one.nameHoles
-                page.headed = page.headed || one.headed
+                if page.heading.isNull { page.heading = one.heading }
             }
         }
         P.takeCounts(&page.records)
@@ -2334,6 +2345,7 @@ struct CargoSheetParser {
                     if current?.hasNumbers == false { current?.inTable = false }
                     flush()
                     baseTable = P.ordered(upperHeader.map { P.merge($0, h) } ?? h)
+                    if page.heading.isNull { page.heading = row.box }
                     baseTable?.tally = usesTally
                     upperHeader = nil
                     previousWasHeader = true
@@ -2434,7 +2446,6 @@ struct CargoSheetParser {
             }
         }
         flush()
-        page.headed = baseTable != nil
 
         if let pageUnit {
             for i in page.records.indices where page.records[i].lengthUnit == nil && page.records[i].hasSize {
