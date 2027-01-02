@@ -219,7 +219,7 @@ struct CargoScanView: View {
         case .reading:
             VStack(spacing: 14) {
                 ProgressView()
-                Text(tr("紙を読み取っています…", "Reading your list…")).foregroundStyle(Theme.muted)
+                Text(tr("読み取り中", "Reading your list…")).foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.background)
