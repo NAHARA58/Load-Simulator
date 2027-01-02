@@ -362,11 +362,25 @@ enum ScanReader {
         guard CGFloat(counts.reduce(0, +)) > need else { return nil }
         // 左から続く文字のまとまり
         let reach = digits ? g.height / 3 : g.height
-        guard let first = counts.firstIndex(where: { $0 >= 2 }) else { return nil }
-        var last = first
-        for x in first..<g.width where counts[x] >= 2 { if x - last > reach { break }; last = x }
-        guard last - first > g.height / (digits ? 25 : 5) else { return nil }
-        return CGRect(x: area.minX + CGFloat(first), y: area.minY, width: CGFloat(last - first + 1), height: area.height)
+        let pale = Int(Double(band[band.count * 3 / 4]) * 0.8), edge = max(g.height / 10, 2)
+        var start = 0
+        while let first = counts.indices.first(where: { $0 >= start && counts[$0] >= 2 }) {
+            var last = first
+            for x in first..<g.width where counts[x] >= 2 { if x - last > reach { break }; last = x }
+            start = last + 1
+            guard last - first > g.height / (digits ? 25 : 5) else { continue }
+            if digits {
+                // 上下の端まで続いている縦線は、数字の「1」ではなくけい線
+                let columns = max(first - 1, 0)...min(last + 1, g.width - 1)
+                func touched(_ rows: Range<Int>) -> Bool {
+                    rows.filter { y in columns.contains { Int(g.pixels[y * g.width + $0]) < pale } }.count * 2 > rows.count
+                }
+                if last - first < g.height / 3, touched(0..<edge) || touched((g.height - edge)..<g.height) { continue }
+                guard CGFloat(counts[first...last].reduce(0, +)) > need else { continue }
+            }
+            return CGRect(x: area.minX + CGFloat(first), y: area.minY, width: CGFloat(last - first + 1), height: area.height)
+        }
+        return nil
     }
 
     /// すでに読めている文字と重なるものを除く
@@ -943,6 +957,10 @@ struct CargoSheetParser {
         if header.laned, let found, found.kind == .name, found.exact, box.maxX < found.minX - box.height {
             return Column(kind: .other, minX: box.minX, maxX: box.maxX)
         }
+        // 品名からずっと右に離れた文字は、見出しを読めなかったメーカーなどの欄
+        if header.laned, !header.inferred, let found, found.kind == .name, found.exact, box.minX > found.maxX + 6 * box.height {
+            return Column(kind: .other, minX: box.minX, maxX: box.maxX)
+        }
         // 「8パシッド」のように行番号とつながって読まれた短い品名
         if header.laned, let name = header.columns.first(where: { $0.kind == .name }), name.exact,
            let found, found.kind == .other, let index = indexColumn(header), found.minX == index.minX, box.maxX > name.minX + box.height,
@@ -1470,8 +1488,10 @@ struct CargoSheetParser {
         typealias P = CargoSheetParser
         // 「奥(D)」が「奥(0)」と読まれることがあるので、かっこの中の1文字は数えない
         let plain = row.text.replacingOccurrences(of: "m3|\\(\\d\\)|(?:令和|平成|昭和|[RH])?\\s*\\d{1,4}\\s*年度?", with: "", options: .regularExpression)
-        guard !Rx("\\d").hits(plain) else { return nil }
         let words = row.ranges.map { (row.text as NSString).substring(with: $0) }
+        // 「W・D・H」の D が「0」と読まれることもある。数字の混ざった見出しが1つだけなら、ほかの見出しがそろっているときに限って認める
+        let misread = Rx("\\d").hits(plain)
+        if misread { guard words.filter({ Rx("\\d").hits($0) }).count == 1, !words.contains(where: { Rx("^[\\d.,]+$").hits($0) }) else { return nil } }
         var h = Header()
         func kind(_ s: String) -> Kind? { P.kinds.first { $0.1.hits(s) }?.0 }
         func addUnit(_ s: String, to k: Kind) {
@@ -1501,7 +1521,7 @@ struct CargoSheetParser {
             } else if i + 2 < words.count, words[i...(i + 2)].allSatisfy({ $0.count == 1 }), let k = kind(words[i...(i + 2)].joined()) {
                 h.columns.append(Column(kind: k, minX: box.minX, maxX: row.tokens[i + 2].box.maxX))
                 i += 2
-            } else if i + 1 < words.count, let k = kind(words[i] + words[i + 1]) {
+            } else if i + 1 < words.count, kind(words[i + 1]) == nil, let k = kind(words[i] + words[i + 1]) {
                 // 「重 量」のように離れて書かれた見出し
                 var c = Column(kind: k, minX: box.minX, maxX: row.tokens[i + 1].box.maxX)
                 c.saysLength = k == .length && P.lengthWord.hits(words[i] + words[i + 1])
@@ -1514,6 +1534,7 @@ struct CargoSheetParser {
         if h.columns.contains(where: { $0.kind == .name && !$0.weakName }) {
             for i in h.columns.indices where h.columns[i].weakName { h.columns[i].kind = .other }
         }
+        if misread, !(h.columns.contains { $0.kind == .name } && h.columns.contains { $0.kind == .quantity } && h.columns.count >= 3) { return nil }
         return h.columns.isEmpty ? nil : h
     }
 
@@ -1916,6 +1937,8 @@ struct CargoSheetParser {
         let fine = steps.isEmpty ? scale : max(min(scale, steps[steps.count / 2]), 1)
         /// 数字の欄らしい見出しがあれば、数字の列をNo.や備考より優先してそちらに当てる
         let nameX = heads.first { $0.kind == .name }?.minX ?? -.infinity
+        // 「1800×600×720」と書かれた列は、寸法の見出しにだけ当てる
+        let written = Set(lanes.indices.filter { !lanes[$0].lane.number && lanes[$0].lane.share(size3) > 0.5 })
         func cost(_ i: Int, _ j: Int) -> CGFloat {
             let (lane, span) = lanes[i], c = heads[j]
             let away = max(0, max(c.minX - span.1, span.0 - c.maxX)) + 0.3 * abs(middles[j] - (span.0 + span.1) / 2)
@@ -1923,8 +1946,8 @@ struct CargoSheetParser {
             switch c.kind {
             case .name: odd = lane.number ? 1.5 : 0
             case .other: odd = lane.number && c.minX > nameX ? 0.5 : 0
-            case .size: odd = lane.number ? 0.3 : 0
-            default: odd = lane.number || lane.share(Rx("\\d")) > 0.5 ? 0 : 1.5
+            case .size: odd = lane.number ? 0.3 : written.isEmpty || written.contains(i) ? 0 : 2
+            default: odd = written.contains(i) ? 2 : lane.number || lane.share(Rx("\\d")) > 0.5 ? 0 : 1.5
             }
             return away / (lane.number ? fine : scale) + odd
         }
@@ -2381,6 +2404,7 @@ struct CargoSheetParser {
                 row.erase(m.range)
                 if row.text.trimmingCharacters(in: CharacterSet(charactersIn: " ():")).isEmpty { continue }
             }
+            if index < 6 { print("  D頭 \(header(from: row) != nil) \(row.text)") }
             if let h = header(from: row) {
                 headerBottom = row.box.maxY
                 candidate = nil
