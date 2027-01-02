@@ -10,10 +10,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["pm_rule0*", "pm_one0*", "pm_one1*", "pm_one2*", "pm_mid*"]
+        part: ["[a-hx]_* i_[mopry]*", "i_pdf*", "i_qdf*", "p[0-9a-e]*", "p[f-h]*", "pj*", "pm_[lsr]*0*", "pm_[lsr]*1*", "pm_[lsr]*2*", "pm_[fmopt]*0*", "pm_[fmopt]*1*", "pm_[fmopt]*2*"]
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)"
           swiftc -O LoadSim/CargoScan.swift LoadSim/DisplayUnits.swift scan-test/main.swift -o scan
-          cd LoadSim/ScanDemo && ls ${{ matrix.part }} | grep -v "${{ startsWith(matrix.part, 'i_') && 'zzz' || 'zzz' }}" | sed 's#^#./#' | xargs ../../scan --dump
+          cd LoadSim/ScanDemo && ls ${{ matrix.part }} | grep -v "${{ startsWith(matrix.part, 'i_') && 'zzz' || 'i_[pq]df' }}" | sed 's#^#./#' | xargs ../../scan

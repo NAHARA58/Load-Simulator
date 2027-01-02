@@ -187,6 +187,7 @@ enum ScanReader {
         // 左右に表が並んでいるかは、どちらかの読み方で分かればよい
         let splits = readings.lazy.map { CargoSheetParser().findSplits(in: $0.lines) }.first { !$0.isEmpty } ?? []
         let parser = CargoSheetParser(splits: splits)
+        shareHeading(&readings, parser)
         if filling {
             let parts = partLines(readings[0], in: image, parser)
             for i in readings.indices { readings[i].lines = blend(parts, into: readings[i].lines) }
@@ -196,7 +197,6 @@ enum ScanReader {
         }
         let pages = readings.map { parser.parse(blend(added, into: $0.lines)) }
         var page = ScanPage.compare(pages[0], pages[1])
-        if filling { for (k, p) in pages.enumerated() { print("  D\(k) 個数穴\(p.digitHoles.count) 名前穴\(p.nameHoles.count)"); for r in p.records.prefix(9) { print("  D\(k) \(r.name)|\(r.length ?? -1)x\(r.width ?? -1)x\(r.height ?? -1)|\(r.quantity ?? -1)") } }; for l in added { print("  D足 " + l.tokens.map { "[\($0.text)]\(Int($0.box.minX))-\(Int($0.box.maxX)),\(Int($0.box.midY))" }.joined(separator: " ")) } }
         page.heading = pages[0].heading.isNull ? pages[1].heading : pages[0].heading
         if filling {
             // 品名のますに文字があるのに読めなかったものは、上の行と結合されたますではない。違う品名を入れず、空欄にする
@@ -221,6 +221,24 @@ enum ScanReader {
             page.angle = atan(CargoSheetParser.tilt(lines.filter { !$0.stacked }.flatMap(\.tokens).map(\.box), step: 0.005, count: 72))
         }
         return page
+    }
+
+    /// 片方の読み方でしか見出しが見つからなければ、もう片方でも同じ見出しを使う
+    private static func shareHeading(_ readings: inout [Reading], _ parser: CargoSheetParser) {
+        let headings = readings.map { parser.parse($0.lines).heading }
+        guard let to = headings.firstIndex(where: \.isNull), let from = headings.firstIndex(where: { !$0.isNull }) else { return }
+        let area = headings[from]
+        func inside(_ t: ScanToken) -> Bool { t.box.midY > area.minY && t.box.midY < area.maxY }
+        let heading = readings[from].lines.compactMap { line -> ScanLine? in
+            var line = line
+            line.tokens = line.tokens.filter(inside)
+            return line.tokens.isEmpty ? nil : line
+        }
+        readings[to].lines = readings[to].lines.compactMap { line -> ScanLine? in
+            var line = line
+            line.tokens.removeAll(where: inside)
+            return line.tokens.isEmpty ? nil : line
+        } + heading
     }
 
     /// 小さな数字はページ全体では読み飛ばされやすい。抜けた項目があれば、ページを分けて大きくしてから読む
@@ -293,8 +311,7 @@ enum ScanReader {
         let pages = readings.map { parser.parse(blend(added, into: $0.lines)) }
         let holes = pages[0].digitHoles.filter { a in pages[1].digitHoles.contains { $0.intersects(a.insetBy(dx: 0, dy: a.height * 0.3)) } }
         return holes.prefix(60).compactMap { hole -> ScanLine? in
-            guard let ink = writing(in: hole, image, digits: true) else { print("  D無 \(hole.integral)"); return nil }
-            print("  D墨 \(hole.integral) \(ink.integral)")
+            guard let ink = writing(in: hole, image, digits: true) else { return nil }
             var text = tripled(ink, in: image) { $0.range(of: "^[\\dIl|!]{1,3}$", options: .regularExpression) != nil }?
                 .replacingOccurrences(of: "[Il|!]", with: "1", options: .regularExpression)
             // 細い縦棒1本なら「1」
@@ -1521,7 +1538,7 @@ struct CargoSheetParser {
             } else if i + 2 < words.count, words[i...(i + 2)].allSatisfy({ $0.count == 1 }), let k = kind(words[i...(i + 2)].joined()) {
                 h.columns.append(Column(kind: k, minX: box.minX, maxX: row.tokens[i + 2].box.maxX))
                 i += 2
-            } else if i + 1 < words.count, kind(words[i + 1]) == nil, let k = kind(words[i] + words[i + 1]) {
+            } else if i + 1 < words.count, kind(words[i + 1]) ?? .other == .other, let k = kind(words[i] + words[i + 1]) {
                 // 「重 量」のように離れて書かれた見出し
                 var c = Column(kind: k, minX: box.minX, maxX: row.tokens[i + 1].box.maxX)
                 c.saysLength = k == .length && P.lengthWord.hits(words[i] + words[i + 1])
@@ -1913,18 +1930,6 @@ struct CargoSheetParser {
     /// 縦の並びと見出しを突き合わせて、それぞれの列が何の欄かを決める。
     /// 見出しをいくつか読み落としていても、列の順番から補える
     private static func grid(_ header: Header, bottom y: CGFloat, rows: [Row]) -> Grid? {
-        let g = grid0(header, bottom: y, rows: rows)
-        var out = "  D見 "
-        for c in header.columns { out += "\(c.kind)\(Int(c.minX))-\(Int(c.maxX)) " }
-        out += "→ "
-        for pair in g?.columns ?? [] {
-            out += "\(pair.column.kind)"
-            if let l = pair.lane { let e = l.span(at: y); out += "\(Int(e.0))-\(Int(e.1)):\(l.cells.count) " } else { out += "なし " }
-        }
-        print(out)
-        return g
-    }
-    private static func grid0(_ header: Header, bottom y: CGFloat, rows: [Row]) -> Grid? {
         let lanes = findLanes(rows).map { (lane: $0, span: $0.span(at: y)) }.sorted { $0.span.0 + $0.span.1 < $1.span.0 + $1.span.1 }
         let heads = header.columns.sorted { $0.minX + $0.maxX < $1.minX + $1.maxX }
         guard lanes.contains(where: { $0.lane.number }), lanes.count >= 2, heads.count >= 2 else { return nil }
@@ -2369,6 +2374,7 @@ struct CargoSheetParser {
         var headerOpen = false
         /// 「寸法」だけが上の段に離れている見出し
         var upperHeader: Header?
+        var upperBox: CGRect = .null
         /// いちばん最近の見出しの下の端
         var headerBottom: CGFloat = 0
         var pageUnit = unit
@@ -2404,7 +2410,6 @@ struct CargoSheetParser {
                 row.erase(m.range)
                 if row.text.trimmingCharacters(in: CharacterSet(charactersIn: " ():")).isEmpty { continue }
             }
-            if index < 6 { print("  D頭 \(header(from: row) != nil) \(row.text)") }
             if let h = header(from: row) {
                 headerBottom = row.box.maxY
                 candidate = nil
@@ -2414,6 +2419,7 @@ struct CargoSheetParser {
                 if previousWasHeader || (headerOpen && kinds.count >= 2), let upper = baseTable {
                     previousWasHeader = true
                     baseTable = P.ordered(P.merge(upper, h))
+                    if row.box.minY - page.heading.maxY < 2 * row.box.height { page.heading = page.heading.union(row.box) }
                     baseTable?.tally = usesTally
                     continue
                 }
@@ -2421,7 +2427,7 @@ struct CargoSheetParser {
                     if current?.hasNumbers == false { current?.inTable = false }
                     flush()
                     baseTable = P.ordered(upperHeader.map { P.merge($0, h) } ?? h)
-                    if page.heading.isNull { page.heading = row.box }
+                    if page.heading.isNull { page.heading = upperHeader == nil ? row.box : row.box.union(upperBox) }
                     baseTable?.tally = usesTally
                     upperHeader = nil
                     previousWasHeader = true
@@ -2432,6 +2438,7 @@ struct CargoSheetParser {
                     if current?.hasNumbers == false { current?.inTable = false }
                     flush()
                     upperHeader = h
+                    upperBox = row.box
                     page.skipped.append(row.box)
                     continue
                 }
