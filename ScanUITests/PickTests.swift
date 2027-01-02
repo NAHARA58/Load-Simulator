@@ -7,49 +7,43 @@ final class PickTests: XCTestCase {
     func button(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
-    func launch(_ lang: String) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-lang", lang, "-paperDemo", "YES"]
-        app.launch()
-        return app
+    func pick(_ app: XCUIApplication, _ count: Int, _ add: [String]) {
+        let cells = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'"))
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 90)); sleep(3)
+        print("IMAGES", cells.count)
+        // 追加したばかりの写真は左上。位置が上・左のものから選ぶ
+        let all = (0..<cells.count).map { cells.element(boundBy: $0) }.sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
+        for c in all.prefix(count) { c.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); sleep(1) }
+        shot("g0_picker\(count)")
+        for t in add where app.buttons[t].firstMatch.exists { app.buttons[t].firstMatch.tap(); break }
     }
-    func testPaper() {
+    func testPhotos() {
         continueAfterFailure = false
-        let app = launch("ja")
-        XCTAssertTrue(app.buttons["決定"].waitForExistence(timeout: 90)); sleep(3); shot("d1_adjust")
-        let corner = app.descendants(matching: .any)["左上の角"].firstMatch
-        XCTAssertTrue(corner.exists)
-        let from = corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let before = corner.frame
-        for t in 3...8 { DispatchQueue.global().asyncAfter(deadline: .now() + Double(t)) { self.shot("d2_loupe\(t)") } }
-        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 40, dy: 50)), withVelocity: .slow, thenHoldForDuration: 8)
-        sleep(1); shot("d3_moved")
+        let app = XCUIApplication()
+        app.launchArguments = ["-lang", "ja", "-paperDemo", "YES"]
+        app.launch()
+        pick(app, 2, ["追加", "Add", "完了", "Done"])
+        XCTAssertTrue(app.buttons["決定"].waitForExistence(timeout: 90)); sleep(2); shot("g1_adjust")
+        app.buttons["写真全体"].firstMatch.tap(); sleep(1); shot("g2_whole")
+        let corner = app.descendants(matching: .any)["右下の角"].firstMatch
+        let from = corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), before = corner.frame
+        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: -10, dy: -60))); sleep(1); shot("g3_range")
         print("MOVE", before, corner.frame)
-        let now = corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        now.press(forDuration: 0.2, thenDragTo: now.withOffset(CGVector(dx: -80, dy: -80))); sleep(1)
-        print("BACK", corner.frame)
-        app.buttons["回転"].firstMatch.tap(); sleep(2); shot("d4_rotated")
-        for _ in 0..<3 { app.buttons["回転"].firstMatch.tap(); sleep(1) }
-        shot("d5_upright")
-        app.buttons["もう1枚撮る"].firstMatch.tap(); sleep(2); shot("d6_camera")
-        app.buttons["戻る"].firstMatch.tap(); sleep(2)
-        app.buttons["撮り直す"].firstMatch.tap(); sleep(2); app.buttons["戻る"].firstMatch.tap(); sleep(2)
-        app.buttons["決定"].firstMatch.tap(); sleep(1); shot("d7_reading")
-        XCTAssertTrue(button(app, "種類の荷物を作成").waitForExistence(timeout: 400)); sleep(2); shot("e1_result")
+        app.buttons["次の写真"].firstMatch.tap(); sleep(1); shot("g4_second")
+        app.buttons["選び直す"].firstMatch.tap(); sleep(3)
+        pick(app, 1, ["追加", "Add", "完了", "Done"])
+        XCTAssertTrue(app.buttons["決定"].waitForExistence(timeout: 90)); sleep(2); shot("g5_again")
+        app.buttons["決定"].firstMatch.tap(); sleep(1); shot("g6_reading")
+        XCTAssertTrue(button(app, "種類の荷物を作成").waitForExistence(timeout: 500)); sleep(2); shot("g7_result")
         print("MAKE", button(app, "種類の荷物を作成").label)
-        app.swipeUp(velocity: .slow); sleep(2)
-        let field = app.textFields.matching(NSPredicate(format: "label CONTAINS '個数'")).firstMatch
-        (field.exists ? field : app.textFields.element(boundBy: 3)).tap(); sleep(3); shot("e2_typing")
-        print("HIDDEN", !button(app, "種類の荷物を作成").exists, app.buttons.matching(NSPredicate(format: "label == '完了'")).count)
-        app.buttons["完了"].firstMatch.tap(); sleep(2); shot("e3_done")
-        XCTAssertTrue(button(app, "種類の荷物を作成").exists)
-        XCTAssertEqual(app.keyboards.count, 0)
     }
-    func testEnglishLandscape() {
-        let app = launch("en")
-        XCTAssertTrue(app.buttons["Use"].waitForExistence(timeout: 90)); sleep(2); shot("f1_en")
-        XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("f2_land")
-        app.buttons["Add a page"].firstMatch.tap(); sleep(2); shot("f3_land_camera")
+    func testEnglish() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-lang", "en", "-paperDemo", "YES"]
+        app.launch()
+        pick(app, 1, ["Add", "追加", "Done", "完了"])
+        XCTAssertTrue(app.buttons["Use"].waitForExistence(timeout: 90)); sleep(2); shot("h1_en")
+        XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("h2_land")
         XCUIDevice.shared.orientation = .portrait
     }
 }

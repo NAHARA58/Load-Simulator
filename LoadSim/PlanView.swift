@@ -21,7 +21,7 @@ struct LoadSimApp: App {
                 .tint(Theme.accent)
                 .preferredColorScheme(.light)
                 .fullScreenCover(isPresented: .constant(UserDefaults.standard.bool(forKey: "paperDemo"))) {
-                    CargoScanView(source: .camera, hasCargo: true) { _, _ in }.tint(Theme.accent)
+                    CargoScanView(source: .photos, hasCargo: true) { _, _ in }.tint(Theme.accent)
                 }
         }
     }

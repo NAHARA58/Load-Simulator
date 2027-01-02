@@ -4,6 +4,7 @@ import Vision
 import CoreImage
 
 // 紙の荷物リストの撮影：シャッターを押して撮る → 四隅を確かめて「決定」
+// 写真ライブラリから選んだ写真も、同じ画面で読み取る範囲を決める
 // iPhone標準の書類スキャナは、自動撮影を切ったりボタンを足したりできないので、自前で用意する
 
 /// 紙の四隅。写真の左上を (0, 0)、右下を (1, 1) とした位置
@@ -73,8 +74,11 @@ struct PaperShot: Identifiable {
     var image: UIImage
     var quad: PaperQuad
 
-    init(image: UIImage) {
-        self.image = Self.drawn(image, size: CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)) { size in
+    /// 大きすぎる写真は、長いほうが longest ピクセルになるまで縮める
+    init(image: UIImage, longest: CGFloat = .infinity) {
+        let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        let ratio = min(1, longest / max(pixels.width, pixels.height, 1))
+        self.image = Self.drawn(image, size: CGSize(width: (pixels.width * ratio).rounded(), height: (pixels.height * ratio).rounded())) { size in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
         quad = self.image.cgImage.map(PaperQuad.detect) ?? .whole
@@ -126,7 +130,7 @@ final class PaperCameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureD
     @Published private(set) var running = false
     @Published private(set) var capturing = false
     @Published var flash = false
-    var hasFlash: Bool { device?.hasFlash ?? true }
+    var hasFlash: Bool { device?.hasFlash ?? false }
 
     static var available: Bool {
         let status = AVCaptureDevice.authorizationStatus(for: .video)
@@ -135,7 +139,6 @@ final class PaperCameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureD
 
     /// カメラを使えなければ false を返す
     func start() async -> Bool {
-        if UserDefaults.standard.bool(forKey: "paperDemo") { await MainActor.run { running = true }; return true }
         guard await AVCaptureDevice.requestAccess(for: .video) else { return false }
         let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) ?? AVCaptureDevice.default(for: .video)
         guard let camera else { return false }
@@ -253,6 +256,8 @@ struct PaperCameraView: View {
     let onFinish: ([UIImage]) -> Void
     let onCancel: () -> Void
     let onError: () -> Void
+    /// 写真ライブラリから選び直す。カメラで撮るときは nil
+    let onReselect: (() -> Void)?
     @StateObject private var camera = PaperCameraModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var shots: [PaperShot]
@@ -265,12 +270,14 @@ struct PaperCameraView: View {
     @State private var failed = false
     @State private var confirmLeave = false
 
-    init(shots: [PaperShot] = [], onFinish: @escaping ([UIImage]) -> Void, onCancel: @escaping () -> Void, onError: @escaping () -> Void) {
+    init(shots: [PaperShot] = [], onFinish: @escaping ([UIImage]) -> Void, onCancel: @escaping () -> Void, onError: @escaping () -> Void = {},
+         onReselect: (() -> Void)? = nil) {
         _shots = State(initialValue: shots)
         _index = State(initialValue: shots.isEmpty ? nil : 0)
         self.onFinish = onFinish
         self.onCancel = onCancel
         self.onError = onError
+        self.onReselect = onReselect
     }
 
     var body: some View {
@@ -385,7 +392,8 @@ struct PaperCameraView: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
                 VStack(spacing: 10) {
-                    Text(tr("丸い印を動かして、紙の四隅に合わせてください", "Drag the dots to the corners of the page"))
+                    Text(onReselect == nil ? tr("丸い印を動かして、紙の四隅に合わせてください", "Drag the dots to the corners of the page")
+                         : tr("丸い印を動かして、読み取る範囲に合わせてください", "Drag the dots around the area to read"))
                         .font(.footnote).foregroundStyle(Theme.muted)
                         .multilineTextAlignment(.center)
                     if shots.count > 1 {
@@ -397,11 +405,16 @@ struct PaperCameraView: View {
                     }
                     HStack(spacing: 12) {
                         tool(tr("回転", "Rotate"), "rotate.left") { shots[i].turnLeft() }
-                        tool(tr("もう1枚撮る", "Add a page"), "plus.viewfinder") {
-                            replacing = nil
-                            index = nil
+                        if onReselect == nil {
+                            tool(tr("もう1枚撮る", "Add a page"), "plus.viewfinder") {
+                                replacing = nil
+                                index = nil
+                            }
+                            .disabled(shots.count >= 10)
+                        } else {
+                            tool(tr("写真全体", "Whole photo"), "arrow.up.left.and.arrow.down.right") { shots[i].quad = .whole }
+                                .disabled(shots[i].quad == .whole)
                         }
-                        .disabled(shots.count >= 10)
                     }
                 }
                 .padding(.horizontal)
@@ -411,13 +424,17 @@ struct PaperCameraView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { confirmLeave = true } label: { Image(systemName: "chevron.backward").fontWeight(.semibold) }
+                    Button { if onReselect == nil { confirmLeave = true } else { onCancel() } } label: { Image(systemName: "chevron.backward").fontWeight(.semibold) }
                         .accessibilityLabel(tr("戻る", "Back"))
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button(tr("撮り直す", "Retake")) {
-                        replacing = i
-                        index = nil
+                    if let onReselect {
+                        Button(tr("選び直す", "Reselect"), action: onReselect)
+                    } else {
+                        Button(tr("撮り直す", "Retake")) {
+                            replacing = i
+                            index = nil
+                        }
                     }
                     Button(tr("決定", "Use")) { finish() }
                         .fontWeight(.bold)

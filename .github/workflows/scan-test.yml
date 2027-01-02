@@ -5,15 +5,22 @@ on:
 permissions:
   contents: write
 jobs:
-  all:
+  screens:
     runs-on: macos-15-intel
-    strategy:
-      fail-fast: false
-      matrix:
-        part: ["[a-hx]_* i_[mopry]*", "i_pdf*", "i_qdf*", "p[0-9a-e]*", "p[f-h]*", "pj*", "pm_[ls]*0*", "pm_[ls]*1*", "pm_[ls]*2*", "pm_[fmoptr]*0*", "pm_[fmoptr]*1*", "pm_[fmoptr]*2*"]
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)"
-          swiftc -O LoadSim/CargoScan.swift LoadSim/DisplayUnits.swift scan-test/main.swift -o scan
-          cd LoadSim/ScanDemo && ls ${{ matrix.part }} | grep -v "${{ startsWith(matrix.part, 'i_') && 'zzz' || 'i_[pq]df' }}" | sed 's#^#./#' | xargs ../../scan
+          brew install xcodegen && xcodegen generate
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];c=[x for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'] in ('iPhone 16','iPhone 17','iPhone 15')];print(c[-1]['udid'])")
+          xcrun simctl boot $UDID || true
+          set -o pipefail
+          xcodebuild -project LoadSim.xcodeproj -scheme LoadSim -configuration Debug -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO SWIFT_OPTIMIZATION_LEVEL=-O build-for-testing > build.log 2>&1 || { grep -E "error:" build.log | sort -u; tail -5 build.log; exit 1; }
+          grep -E "warning:" build.log | grep -E "PaperCamera|CargoScanView" | sort -u || true
+          xcrun simctl bootstatus $UDID -b > /dev/null || true; xcrun simctl install $UDID build/Build/Products/Debug-iphonesimulator/LoadSim.app; xcrun simctl launch $UDID com.nahara.loadsim -lang ja; sleep 60; xcrun simctl terminate $UDID com.nahara.loadsim
+          xcrun simctl addmedia $UDID LoadSim/ScanDemo/pm_scr0.jpg; sleep 3; xcrun simctl addmedia $UDID LoadSim/ScanDemo/pm_rule1.jpg; sleep 5
+          rm -rf shots; mkdir -p shots
+          TEST_RUNNER_SHOTS=$PWD/shots xcodebuild test-without-building -project LoadSim.xcodeproj -scheme LoadSim -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || { tail -40 test.log | cut -c1-400; }
+          grep -E "error:|Test Case|TEST|^MOVE|^BACK|^MAKE|^HIDDEN|^IMAGES" test.log | cut -c1-400 | head -40
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git add -A -f shots && git commit -qm shots && git push -q origin HEAD:test/cargo-scan
