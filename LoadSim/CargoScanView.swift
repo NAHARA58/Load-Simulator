@@ -103,14 +103,14 @@ struct ScanResult {
     var unopened = 0
 
     /// 紙の写真を順に読み取る。写真は保存せず、確認に使う部分だけを切り抜いて残す
-    static func read(_ pages: [UIImage], source: ScanSource) -> ScanResult {
+    static func read(_ pages: [UIImage]) -> ScanResult {
         var records: [(ScanRecord, UIImage?)] = []
         var out = ScanResult()
         for page in pages {
             autoreleasepool {
                 guard var image = upright(page) else { return }
-                // カメラで撮った写真は、利用者が決めた四隅でもう切り出してある
-                guard let read = try? ScanReader.readPhoto(image, findPaper: source == .photos) else { return }
+                // 利用者が決めた範囲でもう切り出してあるので、紙は探さない
+                guard let read = try? ScanReader.readPhoto(image, findPaper: false) else { return }
                 let sheet = read.page
                 image = read.image
                 records += sheet.records.map { ($0, crop(image, $0.box)) }
@@ -203,7 +203,7 @@ struct CargoScanView: View {
     let onImport: ([CargoType], Bool) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    private enum Phase { case pick, reading, review(ScanResult), unavailable }
+    private enum Phase { case pick, opening, adjust([PaperShot], unopened: Int), reading, review(ScanResult), unavailable }
     @State private var phase: Phase = .pick
 
     var body: some View {
@@ -216,13 +216,12 @@ struct CargoScanView: View {
             } else {
                 PaperCameraView(onFinish: { read($0) }, onCancel: { dismiss() }, onError: { phase = .unavailable })
             }
+        case .opening:
+            waiting(tr("写真を開いています", "Opening your photos…"))
+        case .adjust(let shots, let unopened):
+            PaperCameraView(shots: shots, onFinish: { read($0, unopened: unopened) }, onCancel: { dismiss() }, onReselect: { phase = .pick })
         case .reading:
-            VStack(spacing: 14) {
-                ProgressView()
-                Text(tr("読み取り中", "Reading your list…")).foregroundStyle(Theme.muted)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.background)
+            waiting(tr("読み取り中", "Reading your list…"))
         case .review(let result):
             ScanReviewView(result: result, source: source, hasCargo: hasCargo, onRetake: { phase = .pick }) { cargo, replace in
                 onImport(cargo, replace)
@@ -235,21 +234,34 @@ struct CargoScanView: View {
 
     private func open(_ items: [NSItemProvider]) {
         guard !items.isEmpty else { dismiss(); return }
-        phase = .reading
+        phase = .opening
         Task {
-            var pages: [UIImage] = []
+            var shots: [PaperShot] = []
+            // 枚数が多いときは、メモリーを使いすぎないように小さめにする
+            let longest: CGFloat = items.count > 4 ? 3200 : 4200
             for item in items {
-                if let image = await PhotoLibrary.load(item) { pages.append(image) }
+                guard let image = await PhotoLibrary.load(item) else { continue }
+                shots.append(await Task.detached(priority: .userInitiated) { autoreleasepool { PaperShot(image: image, longest: longest) } }.value)
             }
-            read(pages, unopened: items.count - pages.count)
+            let unopened = items.count - shots.count
+            if shots.isEmpty { read([], unopened: unopened) } else { phase = .adjust(shots, unopened: unopened) }
         }
+    }
+
+    private func waiting(_ text: String) -> some View {
+        VStack(spacing: 14) {
+            ProgressView()
+            Text(text).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background)
     }
 
     private func read(_ pages: [UIImage], unopened: Int = 0) {
         guard !pages.isEmpty || unopened > 0 else { dismiss(); return }
         phase = .reading
         Task {
-            var result = await Task.detached(priority: .userInitiated) { [source] in ScanResult.read(pages, source: source) }.value
+            var result = await Task.detached(priority: .userInitiated) { ScanResult.read(pages) }.value
             result.unopened = unopened
             phase = .review(result)
         }
