@@ -80,6 +80,8 @@ struct ScanPage {
     fileprivate var nameHoles: [CGRect] = []
     /// 表の見出しの場所
     fileprivate var heading: CGRect = .null
+    /// 見出しの中に「品名」がある
+    fileprivate var named = false
     /// 読み取りの良さ。寸法がそろった荷物を重く数え、ばらばらになった行の多さでは勝てないようにする
     fileprivate var score: Int {
         records.reduce(0) { sum, r in
@@ -225,9 +227,9 @@ enum ScanReader {
 
     /// 片方の読み方でしか見出しが見つからなければ、もう片方でも同じ見出しを使う
     private static func shareHeading(_ readings: inout [Reading], _ parser: CargoSheetParser) {
-        let headings = readings.map { parser.parse($0.lines).heading }
-        guard let to = headings.firstIndex(where: \.isNull), let from = headings.firstIndex(where: { !$0.isNull }) else { return }
-        let area = headings[from]
+        let pages = readings.map { parser.parse($0.lines) }
+        guard let to = pages.firstIndex(where: { $0.heading.isNull || !$0.named }), let from = pages.firstIndex(where: { !$0.heading.isNull && $0.named }) else { return }
+        let area = pages[from].heading
         func inside(_ t: ScanToken) -> Bool { t.box.midY > area.minY && t.box.midY < area.maxY }
         let heading = readings[from].lines.compactMap { line -> ScanLine? in
             var line = line
@@ -2354,7 +2356,7 @@ struct CargoSheetParser {
                 page.countHoles += one.countHoles
                 page.digitHoles += one.digitHoles
                 page.nameHoles += one.nameHoles
-                if page.heading.isNull { page.heading = one.heading }
+                if page.heading.isNull { (page.heading, page.named) = (one.heading, one.named) }
             }
         }
         P.takeCounts(&page.records)
@@ -2419,7 +2421,7 @@ struct CargoSheetParser {
                 if previousWasHeader || (headerOpen && kinds.count >= 2), let upper = baseTable {
                     previousWasHeader = true
                     baseTable = P.ordered(P.merge(upper, h))
-                    if row.box.minY - page.heading.maxY < 2 * row.box.height { page.heading = page.heading.union(row.box) }
+                    if row.box.minY - page.heading.maxY < 2 * row.box.height { page.heading = page.heading.union(row.box); page.named = page.named || h.columns.contains { $0.kind == .name } }
                     baseTable?.tally = usesTally
                     continue
                 }
@@ -2429,6 +2431,7 @@ struct CargoSheetParser {
                     baseTable = P.ordered(upperHeader.map { P.merge($0, h) } ?? h)
                     if page.heading.isNull { page.heading = upperHeader == nil ? row.box : row.box.union(upperBox) }
                     baseTable?.tally = usesTally
+                    page.named = page.named || h.columns.contains { $0.kind == .name }
                     upperHeader = nil
                     previousWasHeader = true
                     headerOpen = true
