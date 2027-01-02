@@ -23,4 +23,7 @@ jobs:
           TEST_RUNNER_SHOTS=$PWD/shots xcodebuild test-without-building -project LoadSim.xcodeproj -scheme LoadSim -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || { tail -40 test.log | cut -c1-400; }
           grep -E "error:|Test Case|TEST|^MOVE|^BACK|^MAKE|^HIDDEN|^IMAGES" test.log | cut -c1-400 | head -40
           git config user.name bot; git config user.email bot@users.noreply.github.com
-          git add -A -f shots && git commit -qm shots && git push -q origin HEAD:test/cargo-scan
+          git add -A -f shots && git commit -qm shots && for i in 1 2 3 4 5; do git push -q origin HEAD:test/cargo-scan && break; sleep 20; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: shots }
