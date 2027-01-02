@@ -1956,7 +1956,7 @@ struct CargoSheetParser {
 
         func variety(_ i: Int) -> Double { lanes[i].lane.variety }
         // 品名の欄。見出しがなければ、いちばん中身の違う文字の列
-        if !heads.contains(where: { $0.kind == .name }) {
+        if !out.contains(where: { $0?.kind == .name }) {
             let words = lanes.indices.filter { !lanes[$0].lane.number && (out[$0] == nil || out[$0]?.kind == .other) }
             let free = words.filter { out[$0] == nil }.max { variety($0) < variety($1) }
             let rich = words.max { variety($0) < variety($1) }
@@ -1965,10 +1965,16 @@ struct CargoSheetParser {
                 out[i] = column(.name)
             }
         }
+        /// 品名の見出しからの遠さ。見出しのすぐ近くの列をさしおいて、遠くの「機器名」などの列を品名にしない
+        func away(_ i: Int) -> CGFloat {
+            guard let head = heads.first(where: { $0.kind == .name }) else { return 0 }
+            let (span, c) = (lanes[i].span, (head.minX + head.maxX) / 2)
+            return max(0, max(span.0 - c, c - span.1))
+        }
         // 品名とした列の中身が「1F」のような短い決まり文句ばかりで、ほかに中身のある列があれば、そちらを品名とする
         if let i = out.firstIndex(where: { $0?.kind == .name }) {
             if let better = lanes.indices.filter({ !lanes[$0].lane.number && (out[$0] == nil || out[$0]?.kind == .other) }).max(by: { variety($0) < variety($1) }),
-               variety(better) > 3 * variety(i) {
+               variety(better) > 3 * variety(i), away(better) < 2 * away(i) + scale / 2 {
                 out[better] = out[i]
                 out[i] = column(.other)
             }
