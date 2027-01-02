@@ -103,14 +103,14 @@ struct ScanResult {
     var unopened = 0
 
     /// 紙の写真を順に読み取る。写真は保存せず、確認に使う部分だけを切り抜いて残す
-    static func read(_ pages: [UIImage]) -> ScanResult {
+    static func read(_ pages: [PaperPage], source: ScanSource) -> ScanResult {
         var records: [(ScanRecord, UIImage?)] = []
         var out = ScanResult()
         for page in pages {
             autoreleasepool {
-                guard var image = upright(page) else { return }
-                // 利用者が決めた範囲でもう切り出してあるので、紙は探さない
-                guard let read = try? ScanReader.readPhoto(image, findPaper: false) else { return }
+                guard var image = upright(page.image) else { return }
+                // 利用者が決めた範囲で切り出してあれば、紙は探さない
+                guard let read = try? ScanReader.readPhoto(image, findPaper: source == .photos && page.whole) else { return }
                 let sheet = read.page
                 image = read.image
                 records += sheet.records.map { ($0, crop(image, $0.box)) }
@@ -241,7 +241,7 @@ struct CargoScanView: View {
             let longest: CGFloat = items.count > 4 ? 3200 : 4200
             for item in items {
                 guard let image = await PhotoLibrary.load(item) else { continue }
-                shots.append(await Task.detached(priority: .userInitiated) { autoreleasepool { PaperShot(image: image, longest: longest) } }.value)
+                shots.append(await Task.detached(priority: .userInitiated) { autoreleasepool { PaperShot(image: image, longest: longest, paperShare: 0.4) } }.value)
             }
             let unopened = items.count - shots.count
             if shots.isEmpty { read([], unopened: unopened) } else { phase = .adjust(shots, unopened: unopened) }
@@ -257,11 +257,11 @@ struct CargoScanView: View {
         .background(Theme.background)
     }
 
-    private func read(_ pages: [UIImage], unopened: Int = 0) {
+    private func read(_ pages: [PaperPage], unopened: Int = 0) {
         guard !pages.isEmpty || unopened > 0 else { dismiss(); return }
         phase = .reading
         Task {
-            var result = await Task.detached(priority: .userInitiated) { ScanResult.read(pages) }.value
+            var result = await Task.detached(priority: .userInitiated) { [source] in ScanResult.read(pages, source: source) }.value
             result.unopened = unopened
             phase = .review(result)
         }

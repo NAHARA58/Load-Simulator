@@ -55,11 +55,11 @@ struct PaperQuad: Equatable {
     }
 
     /// 写真の中から紙を探す。見つからなければ写真全体
-    static func detect(in image: CGImage) -> PaperQuad {
+    static func detect(in image: CGImage, atLeast share: CGFloat = 0.15) -> PaperQuad {
         let request = VNDetectDocumentSegmentationRequest()
         try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         guard let paper = request.results?.first, paper.confidence > 0.7,
-              paper.boundingBox.width * paper.boundingBox.height > 0.15 else { return .whole }
+              paper.boundingBox.width * paper.boundingBox.height > share else { return .whole }
         func corner(_ p: CGPoint) -> CGPoint { CGPoint(x: min(max(p.x, 0), 1), y: min(max(1 - p.y, 0), 1)) }
         let quad = PaperQuad(topLeft: corner(paper.topLeft), topRight: corner(paper.topRight),
                              bottomRight: corner(paper.bottomRight), bottomLeft: corner(paper.bottomLeft))
@@ -74,14 +74,15 @@ struct PaperShot: Identifiable {
     var image: UIImage
     var quad: PaperQuad
 
-    /// 大きすぎる写真は、長いほうが longest ピクセルになるまで縮める
-    init(image: UIImage, longest: CGFloat = .infinity) {
+    /// 大きすぎる写真は、長いほうが longest ピクセルになるまで縮める。
+    /// 見つけた紙が写真の paperShare より小さければ、表の一部だけを紙と間違えたとみなして写真全体を囲む
+    init(image: UIImage, longest: CGFloat = .infinity, paperShare: CGFloat = 0.15) {
         let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         let ratio = min(1, longest / max(pixels.width, pixels.height, 1))
         self.image = Self.drawn(image, size: CGSize(width: (pixels.width * ratio).rounded(), height: (pixels.height * ratio).rounded())) { size in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        quad = self.image.cgImage.map(PaperQuad.detect) ?? .whole
+        quad = self.image.cgImage.map { PaperQuad.detect(in: $0, atLeast: paperShare) } ?? .whole
     }
 
     mutating func turnLeft() {
@@ -115,6 +116,13 @@ struct PaperShot: Identifiable {
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in draw(size) }
     }
+}
+
+/// 読み取りに渡す1枚
+struct PaperPage {
+    var image: UIImage
+    /// 範囲を絞らず、写真全体を使う
+    var whole = false
 }
 
 // MARK: - カメラ
@@ -253,7 +261,7 @@ private struct CameraPreview: UIViewRepresentable {
 // MARK: - 画面
 
 struct PaperCameraView: View {
-    let onFinish: ([UIImage]) -> Void
+    let onFinish: ([PaperPage]) -> Void
     let onCancel: () -> Void
     let onError: () -> Void
     /// 写真ライブラリから選び直す。カメラで撮るときは nil
@@ -270,7 +278,7 @@ struct PaperCameraView: View {
     @State private var failed = false
     @State private var confirmLeave = false
 
-    init(shots: [PaperShot] = [], onFinish: @escaping ([UIImage]) -> Void, onCancel: @escaping () -> Void, onError: @escaping () -> Void = {},
+    init(shots: [PaperShot] = [], onFinish: @escaping ([PaperPage]) -> Void, onCancel: @escaping () -> Void, onError: @escaping () -> Void = {},
          onReselect: (() -> Void)? = nil) {
         _shots = State(initialValue: shots)
         _index = State(initialValue: shots.isEmpty ? nil : 0)
@@ -465,7 +473,7 @@ struct PaperCameraView: View {
         working = true
         let shots = shots
         Task {
-            let pages = await Task.detached(priority: .userInitiated) { shots.map { shot in autoreleasepool { shot.flattened() } } }.value
+            let pages = await Task.detached(priority: .userInitiated) { shots.map { shot in autoreleasepool { PaperPage(image: shot.flattened(), whole: shot.quad == .whole) } } }.value
             onFinish(pages)
         }
     }
