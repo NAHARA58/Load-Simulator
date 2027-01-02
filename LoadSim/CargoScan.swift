@@ -74,6 +74,8 @@ struct ScanPage {
     fileprivate var holes: [CGRect] = []
     /// 寸法はそろっていて、個数だけが抜けている場所
     fileprivate var countHoles: [CGRect] = []
+    /// 個数だけが抜けている行の、個数の欄の左右の端まで
+    fileprivate var digitHoles: [CGRect] = []
     /// 表の中で、品名だけが抜けている場所
     fileprivate var nameHoles: [CGRect] = []
     /// 表の見出しの場所
@@ -189,6 +191,7 @@ enum ScanReader {
             let parts = partLines(readings[0], in: image, parser)
             for i in readings.indices { readings[i].lines = blend(parts, into: readings[i].lines) }
             added = missingLines(readings[0], in: image, parser)
+            added += missingCounts(readings, added, in: image, parser)
             added += missingNames(readings, added, in: image, parser)
         }
         let pages = readings.map { parser.parse(blend(added, into: $0.lines)) }
@@ -279,29 +282,50 @@ enum ScanReader {
         // どちらかの読み方で読めていれば、そちらを使う
         let holes = pages[0].nameHoles.filter { a in pages[1].nameHoles.contains { $0.intersects(a.insetBy(dx: 0, dy: a.height * 0.3)) } }
         return holes.prefix(40).compactMap { hole -> ScanLine? in
-            guard let ink = writing(in: hole, image), let part = enlarged(image, ink.insetBy(dx: -hole.height * 0.12, dy: 0)) else { return nil }
-            let w = CGFloat(part.image.width), h = CGFloat(part.image.height), gap = h * 0.5
-            let size = CGSize(width: (w + gap) * 3 + gap, height: h * 2)
-            guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-            let shade = brightness(of: part.image)
-            context.setFillColor(CGColor(red: shade, green: shade, blue: shade, alpha: 1))
-            context.fill(CGRect(origin: .zero, size: size))
-            for k in 0..<3 { context.draw(part.image, in: CGRect(x: gap + CGFloat(k) * (w + gap), y: h / 2, width: w, height: h)) }
-            guard let strip = context.makeImage(), let found = try? lines(in: strip, japanese: true, correction: false) else { return nil }
-            var texts = ["", "", ""]
-            for t in found.flatMap(\.tokens).sorted(by: { $0.box.minX < $1.box.minX }) {
-                // 3つがつながって読まれていれば、3等分する
-                let n = max(1, min(3, Int((t.box.width / (w + gap)).rounded())))
-                let from = min(max(Int((t.box.midX - gap / 2 - CGFloat(n - 1) / 2 * (w + gap)) / (w + gap)), 0), 2)
-                let chars = Array(t.text)
-                guard chars.count % n == 0 else { continue }
-                for k in 0..<n where from + k < 3 { texts[from + k] += String(chars[(chars.count / n * k)..<(chars.count / n * (k + 1))]) }
-            }
-            let counts = Dictionary(grouping: texts.filter { $0.contains(where: \.isLetter) }, by: { $0 }).mapValues(\.count)
-            guard let best = counts.max(by: { $0.value < $1.value }), best.value >= 2 else { return nil }
-            return ScanLine(tokens: [ScanToken(text: best.key, box: ink.insetBy(dx: 0, dy: ink.height * 0.15), reread: true)])
+            guard let ink = writing(in: hole, image), let text = tripled(ink, in: image, where: { $0.contains(where: \.isLetter) }) else { return nil }
+            return ScanLine(tokens: [ScanToken(text: text, box: ink.insetBy(dx: 0, dy: ink.height * 0.15), reread: true)])
         }
+    }
+
+    /// 広い欄の端に1文字だけ書かれた「1」などの個数は読み飛ばされやすい。数字だけを切り出して読む
+    private static func missingCounts(_ readings: [Reading], _ added: [ScanLine], in image: CGImage, _ parser: CargoSheetParser) -> [ScanLine] {
+        let pages = readings.map { parser.parse(blend(added, into: $0.lines)) }
+        let holes = pages[0].digitHoles.filter { a in pages[1].digitHoles.contains { $0.intersects(a.insetBy(dx: 0, dy: a.height * 0.3)) } }
+        return holes.prefix(60).compactMap { hole -> ScanLine? in
+            guard let ink = writing(in: hole, image, digits: true) else { return nil }
+            var text = tripled(ink, in: image) { $0.range(of: "^[\\dIl|!]{1,3}$", options: .regularExpression) != nil }?
+                .replacingOccurrences(of: "[Il|!]", with: "1", options: .regularExpression)
+            // 細い縦棒1本なら「1」
+            if text == nil, ink.width < ink.height * 0.3 { text = "1" }
+            guard let text, Int(text) ?? 0 > 0 else { return nil }
+            return ScanLine(tokens: [ScanToken(text: text, box: ink.insetBy(dx: 0, dy: ink.height * 0.15), reread: true)])
+        }
+    }
+
+    /// 切り出した文字を3つ並べて読み、2つ以上で同じに読めたものを返す
+    private static func tripled(_ ink: CGRect, in image: CGImage, where usable: (String) -> Bool) -> String? {
+        guard let part = enlarged(image, ink.insetBy(dx: -ink.height * 0.1, dy: 0)) else { return nil }
+        let w = CGFloat(part.image.width), h = CGFloat(part.image.height), gap = h * 0.5
+        let size = CGSize(width: (w + gap) * 3 + gap, height: h * 2)
+        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        let shade = brightness(of: part.image)
+        context.setFillColor(CGColor(red: shade, green: shade, blue: shade, alpha: 1))
+        context.fill(CGRect(origin: .zero, size: size))
+        for k in 0..<3 { context.draw(part.image, in: CGRect(x: gap + CGFloat(k) * (w + gap), y: h / 2, width: w, height: h)) }
+        guard let strip = context.makeImage(), let found = try? lines(in: strip, japanese: true, correction: false) else { return nil }
+        var texts = ["", "", ""]
+        for t in found.flatMap(\.tokens).sorted(by: { $0.box.minX < $1.box.minX }) {
+            // 3つがつながって読まれていれば、3等分する
+            let n = max(1, min(3, Int((t.box.width / (w + gap)).rounded())))
+            let from = min(max(Int((t.box.midX - gap / 2 - CGFloat(n - 1) / 2 * (w + gap)) / (w + gap)), 0), 2)
+            let chars = Array(t.text)
+            guard chars.count % n == 0 else { continue }
+            for k in 0..<n where from + k < 3 { texts[from + k] += String(chars[(chars.count / n * k)..<(chars.count / n * (k + 1))]) }
+        }
+        let counts = Dictionary(grouping: texts.filter(usable), by: { $0 }).mapValues(\.count)
+        guard let best = counts.max(by: { $0.value < $1.value }), best.value >= 2 else { return nil }
+        return best.key
     }
 
     private static func gray(_ image: CGImage) -> (pixels: [UInt8], width: Int, height: Int)? {
@@ -322,7 +346,7 @@ enum ScanReader {
     }
 
     /// ますの中に文字が書かれていれば、その範囲を返す。上下のけい線や、結合されたますのまん中に書かれた隣の行の文字を拾わないよう、高さのまん中だけを見る
-    private static func writing(in cell: CGRect, _ image: CGImage) -> CGRect? {
+    private static func writing(in cell: CGRect, _ image: CGImage, digits: Bool = false) -> CGRect? {
         let area = cell.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
         guard !area.isNull, area.width > 8, area.height > 8, let part = image.cropping(to: area), let g = gray(part) else { return nil }
         let rows = (g.height * 3 / 10)..<(g.height * 7 / 10)
@@ -330,16 +354,16 @@ enum ScanReader {
         guard !band.isEmpty else { return nil }
         let dark = Int(Double(band[band.count * 3 / 4]) * 0.66)
         // 縦のけい線は、上から下まで続いている
-        let counts = (0..<g.width).map { x in rows.reduce(0) { $0 + (Int(g.pixels[$1 * g.width + x]) < dark ? 1 : 0) } }
-            .map { $0 * 10 > rows.count * 9 ? 0 : $0 }
-        let need = CGFloat(g.height * g.height) * 0.035
+        func darkness(_ x: Int, _ rows: Range<Int>) -> Int { rows.reduce(0) { $0 + (Int(g.pixels[$1 * g.width + x]) < dark ? 1 : 0) } }
+        let counts = (0..<g.width).map { x in darkness(x, 0..<g.height) * 10 > g.height * 9 ? 0 : darkness(x, rows) }
+        let need = CGFloat(g.height * g.height) * (digits ? 0.012 : 0.035)
         guard CGFloat(counts.reduce(0, +)) > need else { return nil }
         // 左から続く文字のまとまり
-        let reach = g.height
+        let reach = digits ? g.height / 3 : g.height
         guard let first = counts.firstIndex(where: { $0 >= 2 }) else { return nil }
         var last = first
         for x in first..<g.width where counts[x] >= 2 { if x - last > reach { break }; last = x }
-        guard last - first > g.height / 5 else { return nil }
+        guard last - first > g.height / (digits ? 25 : 5) else { return nil }
         return CGRect(x: area.minX + CGFloat(first), y: area.minY, width: CGFloat(last - first + 1), height: area.height)
     }
 
@@ -463,7 +487,7 @@ enum ScanReader {
         if !heading.isNull {
             let top = [paper.topLeft, paper.topRight].map { CGPoint(x: $0.x * w, y: (1 - $0.y) * h) }
             let along = (heading.midX - top[0].x) / max(top[1].x - top[0].x, 1)
-            if heading.midY < top[0].y + (top[1].y - top[0].y) * along { return nil }
+            if heading.maxY < top[0].y + (top[1].y - top[0].y) * along { return nil }
         }
         func corner(_ p: CGPoint) -> CIVector { CIVector(x: p.x * w, y: p.y * h) }
         let flat = CIImage(cgImage: image).applyingFilter("CIPerspectiveCorrection", parameters: [
@@ -1605,6 +1629,13 @@ struct CargoSheetParser {
                 }
                 return c
             }
+            // 個数の数字がほとんど読めず、見出しの場所しか分からないとき。右ぞろえの数字は見出しから離れているので、隣の欄までを個数の欄とする
+            if let i = h.columns.firstIndex(where: { $0.kind == .quantity && !$0.exact }) {
+                let middle = (h.columns[i].minX + h.columns[i].maxX) / 2
+                let others = h.columns.indices.filter { $0 != i && h.columns[$0].exact }.map { h.columns[$0] }
+                if let left = others.filter({ ($0.minX + $0.maxX) / 2 < middle }).map(\.maxX).max(), left < h.columns[i].minX { h.columns[i].minX = left + 1 }
+                if let right = others.filter({ ($0.minX + $0.maxX) / 2 > middle }).map(\.minX).min(), right > h.columns[i].maxX { h.columns[i].maxX = right - 1 }
+            }
             return h
         }
     }
@@ -1699,7 +1730,7 @@ struct CargoSheetParser {
                     starts.filter({ abs($0.minX - t.box.minX) < height * 0.5 && abs($0.midY - t.box.midY) < height * 25 }).count * 2 < best!.count {
                 // 「追加飾り台」のように、番号の代わりに言葉が入ったもの。同じ言葉で始まる行がほかにもあれば、そこで分ける
                 let places = (1...min(4, chars.count - 1)).sorted { abs(place($0) - x) < abs(place($1) - x) }
-                cut = places.first { k in k >= 2 && abs(place(k) - x) < height && all.filter { $0.text.hasPrefix(String(chars[..<k])) }.count >= 2 }
+                cut = places.first { k in k == 2 && abs(place(k) - x) < height && all.filter { $0.text.hasPrefix(String(chars[..<k])) }.count >= 2 }
             }
             guard let cut else { return [t] }
             let tail = String(chars[cut...].drop { "|｜／/.．・、, 　".contains($0) })
@@ -2273,6 +2304,7 @@ struct CargoSheetParser {
                 page.skipped += one.skipped
                 page.holes += one.holes
                 page.countHoles += one.countHoles
+                page.digitHoles += one.digitHoles
                 page.nameHoles += one.nameHoles
                 if page.heading.isNull { page.heading = one.heading }
             }
@@ -2403,6 +2435,17 @@ struct CargoSheetParser {
             r.level = row.tokens.reduce(0) { $0 + skew.level($1.box) } / CGFloat(row.tokens.count)
             if let table, let hole = P.hole(in: r, row: row, header: table, skew: skew) {
                 if r.length != nil, r.width != nil, r.height != nil { page.countHoles.append(hole) } else { page.holes.append(hole) }
+            }
+            if let table, table.laned, !headerOpen, r.quantity == nil, r.hasSize || !r.name.isEmpty, let end = row.tokens.first?.box,
+               let count = table.columns.first(where: { $0.kind == .quantity }) {
+                let height = row.tokens.map(\.box.height).sorted()[row.tokens.count / 2], middle = (count.minX + count.maxX) / 2
+                let others = table.columns.filter { $0.minX != count.minX || $0.maxX != count.maxX }
+                let left = max(others.map(\.maxX).filter { $0 < middle }.max() ?? count.minX - height, count.minX - height * 2) + height * 0.2
+                let right = min(others.map(\.minX).filter { $0 > middle }.min() ?? count.maxX + height, count.maxX + height * 2) - height * 0.05
+                if right - left > height * 0.3 {
+                    let y = skew.follow(end.midX, end.midY, to: right)
+                    page.digitHoles.append(CGRect(x: left, y: y - height * 0.6, width: right - left, height: height * 1.2))
+                }
             }
             if P.ditto.hits(r.name) { r.name = current?.name ?? page.records.last?.name ?? "" }
             var cell: CGRect?

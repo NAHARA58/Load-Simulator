@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["pm_rule0*", "pm_lib0*", "i_qdf4*", "pm_scr0*"]
+        part: ["pm_rule0*", "pm_lib0*", "i_qdf4*", "pf_maker1*", "pm_scr*", "pm_one*"]
     steps:
       - uses: actions/checkout@v4
       - run: |
