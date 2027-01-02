@@ -196,6 +196,7 @@ enum ScanReader {
         }
         let pages = readings.map { parser.parse(blend(added, into: $0.lines)) }
         var page = ScanPage.compare(pages[0], pages[1])
+        if filling { for (k, p) in pages.enumerated() { print("  D\(k) 個数穴\(p.digitHoles.count) 名前穴\(p.nameHoles.count)"); for r in p.records.prefix(9) { print("  D\(k) \(r.name)|\(r.length ?? -1)x\(r.width ?? -1)x\(r.height ?? -1)|\(r.quantity ?? -1)") } }; for l in added { print("  D足 " + l.tokens.map { "[\($0.text)]\(Int($0.box.minX))-\(Int($0.box.maxX)),\(Int($0.box.midY))" }.joined(separator: " ")) } }
         page.heading = pages[0].heading.isNull ? pages[1].heading : pages[0].heading
         if filling {
             // 品名のますに文字があるのに読めなかったものは、上の行と結合されたますではない。違う品名を入れず、空欄にする
@@ -292,7 +293,8 @@ enum ScanReader {
         let pages = readings.map { parser.parse(blend(added, into: $0.lines)) }
         let holes = pages[0].digitHoles.filter { a in pages[1].digitHoles.contains { $0.intersects(a.insetBy(dx: 0, dy: a.height * 0.3)) } }
         return holes.prefix(60).compactMap { hole -> ScanLine? in
-            guard let ink = writing(in: hole, image, digits: true) else { return nil }
+            guard let ink = writing(in: hole, image, digits: true) else { print("  D無 \(hole.integral)"); return nil }
+            print("  D墨 \(hole.integral) \(ink.integral)")
             var text = tripled(ink, in: image) { $0.range(of: "^[\\dIl|!]{1,3}$", options: .regularExpression) != nil }?
                 .replacingOccurrences(of: "[Il|!]", with: "1", options: .regularExpression)
             // 細い縦棒1本なら「1」
@@ -1890,6 +1892,11 @@ struct CargoSheetParser {
     /// 縦の並びと見出しを突き合わせて、それぞれの列が何の欄かを決める。
     /// 見出しをいくつか読み落としていても、列の順番から補える
     private static func grid(_ header: Header, bottom y: CGFloat, rows: [Row]) -> Grid? {
+        let g = grid0(header, bottom: y, rows: rows)
+        print("  D見 " + header.columns.map { "\($0.kind)\(Int($0.minX))-\(Int($0.maxX))" }.joined(separator: " ") + " → " + (g?.columns.map { c, l in "\(c.kind)\(l.map { "\(Int($0.span(at: y).0))-\(Int($0.span(at: y).1)):\($0.cells.count)" } ?? "なし")" }.joined(separator: " ") ?? "なし"))
+        return g
+    }
+    private static func grid0(_ header: Header, bottom y: CGFloat, rows: [Row]) -> Grid? {
         let lanes = findLanes(rows).map { (lane: $0, span: $0.span(at: y)) }.sorted { $0.span.0 + $0.span.1 < $1.span.0 + $1.span.1 }
         let heads = header.columns.sorted { $0.minX + $0.maxX < $1.minX + $1.maxX }
         guard lanes.contains(where: { $0.lane.number }), lanes.count >= 2, heads.count >= 2 else { return nil }

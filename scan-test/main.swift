@@ -197,7 +197,6 @@ for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("--") {
     }
     if CommandLine.arguments.contains("--dump") {
         try dump(read.0)
-        for c in [false, true] { for r in CargoSheetParser().parse(try ScanReader.lines(in: read.0, japanese: true, correction: c)).records.prefix(12) { print("  単独\(c) \(line(r))") } }
         print("  分割 \(CargoSheetParser().findSplits(in: try ScanReader.lines(in: read.0, japanese: true, correction: false)).map { "\($0.top) \($0.bottom) \($0.cuts)" })")
     }
     for r in page.records { print(" → \(line(r))  要確認:\(r.check.map { "\($0)" }.sorted())") }
